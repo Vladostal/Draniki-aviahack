@@ -1,0 +1,208 @@
+"""Интеграционная проверка A1/A3 на комплекте участника и учебных выходах A2/A6."""
+
+import json
+from pathlib import Path
+
+import httpx
+from anthropic import Anthropic
+
+from cncplan.cli import main
+from cncplan.io.kit_loader import load_kit
+from cncplan.llm import provider
+
+KIT = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи" / "Команда_3"
+
+
+def write_report(path, report):
+    path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def agent_inputs(tmp_path):
+    kit = load_kit(KIT)
+    features = {
+        "H01": "through_hole", "H02": "through_hole", "H03": "through_hole",
+        "H04": "through_hole", "P01": "pocket", "S01": "step",
+    }
+    geometry_path = write_report(tmp_path / "geometry.json", {
+        "step_sha256": kit.files["step"].sha256,
+        "units": "mm",
+        "bbox": {"x": 102, "y": 72, "z": 16},
+        "data_type": "SYNTHETIC",
+        "features": [
+            {"fid": part, "kind": kind, "access_dirs": ["+Z"]}
+            for part, kind in features.items()
+        ],
+        "links": [
+            {
+                "fid": part, "element_id": part,
+                "requirement_ids": [key for key, row in kit.requirements.items() if row["element_id"] == part],
+            }
+            for part in features
+        ],
+    })
+    forecast_path = write_report(tmp_path / "forecast.json", {
+        "data_type": "SYNTHETIC",
+        "forecasts": [
+            {"machine_id": machine, "as_of": kit.order.as_of.isoformat(), "risk": risk, "level": level}
+            for machine, risk, level in (("M01", 0.05, "low"), ("M02", 0.2, "medium"), ("M03", 0.8, "high"))
+        ],
+    })
+    return geometry_path, forecast_path
+
+
+def cli_run(tmp_path, capsys, *options):
+    geometry, forecast = agent_inputs(tmp_path)
+    status = main([
+        "run", "--kit", str(KIT), "--geometry", str(geometry),
+        "--forecast", str(forecast), "--output", str(tmp_path / "runs"), *options,
+    ])
+    captured = capsys.readouterr()
+    assert status == 0, captured.err
+    return json.loads(captured.out)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def operation_map(run):
+    return {op["key"]: op for op in read_json(run / "03_route.json")["payload"]["ops"]}
+
+
+def test_route_and_machine_shutdown(tmp_path, capsys):
+    initial = cli_run(tmp_path, capsys)
+    assert initial["status"] == "route_only"
+    run_dir = Path(initial["run_dir"])
+    route = operation_map(run_dir)
+    assert route["OP25"]["machine_id"] == "M01"
+    assert route["OP50"]["machine_id"] == route["OP60"]["machine_id"] == "M01"
+    assert route["OP50"]["setup_id"] == route["OP60"]["setup_id"]
+    assert "RQ-25" in route["OP60"]["requirement_ids"]
+    assert route["OP60"]["t_batch"] == 19.8
+    assert list(route)[-2:] == ["OP15:OP75:OP80", "OP80"]
+    assert all(check["ok"] for check in read_json(run_dir / "invariants.json"))
+    norms = read_json(run_dir / "01_norms.json")["payload"]
+    rule = next(rule for rule in norms["rules"] if rule["rule_id"] == "U03")
+    assert rule["source"]["row_key"] == "U03"
+
+    assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no", "--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["old"] == "yes"
+    assert len(list(run_dir.parent.iterdir())) == 1
+
+    assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    next_dir = Path(result["run_dir"])
+    updated = operation_map(next_dir)
+    assert updated["OP25"]["machine_id"] == "M02"
+    assert all(op["machine_id"] != "M01" for op in updated.values())
+    changes = read_json(next_dir / "diff.json")["changed"]
+    assert any(op["key"] == "OP25" and "machine_id" in op["changes"] for op in changes)
+    events = [json.loads(line) for line in (next_dir / "events.jsonl").read_text().splitlines()]
+    assert {event["agent"] for event in events if event["kind"] == "cache_hit"} == {"A1", "A2", "A6"}
+
+    assert main(["rerun", "--base", str(next_dir), "--set", "A05_01.M02.available=no"]) == 0
+    final = json.loads(capsys.readouterr().out)
+    assert final["status"] == "blocked"
+    assert operation_map(Path(final["run_dir"]))["OP25"]["reason_code"] == "NO_APPLICABLE_MACHINE"
+
+
+def test_forecast_must_match_run_time(tmp_path, capsys):
+    geometry, forecast = agent_inputs(tmp_path)
+    assert main([
+        "run", "--kit", str(KIT), "--geometry", str(geometry), "--forecast", str(forecast),
+        "--as-of", "2026-11-28T12:00+03:00", "--output", str(tmp_path / "runs"),
+    ]) == 2
+    assert "момент прогноза" in capsys.readouterr().err
+
+
+def test_a4_can_reject_selected_machine(tmp_path, capsys, monkeypatch):
+    module = tmp_path / "integration_fixture.py"
+    module.write_text(
+        """
+def check(ctx):
+    ops = ctx.results["A3"].payload.ops
+    rejected = [
+        {"op_code": op.op_code, "machine_id": op.machine_id, "reason_code": "FIXTURE_TEST"}
+        for op in ops if op.op_code == "OP25" and op.machine_id == "M01"
+    ]
+    cards = [
+        {"seq": op.seq, "machine": op.machine_id}
+        for op in ops if op.machine_id and op.op_code not in {"OP15", "OP80"}
+    ]
+    inspection = next(op for op in ops if op.op_code == "OP80")
+    return {
+        "op_cards": cards,
+        "inspection_card": {"seq": inspection.seq, "workplace": inspection.workplace},
+        "infeasible": rejected,
+    }
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    result = cli_run(tmp_path, capsys, "--agent", "A4=integration_fixture:check")
+    run_dir = Path(result["run_dir"])
+    assert result["status"] == "process_only"
+    assert (run_dir / "03_route.iter2.json").is_file()
+    assert operation_map(run_dir)["OP25"]["machine_id"] == "M02"
+    assert operation_map(run_dir)["OP60"]["machine_id"] != "M03"
+
+    patch = write_report(tmp_path / "change.json", [
+        {"table": "A05_01", "key": "M02", "field": "available", "value": "no"},
+    ])
+    assert main(["rerun", "--base", str(run_dir), "--change", str(patch)]) == 0
+    rerun = json.loads(capsys.readouterr().out)
+    assert rerun["status"] == "blocked"
+    diff = read_json(Path(rerun["diff"]))
+    assert any(card["key"] == "OP25" and card["after"] is None for card in diff["process_cards"])
+
+
+def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only-key")
+    requests = []
+
+    def respond(request):
+        assert request.url.path == "/v1/messages"
+        body = json.loads(request.content)
+        assert body["output_config"]["format"]["type"] == "json_schema"
+        requests.append(body)
+        model = body["model"]
+        text = {
+            1: "Применимо правило U03.",
+            2: "OP25 назначена на M01.",
+            3: "Для уступа нужна фреза Ø999.",
+        }[len(requests)]
+        return httpx.Response(200, headers={"request-id": "req_test"}, json={
+            "id": f"msg_{len(requests)}", "type": "message", "role": "assistant", "model": model,
+            "content": [{"type": "text", "text": json.dumps({"text": text})}],
+            "stop_reason": "end_turn", "stop_sequence": None,
+            "usage": {"input_tokens": 10, "output_tokens": 10},
+        })
+
+    monkeypatch.setattr(provider, "Anthropic", lambda **kwargs: Anthropic(
+        **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(respond)),
+    ))
+    result = cli_run(tmp_path, capsys, "--llm", "anthropic")
+    run_dir = Path(result["run_dir"])
+    assert result["llm_status"] == {"A1": "ok", "A3": "ok"}
+    assert [item["model"] for item in requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert read_json(run_dir / "03_route.anthropic.json")["text"] == "OP25 назначена на M01."
+
+    assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
+    next_run = json.loads(capsys.readouterr().out)
+    next_dir = Path(next_run["run_dir"])
+    assert len(requests) == 3
+    assert next_run["llm_status"] == {"A1": "ok", "A3": "fallback"}
+    assert read_json(next_dir / "03_route.anthropic.json")["reason"] == "UNKNOWN_FACT_TOKEN"
+    assert operation_map(next_dir)["OP25"]["machine_id"] == "M02"
+
+
+def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    geometry, forecast = agent_inputs(tmp_path)
+    assert main([
+        "run", "--kit", str(KIT), "--geometry", str(geometry), "--forecast", str(forecast),
+        "--output", str(tmp_path / "runs"), "--llm", "anthropic",
+    ]) == 2
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
