@@ -161,6 +161,16 @@ def test_np03_counts_and_metrics(np03):
     assert m["events_total"] == 4 and m["event_recall_high"].endswith("/4")
 
 
+def test_risk_never_serialized_as_exact_zero_or_one(np03):
+    assert all(0.0 < f.risk < 1.0 for f in np03.forecasts)
+
+
+def test_a07_02_rows_have_level_bounds_and_data_quality(np03):
+    from cncplan.agents.a6_forecast.report import a07_02_rows
+    rows = a07_02_rows(np03)
+    assert len(rows) == 3 and all("Границы уровней" in r and "Качество данных" in r for r in rows)
+
+
 def test_deterministic(np03):
     again = run_a6(A08, A09, AS_OF)
     assert again.inputs["result_id"] == np03.inputs["result_id"]

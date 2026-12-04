@@ -173,6 +173,6 @@ def _forecast_machine(m, s, events, as_of_s, calc, as_of, horizon_end, machines,
     contrib = [c for c in contributions(pipe, x, names) if not c[0].startswith("machine_")]
     top = sorted(contrib, key=lambda c: -c[2])[:3]
     return MachineForecast(
-        **base, risk=round(risk, 6), level=level_of(risk, levels), status="ok",
+        **base, risk=float(f"{min(max(risk, 1e-12), 1 - 1e-12):.12g}"), level=level_of(risk, levels), status="ok",
         top_factors=[Factor(feature=n, label_ru=RU[n], value=round(v, 6), contribution=round(c, 6)) for n, v, c in top],
         data_flags=flags)

@@ -21,6 +21,12 @@ def a07_02_rows(rep: ForecastReport, explain: dict[str, str] | None = None) -> l
     """Строки формы A07_02: станок, горизонт, риск/уровень, ключевые признаки, влияние на рекомендацию.
     «Влияние на рекомендацию» заполняет А5 из decision.risk_effect (А3); здесь — пометка-источник."""
     rows = []
+    lv = rep.levels["inference_model"]
+    bounds = (f"low < {lv['medium']:.3g} ≤ medium < {lv['high']:.6g} ≤ high "
+              f"(порог — по бюджету тревог: high 10 %, medium +20 % OOF)")
+    dq = rep.data_quality
+    dq_txt = (f"сбросов наработки: {len(dq['operating_hours_resets'])}; разрывов каденции: {len(dq['time_gaps'])}; "
+              f"дублей: {len(dq['duplicates'])}")
     for f in rep.forecasts:
         if f.risk is None:
             risk_txt = f"нет оценки ({f.status})"
@@ -30,7 +36,8 @@ def a07_02_rows(rep: ForecastReport, explain: dict[str, str] | None = None) -> l
             feats = (explain or {}).get(f.machine_id) or "; ".join(
                 f"{x.label_ru} = {x.value:g} (вклад {x.contribution:+.2f})" for x in f.top_factors)
         rows.append({"Станок ID": f.machine_id, "Горизонт, ч": f.horizon_h, "Время расчёта": f.calc_time,
-                     "Риск 0–1 / уровень": risk_txt, "Ключевые признаки": feats,
+                     "Риск 0–1 / уровень": risk_txt, "Ключевые признаки": feats, "Границы уровней": bounds,
+                     "Качество данных": dq_txt + ("; флаги: " + ", ".join(f.data_flags) if f.data_flags else ""),
                      "Влияние на рекомендацию": "<заполняется А5 из decision.risk_effect (А3)>"})
     return rows
 
