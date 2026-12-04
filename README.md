@@ -4,7 +4,23 @@
 
 **Начинать с [AGENTS.md](AGENTS.md)**: там задача, карта репозитория, правила и как работаем в git.
 
+## Установка и проверка
+
+Установите [uv](https://docs.astral.sh/uv/getting-started/installation/). Если Python 3.12 ещё не установлен, выполните `uv python install 3.12` при наличии сети. Следующие команды выполняются из корня репозитория.
+
 ```bash
-uv sync
-uv run pytest
+uv sync --locked --python 3.12
+uv run --locked python --version
+uv run --locked pytest
 ```
+
+`uv` подготовит `.venv` под Python 3.12. Если в ней было локальное окружение с другой версией Python и его нужно сохранить, переместите его перед синхронизацией.
+
+Для офлайн-запуска заранее выполните синхронизацию на каждом ноутбуке, где будете запускать прототип. Затем проверьте запуск без сети в той же рабочей папке.
+
+```bash
+uv sync --locked --offline --no-python-downloads --python 3.12
+uv run --locked --offline pytest
+```
+
+Сейчас в репозитории доступны проверки входных данных и [декодер DAT](data/vibro/README.md). Команды основного прототипа описаны как план в [архитектуре](docs/ARCHITECTURE.md).
