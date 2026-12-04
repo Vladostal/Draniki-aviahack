@@ -1,2 +1,56 @@
+# ── Уже было ──
 /.venv
 /docs
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# ── Окружения и секреты (API-ключи LLM и т. п.) ──
+venv/
+env/
+.env
+.env.*
+!.env.example
+*.key
+secrets*.json
+
+# ── IDE / ОС ──
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# ── Результаты прогонов (генерируются заново одной командой) ──
+runs/
+output/
+outputs/
+*.log
+
+# ── ML-артефакты ──
+*.pkl
+*.joblib
+mlruns/
+
+# ── Архивы организаторов (распаковываем, архивы не коммитим) ──
+*.zip
+
+# ── Материалы жюри: не держать в репозитории ──
+*Kontrol_i_ekspert*/
+*Только_для_жюри*/
+Rukovodstvo_eksperta.docx
+
+# ── Временные файлы Office ──
+~$*
