@@ -61,8 +61,8 @@ def labeled(pts: list[Point]) -> list[Point]:
     return [p for p in pts if p.y is not None]
 
 
-def split_points(pts: list[Point], split: int, train_inclusive: bool = True) -> tuple[list[Point], list[Point]]:
-    """train: полное 24-ч окно до границы (t+24ч <= split; при train_inclusive=False — строго <).
+def split_points(pts: list[Point], split: int, train_inclusive: bool = False) -> tuple[list[Point], list[Point]]:
+    """Train: полное 24-ч окно строго до границы; train_inclusive=True — сравнение со старым разбиением.
     val: t >= split (полнота окна до as_of уже учтена в labeled)."""
     lab = labeled(pts)
     tr = [p for p in lab if (p.t + H <= split if train_inclusive else p.t + H < split)]
@@ -92,7 +92,7 @@ def expanding_folds(pts: list[Point], n_splits: int = N_SPLITS):
     for k in range(1, n_splits + 1):
         v0, v1 = edges[k][0], edges[k][-1]
         va = [p for p in pts if v0 <= p.t <= v1]
-        tr = [p for p in pts if p.t + H <= v0]
+        tr = [p for p in pts if p.t + H < v0]
         if tr and va and {p.y for p in tr} == {0, 1} and any(p.y for p in va):
             yield tr, va
 

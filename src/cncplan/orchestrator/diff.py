@@ -213,6 +213,10 @@ def diff_runs(before: Path, after: Path) -> dict:
         "before": str(before), "after": str(after),
         "changes": [describe(change) for change in changes],
         "status": {"before": old_manifest.status, "after": new_manifest.status},
+        "readiness": {
+            "before": old_manifest.readiness.status if old_manifest.readiness is not None else None,
+            "after": new_manifest.readiness.status if new_manifest.readiness is not None else None,
+        },
         **route_diff(old_route, new_route),
         "blocked": [
             {"seq": op.seq, "op_code": op.op_code, "name": op.name, "reason_code": op.reason_code,
@@ -230,6 +234,9 @@ def diff_runs(before: Path, after: Path) -> dict:
 def summary_lines(diff: dict) -> list[str]:
     """Краткая сводка diff для консоли."""
     lines = [f"Статус: {diff['status']['before']} → {diff['status']['after']}"]
+    readiness = diff.get("readiness") or {}
+    if readiness.get("before") or readiness.get("after"):
+        lines.append(f"Готовность к исполнению: {readiness.get('before') or '—'} → {readiness.get('after') or '—'}")
     lines.extend(f"Изменение: {text}" for text in diff["changes"])
     for op in diff["changed"]:
         machine = op["changes"].get("machine_id")
@@ -270,7 +277,11 @@ def card_value(value: str | None) -> str:
 def render_markdown(diff: dict) -> str:
     """Лист изменений в Markdown для жюри (diff.md)."""
     out = ["# Лист изменений", "", f"До: `{diff['before']}`  ", f"После: `{diff['after']}`", ""]
-    out += [f"**Статус:** {diff['status']['before']} → {diff['status']['after']}", "", "## Применённые изменения", ""]
+    out.append(f"**Статус:** {diff['status']['before']} → {diff['status']['after']}")
+    readiness = diff.get("readiness") or {}
+    if readiness.get("before") or readiness.get("after"):
+        out += ["", f"**Готовность к исполнению:** {readiness.get('before') or '—'} → {readiness.get('after') or '—'}"]
+    out += ["", "## Применённые изменения", ""]
     out += [f"- {text}" for text in diff["changes"]] or ["- нет"]
     out += ["", "## Маршрут", "", "| № | Операция | Станок до → после | Риск до → после | Причина |", "|---|---|---|---|---|"]
     for op in diff["changed"]:

@@ -90,18 +90,23 @@ def instrument_check(shop: Shop, info: Instrument, row: dict[str, str], lower, u
     """
     notes = []
     fits = True
-    value = upper if upper is not None else lower
+    bounds = sorted({value for value in (lower, upper) if value is not None})
     is_ra = row.get("parameter", "").casefold().startswith("ra")
-    if is_ra and not info.roughness and not info.visual:
+    if info.visual:
+        fits = False
+        notes.append(f"{info.resource_id} предназначено для визуального контроля и не измеряет {row.get('parameter', '')}")
+    elif is_ra and not info.roughness:
         fits = False
         notes.append(f"{info.resource_id} не измеряет шероховатость Ra (в A06_01 нет диапазона Ra)")
     elif not is_ra and info.roughness:
         fits = False
         notes.append(f"{info.resource_id} измеряет только шероховатость Ra, а не {row.get('parameter', '')}")
-    if info.lo is not None and value is not None and info.roughness == is_ra:
-        if not info.lo <= value <= info.hi:
+    if info.lo is not None and info.hi is not None and bounds and info.roughness == is_ra:
+        outside = [value for value in bounds if not info.lo <= value <= info.hi]
+        if outside:
             fits = False
-            notes.append(f"значение {fmt(value)} вне диапазона {fmt(info.lo)}…{fmt(info.hi)}")
+            limits_text = ", ".join(fmt(value) for value in outside)
+            notes.append(f"границы {limits_text} вне диапазона {fmt(info.lo)}…{fmt(info.hi)}")
         else:
             notes.append(f"в диапазоне {fmt(info.lo)}…{fmt(info.hi)}")
     if info.volume is not None:

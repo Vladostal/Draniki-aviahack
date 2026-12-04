@@ -59,9 +59,10 @@ def ops(run_dir: Path) -> dict[str, dict]:
 def base(tmp_path_factory) -> Path:
     """Базовый прогон NP-03 одной командой без флагов адаптеров (все шесть агентов)."""
     root = tmp_path_factory.mktemp("runs")
-    code, result, err = cli("run", "--kit", KIT, "--llm", "none", "--output", root)
+    code, result, err = cli("run", "--kit", KIT, "--llm", "none", "--output", root, "--require-ready")
     assert code == 0, err
     assert result["status"] == "complete", err
+    assert result["readiness"] == {"status": "ready", "reasons": []}, err
     return Path(result["run_dir"])
 
 
@@ -120,6 +121,50 @@ def test_rerun_machine_unavailable(base, tmp_path):
     assert Path(result["diff_md"]).parent == run_dir
     assert "M02 → M01" in Path(result["diff_md"]).read_text(encoding="utf-8")
     assert "Сравнение с базовым прогоном" in err
+    assert result["readiness"]["status"] == "ready"
+
+
+@pytest.mark.parametrize(("changes", "status", "code", "reason"), [
+    (["--set", "A05_01.M02.available=no", "--as-of", "2026-11-20T15:00:00+03:00"],
+     "complete", "review_required", "conditional_operations"),
+    (["--set", "A05_01.M01.available=no", "--set", "A05_01.M02.available=no",
+      "--set", "A05_01.M03.available=no"], "blocked", "blocked", "blocked_operations"),
+    (["--set", "A06_01.INS-04.description=Нутромер 10.01…12 мм, шаг 0.001 мм"],
+     "complete", "review_required", "technologist_review"),
+])
+def test_require_ready_uses_post_document_assessment(base, tmp_path, changes, status, code, reason):
+    """Строгий CLI сохраняет пакет и причины для условного или заблокированного расчёта."""
+    rc, result, err = cli("rerun", "--base", base, "--output", tmp_path, "--require-ready", *changes)
+    assert rc == 3, err
+    assert result["status"] == status and result["readiness"]["status"] == code
+    findings = {item["code"]: item["details"] for item in result["readiness"]["reasons"]}
+    assert findings[reason]
+    if "INS-04" in changes[-1]:
+        assert "A4-SI-RQ-25" in findings[reason]
+    run_dir = Path(result["run_dir"])
+    assert (run_dir / "out" / "МК.docx").is_file()
+    assert read_json(run_dir / "diff.json")["readiness"] == {"before": "ready", "after": code}
+
+
+def test_invalid_artifact_overrides_complete_status(monkeypatch, tmp_path):
+    """SYNTHETIC: A5 сообщил об успешном выпуске, но содержимое одного документа изменилось."""
+    from cncplan.agents.a5_docs import agent
+
+    original_run = agent.run
+
+    def corrupt_route_card(ctx):
+        """Меняет МК после фиксации её SHA-256 в отчёте A5."""
+        result = original_run(ctx)
+        route_card = next(item for item in result.payload.files if item["kind"] == "МК")
+        (ctx.run_dir / route_card["path"]).write_text("SYNTHETIC", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(agent, "run", corrupt_route_card)
+    rc, result, err = cli("run", "--kit", KIT, "--output", tmp_path, "--llm", "none")
+    assert rc == 1, err
+    assert result["status"] == "invalid" and result["readiness"]["status"] == "blocked"
+    assert any(item["code"] == "documents_verified" and "SHA-256" in str(item["details"])
+               for item in result["readiness"]["reasons"])
 
 
 def test_rerun_spindle_limit_reaches_a4(base, tmp_path):

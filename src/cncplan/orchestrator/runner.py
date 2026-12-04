@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 from uuid import uuid4
 
@@ -23,7 +24,10 @@ from cncplan.io.kit_loader import Kit, participant_path, source_ref
 from cncplan.llm.facts import norms_facts, route_facts
 from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, read_llm_environment
 
-from .checks import check_forecast, check_geometry, check_kit, check_route
+from .checks import (
+    Readiness, assess_readiness, check_documents, check_forecast, check_geometry,
+    check_inspection_coverage, check_kit, check_route,
+)
 
 FILES = {
     "A1": "01_norms.json", "A2": "02_geometry.json", "A6": "06_forecast.json",
@@ -75,6 +79,7 @@ class Manifest(BaseModel):
     reused_from: Path | None = None
     control_kit_allowed: bool = False
     status: str
+    readiness: Readiness | None = None
     agents: dict[str, str] = Field(default_factory=dict)
     issues: list[str] = Field(default_factory=list)
     outputs: dict[str, str] = Field(default_factory=dict)
@@ -254,8 +259,9 @@ def execute(
         digest = sha256((run_dir / FILES[agent]).read_bytes()).hexdigest()
         event(agent, kind, file=FILES[agent], sha256=digest)
 
-    def record_explanation(agent: str, task: str, facts: dict, reuse: bool = False) -> None:
-        """Сохраняет LLM-пояснение агента (или берёт его из базы при rerun)."""
+    def get_explanation(agent: str, task: str, facts: dict, reuse: bool = False) -> tuple[ClaudeResult, bool, int]:
+        """Получает пояснение из API, заглушки или совпадающего базового прогона."""
+        started = perf_counter()
         filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         model = llm.model_for(agent)
         result = None
@@ -268,12 +274,17 @@ def execute(
         reused = result is not None
         if result is None:
             result = explain(model, task, facts, api_key=api_key if active_provider == "anthropic" else None)
+        return result, reused, round((perf_counter() - started) * 1000)
+
+    def record_explanation(agent: str, result: ClaudeResult, reused: bool, duration_ms: int) -> None:
+        """Сохраняет пояснение и длительность его получения в общем журнале."""
+        filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         save(run_dir / filename, result)
         manifest.outputs[f"{agent}_claude"] = filename
         manifest.llm_status[agent] = result.status
         event(
             agent, "llm_cache_hit" if reused else "llm", provider=result.provider,
-            model=model, status=result.status, reason=result.reason,
+            model=result.model, status=result.status, reason=result.reason, duration_ms=duration_ms,
         )
 
     def initial(agent: str) -> tuple[Envelope, str]:
@@ -379,27 +390,38 @@ def execute(
             manifest.status = "process_only" if process is not None else "route_only"
 
         if active_provider != "none" and manifest.status != "invalid":
-            record_explanation(
-                "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
-                norms_facts(results["A1"].payload), reuse=same_norms(base, results["A1"]),
-            )
-            record_explanation(
-                "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
-                route_facts(route.payload),
-            )
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                a1_text = pool.submit(
+                    get_explanation, "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
+                    norms_facts(results["A1"].payload), reuse=same_norms(base, results["A1"]),
+                )
+                a3_text = pool.submit(
+                    get_explanation, "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
+                    route_facts(route.payload),
+                )
+                record_explanation("A1", *a1_text.result())
+                record_explanation("A3", *a3_text.result())
 
         if "A5" in plugins and manifest.status != "invalid":
+            assert process is not None  # A5 подключается только при наличии A4.
             event("A5", "started")
             (run_dir / "out").mkdir()
             # A5 читает manifest.json из папки прогона: сохраняем актуальное состояние до выпуска.
             save(run_dir / "manifest.json", manifest)
-            record_result("A5", plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy())))
+            docs = plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy()))
+            record_result("A5", docs)
+            checks.extend((check_inspection_coverage(kit, process.payload), check_documents(run_dir, docs.payload)))
+            save(run_dir / "invariants.json", [check.model_dump() for check in checks])
+            if any(not check.ok for check in checks):
+                manifest.status = "invalid"
         for agent in ("A3", "A4", "A5"):
             if agent in results:
                 manifest.agents[agent] = "расчёт"
-        save(run_dir / "questions.json", [
-            question.model_dump() for result in results.values() for question in result.questions
-        ])
+        questions = [question for result in results.values() for question in result.questions]
+        manifest.readiness = assess_readiness(
+            route.payload, process.payload if process else None, questions, checks, docs_generated="A5" in results,
+        )
+        save(run_dir / "questions.json", [question.model_dump() for question in questions])
     except Exception as error:
         manifest.status = "failed"
         event("runner", "failed", message=str(error))
@@ -470,5 +492,8 @@ def chain_summary(run_dir: Path, manifest: Manifest) -> list[str]:
             f"вопросов: {questions}"
         )
     lines.append(f"Статус: {manifest.status}; замечаний к входам: {len(manifest.issues)}")
+    if manifest.readiness is not None:
+        lines.append(f"Готовность к исполнению: {manifest.readiness.status}")
+        lines.extend(f"  {item.code}: {', '.join(item.details)}" for item in manifest.readiness.reasons)
     lines.extend(f"  ! {issue}" for issue in manifest.issues)
     return lines

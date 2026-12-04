@@ -256,7 +256,7 @@ def test_transfer_inserted_across_blocked_position():
 
 @pytest.mark.parametrize("kind", ["counterbore", "bottom_step"])
 def test_bottom_element_off_axis_gets_op70_with_warning(kind):
-    """Элемент снизу не на оси из A05_03: OP70 назначается без якоря и с неблокирующим вопросом."""
+    """Элемент снизу вне оси из A05_03: OP70 условна до подтверждения привязки."""
     kit = kit_of()
     geometry = synthetic_geometry(kit)
     axis = next(f for f in geometry.features if f.fid == fid_of(geometry, "H01")).position
@@ -264,13 +264,20 @@ def test_bottom_element_off_axis_gets_op70_with_warning(kind):
     off = add_element(kit, geometry, "X02", kind, {"x": axis["x"] + 30, "y": axis["y"]}, ["-Z"])
     plan = route(kit, geometry)
     op70 = ops(plan)["OP70"]
-    assert op70.status == "planned" and {aligned, off} <= set(op70.features)
+    assert op70.status == "conditional" and op70.reason_code == "SETUP_UNCONFIRMED"
+    assert {aligned, off} <= set(op70.features)
     assert not [op for op in plan.ops if op.status == "blocked"]
     question = next(q for q in plan.questions if q.qid == "A3-ANCHOR-OP70")
     assert question.severity == "warn" and question.affected_ops == [op70.seq]
     assert off in question.text and aligned not in question.text and "не соосен оси H01" in question.text
     assert "переустанова" in question.what_to_clarify and "ОК технического контроля" in question.default_assumed
     assert_questions_filled(plan)
+    # Если A4 вынесла в блокировку только элемент без оси, у оставшейся операции есть привязка.
+    refusals = [Infeasibility(op_code="OP70", machine_id=m, reason_code="TEST", features=[off])
+                for m in ("M01", "M02", "M03")]
+    after_split = route(kit, geometry, refusals=refusals)
+    assert ops(after_split)["OP70"].status == "planned"
+    assert all(q.qid != "A3-ANCHOR-OP70" for q in after_split.questions)
     # Якорь соосного элемента сохраняется: блокировка операции оси делает OP70 условной.
     axis_op = next(op.op_code for op in plan.ops if op.op_code and fid_of(geometry, "H01") in op.features)
     refusals = [Infeasibility(op_code=axis_op, machine_id=m, reason_code="TEST") for m in ("M01", "M02", "M03")]

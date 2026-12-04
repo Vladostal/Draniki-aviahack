@@ -183,13 +183,14 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
         assert body["output_config"]["format"]["type"] == "json_schema"
         assert body["output_config"]["effort"] == "low"
         assert body["max_tokens"] == 1600
-        requests.append(body)
         model = body["model"]
-        text = {
-            1: "Применимо правило U03.",
-            2: "OP25 назначена на M01.",
-            3: "Для уступа нужна фреза Ø999.",
-        }[len(requests)]
+        if model == "claude-haiku-5-5":
+            text = "Применимо правило U03."
+        elif any(item["model"] == model for item in requests):
+            text = "Для уступа нужна фреза Ø999."
+        else:
+            text = "OP25 назначена на M01."
+        requests.append(body)
         return httpx.Response(200, headers={"request-id": "req_test"}, json={
             "id": f"msg_{len(requests)}", "type": "message", "role": "assistant", "model": model,
             "content": [{"type": "text", "text": json.dumps({"text": text})}],
@@ -203,7 +204,7 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     result = cli_run(tmp_path, capsys, "--llm", "anthropic")
     run_dir = Path(result["run_dir"])
     assert result["llm_status"] == {"A1": "ok", "A3": "ok"}
-    assert [item["model"] for item in requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert sorted(item["model"] for item in requests) == ["claude-haiku-5-5", "claude-sonnet-5-5"]
     assert read_json(run_dir / "03_route.anthropic.json")["text"] == "OP25 назначена на M01."
 
     assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
@@ -258,5 +259,5 @@ def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
     updated = json.loads(capsys.readouterr().out)
     assert updated["llm_status"] == {"A1": "ok", "A3": "ok"}
-    assert calls == ["test-haiku", "claude-sonnet-5-5"]
+    assert sorted(calls) == ["claude-sonnet-5-5", "test-haiku"]
     assert "env-test-key" not in (Path(updated["run_dir"]) / "manifest.json").read_text(encoding="utf-8")

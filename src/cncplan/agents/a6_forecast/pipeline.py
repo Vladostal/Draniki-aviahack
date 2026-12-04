@@ -106,7 +106,7 @@ def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, 
     """Прогноз риска нового FAILURE в (as_of, as_of+24ч] для каждого станка из machines.
 
     Берутся только строки A08 с timestamp ≤ as_of и события A09 с started_at ≤ as_of (U09).
-    Валидационная модель учится на точках с t+24ч ≤ split и проверяется на t ≥ split;
+    Валидационная модель учится на точках с t+24ч < split и проверяется на t ≥ split;
     прогноз выдаёт модель, переобученная на всех размеченных точках. Если проверить модель
     нечем, риск не выдаётся: станки получают status insufficient_data и вопрос технологу.
     """
@@ -140,11 +140,10 @@ def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, 
     pts = build_points(series, events, series_ids, labels_until)
 
     # ---- валидационная модель (только train до границы) ----
-    train, val = split_points(pts, split_s, train_inclusive=True)
-    train_strict, _ = split_points(pts, split_s, train_inclusive=False)
+    train, val = split_points(pts, split_s)
     metrics: dict = {"n_train": len(train), "n_val": len(val), "n_val_pos": int(sum(p.y for p in val)),
-                     "n_train_strict_lt_split": len(train_strict),
-                     "n_pos_train_strict_lt_split": int(sum(p.y for p in train_strict)),
+                     "n_train_strict_lt_split": len(train),
+                     "n_pos_train_strict_lt_split": int(sum(p.y for p in train)),
                      "events_val": _count_events(val, events) if val else 0}
     validation = _train(train) if val else None
     problem = None
@@ -159,7 +158,7 @@ def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, 
     if validation:
         C, table, vlevels, vpipe = validation
         vinfo = _model_info(vpipe, names, C, table, train, events,
-                            f"t+24ч <= {split}; валидация t >= {split} и t+24ч <= конца покрытия A09")
+                            f"t+24ч < {split}; валидация t >= {split} и t+24ч <= конца покрытия A09")
         Xv, yv = xy(val)
         pv = vpipe.predict_proba(Xv)[:, 1]
         high = pv >= vlevels["high"]
@@ -257,7 +256,7 @@ def _assumptions(dtype: str | None, levels: dict, problem: str | None) -> list[s
     if problem:
         out.append(f"Модель не проверена ({problem}): риск не выдаётся, уровни unknown.")
     out += [
-        "Граница train: t+24ч <= split (U09); строгий вариант t+24ч < split приведён в metrics (…_strict_lt_split).",
+        "Граница train: t+24ч < split (U09); то же правило применяется внутри временного CV.",
         "Метрики относятся к валидационной модели (обучена до split); прогноз выдаёт refit-модель inference_model.",
         "Если operating_hours_h уменьшается (например, на стыке истории и новых показаний), это фиксируется как "
         "разрыв ряда наработки: приращение через стык считается пропуском, остальные признаки не меняются; "

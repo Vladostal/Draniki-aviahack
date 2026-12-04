@@ -156,16 +156,16 @@ def test_future_rows_do_not_change_forecast(tmp_path, np03):
 
 # ---------- разбиение U09 ----------
 def test_split_has_complete_windows():
-    """train: t+24ч ≤ split; val: t ≥ split и полное окно до as_of."""
+    """Train: t+24ч < split; val: t ≥ split и полное окно до as_of."""
     as_of, split = parse_ts(AS_OF), parse_ts("2026-11-19T00:00:00+03:00")
     series = Telemetry([r for r in read_a08(A08) if r["ts"] <= as_of]).series()
     events = cut_events(read_a09(A09), as_of)
     pts = build_points(series, events, sorted(series), as_of)
     tr, va = split_points(pts, split)
-    assert all(p.t + H <= split for p in tr)
+    assert all(p.t + H < split for p in tr)
     assert all(p.t >= split and p.t + H <= as_of for p in va)
-    trs, _ = split_points(pts, split, train_inclusive=False)
-    assert len(tr) - len(trs) == 3                       # три точки ровно на границе
+    inclusive, _ = split_points(pts, split, train_inclusive=True)
+    assert len(inclusive) - len(tr) == 3  # три точки ровно на границе
     assert all(p.y is not None and p.skip is None for p in tr + va)
 
 
@@ -178,7 +178,7 @@ def test_cv_folds_are_purged():
     folds = list(expanding_folds(tr_all))
     assert folds
     for tr, va in folds:
-        assert max(p.t + H for p in tr) <= min(p.t for p in va)
+        assert max(p.t + H for p in tr) < min(p.t for p in va)
 
 
 # ---------- сквозной прогноз NP-03 ----------
@@ -195,7 +195,7 @@ def test_np03_forecasts_for_kit_machines(np03):
 def test_np03_counts_and_metrics(np03):
     """Размеры выборок и метрики на выданных данных."""
     m = np03.metrics
-    assert (m["n_train"], np03.model.n_pos_train, np03.model.n_events_train) == (1083, 168, 21)
+    assert (m["n_train"], np03.model.n_pos_train, np03.model.n_events_train) == (1080, 168, 21)
     assert m["n_train_strict_lt_split"] == 1080
     assert (m["n_val"], m["n_val_pos"], m["events_val"]) == (195, 32, 4)
     assert m["pr_auc"] > 5 * m["pr_auc_prior"]

@@ -80,3 +80,4 @@ class DocsReport(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     files: list[dict] = Field(min_length=1)
+    links_ok: bool | None = None

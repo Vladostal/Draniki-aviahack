@@ -41,6 +41,7 @@ BLOCK_TEXT = {
     "RESOURCE_MISSING": "в справочниках нет строки, на которую ссылается операция",
     "NO_APPLICABLE_MACHINE": "ни один станок не проходит проверки A05/A06",
     "NO_COMMON_MACHINE": "у OP50 и OP60 нет общего допустимого станка для одного установа",
+    "NO_TOOL_FOR_DIA": "нет подходящего инструмента или перехода для требуемого диаметра",
     "UNSUPPORTED_FEATURE": "технология для элемента не подобрана",
     "UNLINKED_REQUIREMENT": "требования A02 не связаны ни с одним элементом STEP",
 }
@@ -155,7 +156,7 @@ def hole_reason(kit: Kit, requirements: list[str]) -> tuple[str, str]:
     missing = [row for code in ("OP40", *FINISH_PAIR) for row in missing_rows(kit, code)]
     if missing:
         return "RESOURCE_MISSING", f"{'; '.join(missing)}{REST_TOOLS}{text}"
-    return "UNSUPPORTED_FEATURE", text
+    return "NO_TOOL_FOR_DIA", text
 
 
 def feature_operations(
@@ -589,6 +590,9 @@ def make_operation(
     elif chosen and chosen.level in {"high", "unknown"}:
         status = "conditional"
         reason = "HIGH_RISK" if chosen.level == "high" else "RISK_UNCONFIRMED"
+    elif any(fid in need.unanchored for fid in need.features):
+        status = "conditional"
+        reason = "SETUP_UNCONFIRMED"
     sources = [kit.files["order"].at("Партия")] if op and machine else []
     if op:
         sources.append(kit.files["A05_02"].at(op.operation_id))
@@ -693,6 +697,7 @@ def blocked_question(op: RouteOperation, need: OperationNeed, describe: Describe
         "NO_APPLICABLE_MACHINE": f"На каком рабочем месте выполнять {code}: по A05/A06 ни один станок не проходит.",
         "NO_COMMON_MACHINE": "Допустимо ли выполнять OP50 и OP60 на разных станках с переустановом "
                              "или какой станок выделить под оба перехода.",
+        "NO_TOOL_FOR_DIA": f"Какой инструмент и переход для {code} обеспечат диаметр, его допуск и шероховатость из A02.",
         "UNSUPPORTED_FEATURE": f"Какой операцией A05_02 и каким инструментом обрабатывать {code}.",
         "UNLINKED_REQUIREMENT": "Какому элементу STEP соответствуют эти строки A02 или исправить модель.",
     }.get(op.reason_code)
@@ -704,14 +709,14 @@ def blocked_question(op: RouteOperation, need: OperationNeed, describe: Describe
 
 
 def anchor_question(op: RouteOperation, need: OperationNeed, describe: Describer) -> Question | None:
-    """Неблокирующий вопрос: элемент снизу назначен без оси привязки, названной в переходах A05_03."""
+    """Вопрос по условному назначению без подтверждённой оси привязки из A05_03."""
     fids = [fid for fid in op.features if fid in need.unanchored]
     if not fids or op.status == "blocked":
         return None
     elements = "; ".join(f"{describe.element(fid)} — {need.unanchored[fid]}" for fid in fids)
     return Question(
         qid=f"A3-ANCHOR-{op.key}", origin_agent="A3", severity="warn",
-        text=f"{op.seq} {op.op_code} «{op.name}» назначена без оси привязки из A05_03: {elements}.",
+        text=f"{op.seq} {op.op_code} «{op.name}» назначена условно: ось привязки из A05_03 не подтверждена. {elements}.",
         affected_ops=[op.seq],
         what_to_clarify=f"Как привязать {', '.join(describe.element(fid) for fid in fids)} после переустанова: "
                         f"по какой базе или оси задать нуль для {op.op_code}.",
