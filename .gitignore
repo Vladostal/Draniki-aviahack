@@ -1,6 +1,5 @@
 # ── Уже было ──
 /.venv
-/docs
 
 # ── Python ──
 __pycache__/
@@ -54,3 +53,6 @@ Rukovodstvo_eksperta.docx
 
 # ── Временные файлы Office ──
 ~$*
+
+# ── Вибрационные записи осциллографа (67 МБ, качаем с Drive, см. data/vibro/README.md) ──
+*.dat
