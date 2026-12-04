@@ -14,6 +14,8 @@ class Candidate(BaseModel):
     reason_code: str | None = None
     risk: float | None = None
     level: RiskLevel | None = None
+    detail: str | None = None
+    evidence: list[str | dict] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
 
 
@@ -51,9 +53,18 @@ class RoutePlan(BaseModel):
 
 
 class Infeasibility(BaseModel):
+    """Отказ A4: пара «операция — станок» невыполнима целиком или для части элементов.
+
+    Пустой `features` означает отказ для всей операции на этом станке. Непустой список
+    называет fid элементов A2, которые нельзя выполнить этой операцией на этом станке;
+    остальные элементы операции остаются выполнимыми.
+    """
+
     op_code: str
     machine_id: str
     reason_code: str
+    features: list[str] = Field(default_factory=list)
+    text: str | None = None
     evidence: list[str | dict] = Field(default_factory=list)
 
 

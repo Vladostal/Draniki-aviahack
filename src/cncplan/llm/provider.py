@@ -19,14 +19,18 @@ LLM_PROVIDERS = ("none", "auto", "stub", "anthropic")
 
 
 class LLMSettings(BaseModel):
+    """Выбор провайдера и моделей для текстовых пояснений A1 и A3."""
+
     provider: Literal["none", "auto", "stub", "anthropic"] = "none"
     norms_model: str = "claude-haiku-5-5"
     route_model: str = "claude-sonnet-5-5"
 
     def model_for(self, agent: str) -> str:
+        """Модель для пояснения агента A1 или A3."""
         return {"A1": self.norms_model, "A3": self.route_model}[agent]
 
     def effective_provider(self, api_key: str) -> str:
+        """Фактический провайдер: auto выбирает anthropic при наличии ключа, иначе заглушку."""
         if self.provider == "auto":
             return "anthropic" if api_key else "stub"
         if self.provider == "anthropic" and not api_key:
@@ -35,10 +39,14 @@ class LLMSettings(BaseModel):
 
 
 class Explanation(BaseModel):
+    """Структурированный ответ модели: только текст пояснения."""
+
     text: str = Field(min_length=1, max_length=1600)
 
 
 class ClaudeResult(BaseModel):
+    """Результат запроса пояснения: статус, текст и хеш запроса для воспроизводимости."""
+
     provider: Literal["anthropic", "stub"] = "anthropic"
     model: str
     status: Literal["ok", "stub", "fallback"]
@@ -56,6 +64,7 @@ def read_llm_environment() -> dict[str, str]:
 
 
 def fact_tokens(text: str) -> set[str]:
+    """Коды (M01, OP30, RQ-05) и числа текста: пояснение не должно вводить новых."""
     tokens = set()
     for match in FACT_TOKEN.finditer(text):
         if code := match.group("code"):
