@@ -2,7 +2,9 @@
 
 Модель `Kit` из KitLoader хранит не все колонки A05_01/A05_02 (нет positioning_limit_mm,
 constraints, method, control, measurement_ids). Их A4 дочитывает здесь из тех же файлов,
-на которые ссылается `kit.files`, поэтому источник и sha256 совпадают.
+на которые ссылается `kit.files` (`kit.path(...)`), поэтому источник и sha256 совпадают.
+При перезапуске с изменёнными условиями оркестратор кладёт изменённые CSV в папку прогона,
+и `kit.path` указывает уже на них. Пределы n и F берутся из `kit.machines`.
 """
 
 from __future__ import annotations
@@ -114,6 +116,7 @@ class Shop:
     """Справочники цеха и требования в удобном для A4/A5 виде, с источниками."""
 
     def __init__(self, kit: Kit):
+        """Дочитывает колонки A05_01 и A05_02, которых нет в моделях `Kit`."""
         self.kit = kit
         self.machines_raw = read_rows(kit.path("A05_01"), "machine_id")
         self.operations_raw = read_rows(kit.path("A05_02"), "operation_id")
@@ -124,8 +127,23 @@ class Shop:
         return base.at(row, column) if row else base
 
     def machine_max(self, machine_id: str, column: str) -> float | None:
-        """Предел станка из A05_01 (max_spindle_rpm, max_feed_mm_min, positioning_limit_mm)."""
+        """Предел станка из A05_01 (max_spindle_rpm, max_feed_mm_min, positioning_limit_mm).
+
+        n и F берутся из `kit.machines` (их видит и A3), остальные колонки — из файла `kit.path`.
+        """
+        machine = self.kit.machines.get(machine_id)
+        if machine is not None and column in ("max_spindle_rpm", "max_feed_mm_min"):
+            return getattr(machine, column)
         return num(self.machines_raw.get(machine_id, {}).get(column))
+
+    def transition(self, transition_id: str) -> dict[str, str]:
+        """Строка A05_03; отсутствующий переход — пустой словарь (его ловит проверка выполнимости)."""
+        return self.kit.transitions.get(transition_id, {})
+
+    def transition_ids(self, op_code: str) -> list[str]:
+        """Переходы операции по A05_02; операции нет в справочнике — пустой список."""
+        operation = self.kit.operations.get(op_code)
+        return list(operation.transition_ids) if operation else []
 
     def machine_label(self, machine_id: str | None) -> str:
         """«<станок> (<модель>)» по A05_01."""

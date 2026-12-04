@@ -44,10 +44,20 @@ def bounded_range(shop: Shop, mode_id: str, machine_id: str, low_col: str, high_
     return lo, hi, text
 
 
+def split_passes(cut: float, ap_max: float) -> tuple[int, float]:
+    """Число проходов и ap: съём делится поровну, ap ≤ ap_max."""
+    passes = max(1, math.ceil(cut / ap_max - 1e-9))
+    return passes, round(cut / passes, 3)
+
+
 def select_mode(shop: Shop, transition_id: str, machine_id: str, cut: float | None,
-                depth: Depth) -> tuple[Mode | None, str | None]:
-    """Режим перехода на станке. Возвращает (режим, примечание) или (None, причина)."""
-    transition = shop.kit.transitions[transition_id]
+                depth: Depth, others: list[tuple[str, float | None, Depth]] = ()) -> tuple[Mode | None, str | None]:
+    """Режим перехода на станке. Возвращает (режим, примечание) или (None, причина).
+
+    ap и число проходов считаются по самому глубокому элементу операции (`depth`, `cut`);
+    для остальных элементов (`others`: метка, съём, глубина) проходы печатаются в выводе ap.
+    """
+    transition = shop.transition(transition_id)
     mode_id = transition.get("cutting_resource_id", "")
     if not mode_id:
         return None, "режим не назначается (переход без резания / ручной)"
@@ -91,14 +101,20 @@ def select_mode(shop: Shop, transition_id: str, machine_id: str, cut: float | No
                        derivation=f"глубина не определена по A02 — принято ap_max {fmt(ap_max)} мм")
             note = "глубина резания не определена по A02"
         else:
-            passes = max(1, math.ceil(cut / ap_max - 1e-9))
-            value = round(cut / passes, 3)
+            passes, value = split_passes(cut, ap_max)
             if ap_min is not None and value < ap_min:
                 value = ap_min
                 note = f"съём {fmt(cut)} мм меньше ap_min {fmt(ap_min)} мм"
-            ap = Value(value=value, unit="мм", sources=ap_sources,
-                       derivation=f"съём {fmt(cut)} мм ({depth.text}); ap ≤ {fmt(ap_max)} → "
-                                  f"{passes} прох. по {fmt(value)} мм")
+            derivation = (f"съём {fmt(cut)} мм ({depth.text}); ap ≤ {fmt(ap_max)} → "
+                          f"{passes} прох. по {fmt(value)} мм")
+            for label, other_cut, other_depth in others:
+                if other_cut is None or other_cut <= 0:
+                    continue
+                other_passes, other_value = split_passes(other_cut, ap_max)
+                derivation += (f"; {label}: съём {fmt(other_cut)} мм ({other_depth.text}) → "
+                               f"{other_passes} прох. по {fmt(other_value)} мм")
+                ap_sources.extend(other_depth.sources)
+            ap = Value(value=value, unit="мм", sources=ap_sources, derivation=derivation)
     mode = Mode(cutting_resource_id=mode_id, policy=policy, n=n, F=feed, ap=ap, passes=passes)
     return mode, note
 
@@ -114,13 +130,13 @@ def cut_plan(shop: Shop, transition_ids: list[str], depth: Depth) -> dict[str, f
     if depth.value is None or depth.kind == "face":
         return plan
     cutting = [tid for tid in transition_ids
-               if num(shop.kit.modes.get(shop.kit.transitions[tid].get("cutting_resource_id", ""), {})
+               if num(shop.kit.modes.get(shop.transition(tid).get("cutting_resource_id", ""), {})
                       .get("ap_max_mm")) is not None]
-    finishing = [tid for tid in cutting if policy_of(shop.kit.transitions[tid].get("action", "")) == "finish"]
+    finishing = [tid for tid in cutting if policy_of(shop.transition(tid).get("action", "")) == "finish"]
     roughing = [tid for tid in cutting if tid not in finishing]
     if finishing and roughing:
         finish_id = finishing[-1]
-        mode_id = shop.kit.transitions[finish_id]["cutting_resource_id"]
+        mode_id = shop.transition(finish_id)["cutting_resource_id"]
         allowance = min(num(shop.kit.modes[mode_id]["ap_max_mm"]) or 0, depth.value)
         for tid in roughing:
             plan[tid] = round(depth.value - allowance, 6)

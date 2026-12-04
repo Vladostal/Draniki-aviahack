@@ -17,47 +17,27 @@ class Value(BaseModel):
     sources: list[SourceRef] = Field(default_factory=list)
     derivation: str = ""
 
-    def source_text(self) -> str:
-        """Короткие ссылки: «A06_02 <режим>.n_min_rpm; A05_01 <станок>.max_spindle_rpm»."""
-        return "; ".join(short(ref) for ref in self.sources)
-
-
-def short(ref: SourceRef) -> str:
-    """Короткое имя источника для печати в ячейке."""
-    name = ref.file.rsplit("/", 1)[-1].lstrip("!")
-    for code in ("A05_01", "A05_02", "A05_03", "A06_01", "A06_02", "A04"):
-        if name.startswith(code):
-            name = code
-            break
-    else:
-        if "Требования" in name:
-            name = "A02"
-        elif "Задание" in name:
-            name = "Задание"
-        elif name.lower().endswith((".step", ".stp")):
-            name = "STEP"
-    text = name
-    if ref.row_key:
-        text += f" {ref.row_key}"
-    if ref.column:
-        text += f".{ref.column}"
-    return text
-
 
 class CheckResult(BaseModel):
-    """Одна проверка выполнимости (операция × станок)."""
+    """Одна проверка выполнимости (операция × станок).
+
+    `elements` и `fids` пусты для проверок всей операции (станок, инструмент, режим) и
+    называют элементы A02 и STEP для проверок по элементу (ширина, радиус, Ø, вылет, позиция).
+    """
 
     check: str
     ok: bool
     reason_code: str | None = None
     text: str
+    elements: list[str] = Field(default_factory=list)
+    fids: list[str] = Field(default_factory=list)
 
 
 class Mode(BaseModel):
     """Режим резания перехода: n, F, ap, число проходов."""
 
     cutting_resource_id: str
-    policy: str  # finish | mid
+    policy: str  # политика: finish (чистовая) или mid (середина диапазона)
     n: Value
     F: Value
     ap: Value | None = None
@@ -65,13 +45,12 @@ class Mode(BaseModel):
 
     def cell(self) -> str:
         """Текст графы «Режимы n / F / ap»."""
+        from .tables import fmt
         ap = "—"
         if self.ap is not None and self.ap.value is not None:
-            from .tables import fmt
             ap = f"{fmt(self.ap.value)} мм"
             if self.passes > 1:
                 ap += f" × {self.passes} прох."
-        from .tables import fmt
         return f"{fmt(self.n.value)} об/мин / {fmt(self.F.value)} мм/мин / {ap}"
 
 
@@ -138,13 +117,19 @@ class InspectionLine(BaseModel):
 
 
 class InspectionCard(BaseModel):
-    """ОК технического контроля (самостоятельная операция, U04)."""
+    """ОК технического контроля (самостоятельная операция, U04).
+
+    Если A3 не нашёл рабочего места контроля, карта остаётся одна: `status="blocked"` и
+    `block_reason` с причиной; отдельная ОК-заглушка для этой операции не выпускается.
+    """
 
     card_id: str
     seq: str
     op_code: str
     workplace: str | None
     machine: str | None
+    status: str = "planned"
+    block_reason: str | None = None
     setup_text: str = ""
     lines: list[InspectionLine] = Field(default_factory=list)
     t_pz: Value | None = None

@@ -83,11 +83,21 @@ def hole_diameter(shop: Shop, element_id: str) -> float | None:
 
 
 def instrument_check(shop: Shop, info: Instrument, row: dict[str, str], lower, upper) -> tuple[bool | None, str]:
-    """Подходит ли СИ: диапазон, рабочий объём, щуп для отверстий, отношение допуска к шагу."""
+    """Подходит ли СИ: вид величины, диапазон, рабочий объём, щуп для отверстий, отношение допуска к шагу.
+
+    Вид величины: шероховатость Ra измеряет только СИ с диапазоном «Ra …» (профилометр),
+    а размеры и координаты — не профилометр.
+    """
     notes = []
     fits = True
     value = upper if upper is not None else lower
     is_ra = row.get("parameter", "").casefold().startswith("ra")
+    if is_ra and not info.roughness and not info.visual:
+        fits = False
+        notes.append(f"{info.resource_id} не измеряет шероховатость Ra (в A06_01 нет диапазона Ra)")
+    elif not is_ra and info.roughness:
+        fits = False
+        notes.append(f"{info.resource_id} измеряет только шероховатость Ra, а не {row.get('parameter', '')}")
     if info.lo is not None and value is not None and info.roughness == is_ra:
         if not info.lo <= value <= info.hi:
             fits = False
