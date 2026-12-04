@@ -1,10 +1,29 @@
 # Архитектура мультиагентной системы — CNC-Plan NP (Команда 3, NP-03)
 
-> Проект архитектуры мультиагентного прототипа. Начните с разделов 1–4 и 10. Команды `cncplan` и `make` ниже описывают планируемый интерфейс. Текущая установка и проверки описаны в [README.md](../README.md).
+> Проект архитектуры мультиагентного прототипа с отметкой фактического состояния кода (см. «Статус реализации» ниже). Фактический интерфейс, команды и состав результатов описаны в [README.md](../README.md), ML-агент — в [A6_FORECAST.md](A6_FORECAST.md). Разделы 8–11 — исходный план; команды `make`, `trace`, `whatif`, интерфейс Streamlit и КЭ в них не реализованы.
 > Дата: 04.12.2026. Разработка 4–5 декабря, защита 6 декабря.
 > Как получен документ: 4 независимых варианта архитектуры (на максимум баллов / передовой 2026 / надёжность на защите / глубина технолога) → оценка тремя судьями (жюри Т1, скептик-инженер, технолог) → синтез победителя («технолог», ~80/105) с лучшими идеями остальных.
 > **Числа в JSON-примерах ниже иллюстративные** (форма контракта), а не результаты расчёта.
 > Источник истины — только ТЗ участника и выданные файлы. Материалы жюри (`05_Kontrol_i_ekspert`) не читаем и не используем никогда.
+
+## Статус реализации (на 05.12.2026)
+
+Реализовано и работает офлайн: `cncplan run | doctor | rerun | diff`; все шесть агентов; цикл A3 ⇄ A4 с кодами причин; кэш A1, A2 и A6 при `rerun`; применение изменений (`--set`, `--drop`, `--change`, `--as-of`, `--telemetry`); проверки согласованности (`invariants.json`); документы A5 в DOCX и HTML. Контракты — `src/cncplan/contracts/*.py`, оркестрация — `orchestrator/runner.py`, изменения — `io/change_applier.py`, сравнение — `orchestrator/diff.py`.
+
+Описано ниже, но **не реализовано**:
+
+| Пункт плана | Как сейчас |
+|---|---|
+| Правила в YAML (`rules/*.yaml`, `config/*.yaml`) | пункты A04 разбираются из выданного `.docx` во время прогона (`a1_norms.py`), политики и пороги заданы в коде и вынесены в вопросы технологу |
+| `Traced`-значения, `trace.jsonl`, `cncplan trace`, рендерер без источника | у значений в JSON есть `sources` (файл, ключ строки, столбец, sha256) и `derivation`; источник печатается под числом в картах; цепочку находят по файлам прогона (README, раздел 6) |
+| What-if и `fragility.json`, `flip_if` | не делаются; сравнение — `rerun` и `diff` |
+| `make`, Streamlit, Dockerfile | нет; всё через CLI и `Комплект_ТД.html` |
+| A2 в subprocess, regex-парсер STEP, 3D-сетка | A2 вызывается в потоке раннера; при ошибке чтения STEP прогон завершается с сообщением, запасного парсера нет |
+| Венгерский алгоритм, `delta_volume`, `access.py` | связь по виду, координатам и размерам с допуском 0,05 мм (`matching.py`); полости определяются как «габаритный бокс минус деталь» (`brep.py`) |
+| `Комплект_ТД.docx`, `KE_*.pdf` (КЭ), Тшт-к, КИМ, `vc`, `fz` | нет; вместо единого DOCX — отдельные файлы и `Комплект_ТД.html` |
+| LightGBM, `model_card.json`, сохранённая модель | основная модель — логистическая регрессия, обучается при каждом прогоне, детерминированно |
+| `diff.html`, `Лист_изменений.docx` | `diff.json` и `diff.md` |
+| `tests/test_no_hardcoding.py`, `test_no_jury_paths.py` | защита от материалов жюри — `kit_loader.participant_path` и флаг `--allow-control-kit`; проверка репозитория — `tests/test_data.py::test_no_jury_materials_in_repo` |
 
 ---
 
@@ -44,15 +63,15 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
                     +------------------------------------------+
                                         |
             +---------------------------+----------------------------+
-            | СТАДИЯ 1 (параллельно, ThreadPool + subprocess для A2) |
+            | СТАДИЯ 1 (параллельно, ThreadPoolExecutor, 3 потока)    |
             v                           v                            v
   +------------------+      +-----------------------+      +--------------------+
   | A1 Нормативы     |      | A2 Геометрия          |      | A6 ML-прогноз      |
   | A04 -> правила   |      | STEP -> элементы,     |      | A08+A09 -> риск    |
   | с источником     |      | доступ, связь с RQ    |      | 24 ч M01/M02/M03   |
   | 01_norms.json    |      | 02_geometry.json      |      | 06_forecast.json   |
-  +--------+---------+      | (subprocess 90 c,     |      +---------+----------+
-           |                |  fallback: regex STEP)|                |
+  +--------+---------+      |                       |      +---------+----------+
+           |                |                       |                |
            |                +-----------+-----------+                |
            +----------------------------+----------------------------+
                                         v
@@ -85,11 +104,11 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
                  +-----------------------+-----------------------+
                                          v
                  +-----------------------------------------------+
-                 | Diff (если задан --base): diff.html,           |
-                 | Лист_изменений.docx                            |
+                 | Diff (при rerun): diff.json, diff.md           |
+                 |                                                |
                  +-----------------------------------------------+
 
-  runs/<run_id>/ : manifest.json, events.jsonl, trace.jsonl, NN_<agent>.json, out/...
+  runs/<ГГГГММДДTЧЧММСС>-<хеш>/ : manifest.json, events.jsonl, NN_<agent>.json, invariants.json, out/...
 ```
 
 ---
@@ -97,7 +116,7 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
 ## 3. Оркестрация
 
 ### 3.1 Управление потоком
-- **Собственный DAG-раннер** `orchestrator/runner.py`, около 200 строк на `concurrent.futures`. Граф фиксирован ТЗ: стадии S0 → {A1, A2, A6} → A3 ⇄ A4 → Validator → A5 → Diff.
+- **Собственный DAG-раннер** `orchestrator/runner.py` на `concurrent.futures`. Граф фиксирован ТЗ: стадии S0 → {A1, A2, A6} → A3 ⇄ A4 → Validator → A5 → Diff.
 - Интерфейс агента:
   ```python
   class Agent(Protocol):
@@ -106,30 +125,25 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
       reads: tuple[type, ...]      # какие контракты читает
       def run(self, ctx: RunContext) -> BaseModel: ...
   ```
-- Параллельность стадии 1:
-  - A1 и A6 запускаются в `ThreadPoolExecutor`.
-  - A2 запускается отдельным процессом: `subprocess.run([sys.executable, "-m", "cncplan.agents.a2_geometry", ...], timeout=90)`. Процесс пишет JSON в папку запуска. Так падение OCC (segfault) или зависание не роняет весь прогон: A2 переключается на запасной regex-парсер STEP и ставит флаг `confidence="degraded"`.
+- Параллельность стадии 1: A1, A2 и A6 запускаются в `ThreadPoolExecutor` (3 потока). Агенты A2, A4, A5 и A6 подключаются адаптерами `модуль:функция` (`DEFAULT_PLUGINS` в `runner.py`, переопределение — `--agent`), A1 и A3 вызываются напрямую. Готовый JSON результата A2 или A6 подставляется флагами `--geometry` и `--forecast`.
 - **Цикл 4→3.** A4 возвращает `Infeasibility`, когда на назначенном станке исчерпаны доступные варианты установки. Оркестратор добавляет пару `(op, machine)` в `RouteConstraints.banned`, пишет событие `replan` и снова вызывает A3. Множество запретов растёт, число пар конечно. Предусмотрен предел в 5 итераций. Операция без допустимого станка получает статус `BLOCKED`, причину и вопрос технологу. При достижении предела отдельно указываем, что поиск завершён по лимиту. Каждая итерация сохраняется (`03_route.iter1.json`, `.iter2...`), и UI рисует её как возвратную стрелку.
 
 ### 3.2 Хранилище состояния (blackboard)
 - В памяти — объект `RunState` (Pydantic), по одному слоту на выход каждого агента.
-- На диске — папка `runs/<YYYYMMDD-HHMMSS>_<part>[_<change>]/`:
-  - `manifest.json`: git sha, версия пакета, hash конфигурации, sha256 всех входных файлов, as_of, `parent_run_id`, LLM-режим, версии библиотек;
-  - `00_kit.json`, `01_norms.json`, `02_geometry.json`, `06_forecast.json`, `03_route.iter{k}.json`, `04_process.iter{k}.json`, `invariants.json`, `fragility.json`, `05_docs.json`;
-  - `events.jsonl`: `{ts, agent, kind: started|output|infeasible|replan|question|cache_hit|failed, duration_ms, input_hash, output_hash}`. По нему UI строит таймлайн;
-  - `trace.jsonl`: ребра происхождения значений (см. 5.1);
+- На диске — папка `runs/<ГГГГММДДTЧЧММСС>-<хеш>/`:
+  - `manifest.json`: хеш кода (`src/` и `uv.lock`), sha256 входных файлов, `as_of` и его источник, применённые изменения, `reused_from` (базовый прогон), LLM-режим, адаптеры, статус, как получен результат каждого агента;
+  - `00_kit.json`, `01_norms.json`, `02_geometry.json`, `06_forecast.json`, `03_route.json`, `03_route.iter{k}.json`, `04_process.json`, `04_process.iter{k}.json`, `05_docs.json`, `invariants.json`, `issues.json`, `questions.json`, `changeset.json`, `a6/`; при `rerun` ещё `inputs/`, `diff.json`, `diff.md`;
+  - `events.jsonl`: `{ts, agent, kind: started|output|recomputed|cache_hit|external|replan|replan_limit|llm|failed, file, sha256}`;
   - `out/`: готовые документы.
 - Event sourcing с восстановлением состояния из лога не делаем. Достаточно снимков JSON по стадиям.
 
 ### 3.3 Повторный запуск, кэш и diff
-- Ключ кэша агента: `sha256(agent.version + config-срез агента + sha256 входных файлов, которые он читает + hash входных контрактов)`.
-- При `rerun` агент с тем же ключом не пересчитывается: его JSON копируется из базового запуска, в `events.jsonl` пишется `cache_hit`. Пример: из списка доступных исключили станок. Тогда A1, A2 и A6 берутся из кэша, а A3, A4 и A5 пересчитываются. В UI это видно как «переиспользовано / пересчитано». Это наглядное доказательство, что результат пересчитала та же версия (И1).
+- Отпечаток входов агента (`runner.fingerprint`): sha256 файлов, которые он читает (A1 — A04; A2 — STEP и A02; A6 — A08, A09, телеметрия, а также момент прогноза и список станков со шпинделем).
+- При `rerun` агент A1, A2 или A6 с тем же отпечатком не пересчитывается: его JSON читается из базового прогона, в `events.jsonl` пишется `cache_hit`. A3, A4 и A5 считаются всегда. `rerun` разрешён только при том же хеше кода и неизменных исходных файлах комплекта. Пример: из списка доступных исключили станок. Тогда A1, A2 и A6 берутся из кэша, а A3, A4 и A5 пересчитываются. В UI это видно как «переиспользовано / пересчитано». Это наглядное доказательство, что результат пересчитала та же версия (И1).
 - Команды:
-  - `cncplan run --kit "data/03_Новые_детали_и_чертежи/Команда_3" [--as-of 2026-11-28T09:00+03:00] [--telemetry new.csv]`
-  - `cncplan rerun --base runs/<id> --change <файл> [--dry-run]`. С `--dry-run` только печатается разобранный ChangeSet.
-  - `cncplan rerun --base runs/<id> --set A05_01.M01.available=no` — ручной путь, если формат файла изменения окажется неожиданным.
-  - `cncplan diff runs/A runs/B` → `diff.html` + `Лист_изменений.docx`.
-  - `make demo` = run NP-03 → rerun без M01 → diff → открыть `index.html`.
+  - `cncplan run --kit "data/03_Новые_детали_и_чертежи/Команда_3" [--as-of 2026-11-28T09:00+03:00] [--telemetry new.csv] [--allow-control-kit]`
+  - `cncplan rerun --base runs/<id> [--change <файл>] [--set ТАБЛИЦА.КЛЮЧ.ПОЛЕ=ЗНАЧЕНИЕ] [--drop ТАБЛИЦА.КЛЮЧ] [--as-of ISO] [--telemetry файл] [--dry-run]`. С `--dry-run` только печатаются разобранные изменения. `--change` принимает JSON-патч или CSV с новой версией таблицы; `--set order.batch_size=N` меняет партию.
+  - `cncplan diff runs/A runs/B [--out папка]` → `diff.json` + `diff.md`; `rerun` пишет их в папку нового прогона сам.
 - Diff семантический, не текстовый. Сравниваются:
   - назначение «операция → станок»;
   - добавленные или удалённые OP15;
@@ -137,7 +151,7 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
   - статусы `BLOCKED` с причинами;
   - изменения в вопросах технологу;
   - изменение рекомендации в A07_02.
-  Реализация: `deepdiff` по JSON A3/A4 + своя группировка по `op_seq`.
+  Реализация: `orchestrator/diff.py`, собственная группировка по номеру операции и карты.
 
 ### 3.4 Почему не LangGraph, CrewAI или CP-SAT
 - Граф задан ТЗ и детерминирован. LLM-петли с инструментами, ради которых существует LangGraph, у нас вне критического пути.
@@ -162,7 +176,7 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
 
 ### 3.6 Полностью офлайн
 - Python 3.12 задаётся в `.python-version`, версии зависимостей — в `uv.lock`. На каждом ноутбуке заранее выполняем `uv sync --locked --python 3.12`, затем проверяем `uv sync --locked --offline --no-python-downloads --python 3.12` по [README.md](../README.md). Для офлайн-синхронизации заранее сохраняем локальный кэш `uv` с зависимостями под нужную платформу.
-- `make doctor`: проверяет импорты OCP, наличие шаблонов A07 и записываемость `runs/`.
+- `cncplan doctor --kit <папка>`: находит файлы комплекта и справочники, проверяет ссылки между A05/A06.
 - Два ноутбука подготовлены заранее. Docker-образ — запасной вариант.
 - В UI нет CDN: plotly встраивается локально.
 
@@ -220,7 +234,7 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
    "unmatched_features":[], "unmatched_requirements":[], "questions":[],
    "source_summary":{"files":[{"path":"…/NP-03.step","sha256":"…"}], "rows":[…]}}
   ```
-  `kind` принимает значения `base_plane | outer_contour | through_hole | blind_hole | counterbore | pocket | step | bottom_step | unknown`.
+  `kind` принимает значения `base_plane | outer_contour | through_hole | blind_hole | counterbore | pocket | step | bottom_step | chamfer | slot | boss | unknown`. A2 выдаёт все, кроме `base_plane` и `outer_contour` (OP10 и OP20 A3 назначает по заданию и габаритам); A3 не строит операции для `blind_hole`, `chamfer`, `slot`, `boss` и `unknown`, а задаёт вопрос.
 - **Метод:** детерминированный, LLM никогда не используется. Подробно в разделе 7.
 - **Баллы:** П3 (габариты; H04 ↔ RQ-25 по форме и координатам с невязкой), Н1, Н2 (отверстия, карман, уступ, доп. элемент с направлением доступа), Н3 (доступ к поверхностям), Н5 (связь доп. элемента со строками A02), бонус КЭ (face_ids для подсветки).
 
@@ -365,6 +379,9 @@ LLM необязательна. Режим `auto` из шаблона `.env` и�
 ## 5. Сквозные механизмы
 
 ### 5.1 Происхождение значений (трассировка)
+
+> Не реализовано как `Traced`/`trace.jsonl`/`cncplan trace`. Сейчас: `SourceRef{file, sha256, row_key, column}` есть в `contracts/common.py`, источники и `derivation` лежат в `payload` результатов, в документах печатаются под числом. Ниже — исходный замысел.
+
 ```python
 class SourceRef(BaseModel):
     file: str; sha256: str; row_key: str | None; column: str | None   # "A06_02.csv", "RES_REAM", "n_max"
@@ -406,6 +423,9 @@ class Traced(BaseModel, Generic[T]):
   - погрешность переноса баз для OP70 (если OP70 есть).
 
 ### 5.4 What-if и контрфактуалы
+
+> Не реализовано. Вместо таблицы заранее: `cncplan rerun --set ...` на защите и `diff.md`.
+
 - `cncplan whatif runs/<id>` для каждого станка M01, M02, M03 и Q01:
   - выполняет `available=no`;
   - поднимает его уровень риска до `high`;
@@ -414,14 +434,13 @@ class Traced(BaseModel, Generic[T]):
 - Изменение, которое внесёт жюри, почти наверняка уже есть строкой в этой таблице, а живой rerun его подтверждает (И2, З3).
 
 ### 5.5 Адаптеры входа и формат изменения
-- Комплект ищется по шаблонам в `config/kit_patterns.yaml`: `*.step`, `*Требования*.csv`, `*Задание*.docx`, `A05_01*.csv` и т. д.
-- Если имя файла не подошло, тип определяется по набору заголовков (точное совпадение с таблицей алиасов, без нечёткого сравнения).
+- Комплект ищется в `io/kit_loader.py:find_inputs`: `*.step`/`*.stp`, `*Требования*.csv`, `*Задание*.docx` в папке детали; справочники — по коду в начале имени (`A05_01…`, допустим `!`) в `00_Общие_материалы` внутри папки, рядом или в самой папке; `--common` задаёт другую раскладку. Если файла нет или их несколько, команда останавливается и называет, где искала.
 - Чтение по U06: `encoding="utf-8-sig"`, разделитель `,`, `|` как разделитель списков, ISO-время с +03:00 → `tz-aware`. Отклонения от U06 записываются в `ingest_report.json`, а не угадываются.
-- `ChangeApplier` принимает три формата и приводит их к `ChangeSet[{table, key, field, old, new}]`:
-  - (a) полная замена CSV, определённого по заголовку: строится diff с базой;
-  - (b) YAML/JSON-патч `[{table: A05_01, key: M01, field: available, value: "no"}]`;
-  - (c) CLI `--set`.
-- ChangeSet печатается и сохраняется. Если изменение пришло текстом (docx или устно), за 10 секунд вводим `--set` вручную. Это по-прежнему «вход обновлён, та же версия».
+- `io/change_applier.py` приводит изменения к списку `Change{table, key, field, value, op}` (в манифесте — `AppliedChange` со старым значением):
+  - (a) `--change файл.csv`: полная новая версия таблицы (A02, A05_01…A06_02, A09), отличающиеся ячейки становятся изменениями;
+  - (b) `--change файл.json`: патч `[{"table":"A05_01","key":"M01","field":"available","value":"no"}]`;
+  - (c) CLI `--set ТАБЛИЦА.КЛЮЧ.ПОЛЕ=ЗНАЧЕНИЕ`, `--drop ТАБЛИЦА.КЛЮЧ`, `--as-of`, `--telemetry`, `--set order.batch_size=N`.
+- Изменённые таблицы пишутся по U06 в `inputs/` нового прогона, Kit строится из этих копий. Изменения сохраняются в `changeset.json` и в манифесте. Если изменение пришло текстом (docx или устно), вводим `--set` вручную. Это по-прежнему «вход обновлён, та же версия».
 
 ---
 
@@ -430,9 +449,9 @@ class Traced(BaseModel, Generic[T]):
 1. **Загрузка.** A08 и A09 читаются с `tz=+03:00`. Строки A08 с `timestamp > as_of` и события A09 с `started_at > as_of` отсекаются **до** любых вычислений. При наличии нового файла показаний он дописывается к истории и проходит проверку стыка (п. 7).
 2. **Метки (U08, N07).** `y(t)=1`, если в A09 есть `FAILURE` с `started_at ∈ (t, t+24ч]`. Точки с активным отказом исключаются: `state==FAILURE` или t внутри `[started_at, ended_at)` FAILURE. PLANNED_MAINT и OTHER_STOP не считаются положительными примерами, но используются как признаки.
 3. **Полные окна (U09).**
-   - Обучение: `t + 24ч < 2026-11-19 00:00 MSK`. Моменты на границе относятся к проверке.
+   - Обучение: `t + 24ч ≤ 2026-11-19 00:00 MSK` (строгий вариант `<` тоже считается и приводится в отчёте). Моменты `t ≥ границы` относятся к проверке.
    - Проверка: `t ≥ 2026-11-19 00:00 MSK`, а `t + 24ч` не позже `as_of` и конца покрытия журнала событий. Для тренировочного момента `as_of` = 28.11 09:00 мск хвост с незавершёнными окнами исключается.
-   - Внутри обучающего периода делаем расширяющиеся разбиения по уникальным временным меткам. Строки всех станков с одинаковым временем остаются вместе. В каждом разбиении обучаемся только на строках, для которых `t + 24ч < начало внутренней проверки`. Стандартизацию, заполнение пропусков и прочую подгонку признаков обучаем отдельно на обучающей части каждого разбиения.
+   - Внутри обучающего периода делаем расширяющиеся разбиения по уникальным временным меткам. Строки всех станков с одинаковым временем остаются вместе. В каждом разбиении обучаемся только на строках, для которых `t + 24ч ≤ начало внутренней проверки`. Стандартизацию, заполнение пропусков и прочую подгонку признаков обучаем отдельно на обучающей части каждого разбиения.
 4. **Признаки.** Строятся `FeatureBuilder(as_of)` только из строк с `ts ≤ t`; утверждение `assert max_ts <= t` проверяется в коде. Окна временны́е (`rolling("24h")` по DatetimeIndex для каждого станка), поэтому пропуски во времени обрабатываются корректно сами собой.
    - Последние значения `spindle_load_pct`, `spindle_temp_c`, `vibration_rms_mm_s`, `warning_count`.
    - Среднее, максимум и наклон (МНК) за 12 и 24 ч, сумма `warning_count` за 24 ч.
@@ -500,7 +519,7 @@ class Traced(BaseModel, Generic[T]):
 - Каждое тело должно покрываться распознанными элементами. Непокрытое тело → `unknown` + вопрос.
 - Используется bbox **детали**, а не заготовки, чтобы слои торцевания не склеили все элементы в один объём.
 
-**7.4 Запасной путь.** `step_regex_fallback.py` разбирает текст AP214: `CYLINDRICAL_SURFACE('',#a,r)` → `AXIS2_PLACEMENT_3D` → `CARTESIAN_POINT` / `DIRECTION`. Получаются отверстия (x, y, Ø) и bbox по точкам, `confidence="degraded"`. П3 (габариты + отверстие ↔ RQ) сохраняется даже при падении OCP.
+**7.4 Запасной путь (не реализован: при ошибке чтения STEP A2 завершает прогон с сообщением).** `step_regex_fallback.py` разбирает текст AP214: `CYLINDRICAL_SURFACE('',#a,r)` → `AXIS2_PLACEMENT_3D` → `CARTESIAN_POINT` / `DIRECTION`. Получаются отверстия (x, y, Ø) и bbox по точкам, `confidence="degraded"`. П3 (габариты + отверстие ↔ RQ) сохраняется даже при падении OCP.
 
 **7.5 Связь с CSV.**
 - По каждому классу типа (`hole`, `pocket`, `step`, …) запускается `scipy.optimize.linear_sum_assignment`.
@@ -528,6 +547,9 @@ class Traced(BaseModel, Generic[T]):
 ---
 
 ## 8. Демо на защите
+
+> План. Фактический сценарий защиты — README, раздел 5 (CLI: `run` → `rerun` → `diff.md`). Streamlit, `make`, 3D и КЭ не реализованы.
+
 
 **Подготовлено заранее:** `make defense KIT=<папка> AS_OF=<момент> TELEMETRY=<файл>`, затем `cncplan rerun --base runs/last --change <файл>`.
 
@@ -661,55 +683,31 @@ class Traced(BaseModel, Generic[T]):
 
 ## 12. Структура репозитория
 
+Фактическая раскладка (исходный план с YAML-правилами, `ui/`, `Makefile` и др. не реализован, см. статус выше):
+
 ```
 aviahack-t1-chpy/
-  README.md                 # RU: установка, одна команда, пример входной папки, где результаты,
-                            #     роли агентов, обучение и проверка модели, ограничения
-  docs/ARCHITECTURE.md
-  pyproject.toml  uv.lock  Makefile (demo, test, doctor, ui, whatif, defense)  Dockerfile
-  config/
-    planner.yaml            # уровни риска, политика режимов, порог СИ, припуски, макс. итераций, llm
-    kit_patterns.yaml       # шаблоны поиска файлов + алиасы заголовков
-  rules/
-    a04_rules.yaml          # дословно из A04: id, пункт, текст
-    rule_triggers.yaml      # rule_id -> артефакты / check_id
-    feature_ops.yaml        # класс элемента + доступ + инструмент -> коды A05
-    precedence.yaml         # OP10<…, OP50<OP60 same_machine, OP80 last, OP15 on change
-    forms/A07_01.map.yaml   # заголовки колонок форм -> поля контрактов
-  data/
-    03_Новые_детали_и_чертежи/
-      Команда_1..Команда_4/ # выданные комплекты NP-01..NP-04
-      00_Общие_материалы/   # справочники A04..A07, данные A08/A09
-    synthetic/SYN-*/        # SYNTHETIC: STEP + Требования.csv + README
-  changes/examples/         # M01_off.yaml, A05_01_M02_off.csv, SYN_m03_rpm.yaml
+  README.md  AGENTS.md  pyproject.toml  uv.lock  .env.example
+  docs/                     # ARCHITECTURE.md, A6_FORECAST.md, SCORING_checklist.md, TZ_summary.md, ...
+  data/03_Новые_детали_и_чертежи/   # выданные комплекты Команда_1..4, 00_Общие_материалы
+  scripts/run_a6.py         # отдельный запуск A6
   src/cncplan/
-    cli.py                  # run | rerun | diff | trace | whatif | ui | doctor
-    contracts/              # common.py (Traced, SourceRef, Question, Envelope), geometry.py, norms.py,
-                            # forecast.py, route.py, process.py, docs.py, change.py, runstate.py
-    io/                     # kit_loader.py, csv_io.py, docx_io.py, change_applier.py
-    orchestrator/           # runner.py, cache.py, events.py, diff.py, whatif.py
-    validate/               # invariants.py, coverage.py
-    trace.py
+    cli.py                  # run | doctor | rerun | diff
+    contracts/              # common.py (Envelope, Question, SourceRef), geometry.py, norms.py, forecast.py, route.py
+    io/                     # kit_loader.py, change_applier.py
+    orchestrator/           # runner.py, checks.py (инварианты), diff.py
     agents/
       a1_norms.py
-      a2_geometry/          # __main__.py (subprocess), step_reader.py, faces.py, recognize.py,
-                            # access.py, delta_volume.py, datum.py, match.py, mesh.py, step_regex_fallback.py
-      a6_forecast/          # load.py, labels.py, features.py, gaps.py, train.py, evaluate.py, predict.py
-      a3_route/             # mapping.py, precedence.py, filters.py, search.py, setups.py, flip.py
-      a4_process/           # transitions.py, tools.py, modes.py, inspection.py, feasibility.py
-      a5_docs/              # fill_a07.py, links.py, ke.py, summaries.py, questions.py, index_html.py
-    llm/                    # provider.py (none|anthropic), facts.py
-  ui/app.py                 # Streamlit
-  models/                   # генерируется: failure_lr.joblib (в .gitignore), model_card.json (hash, разбиение, метрики)
-  runs/                     # gitignore
-  tests/
-    test_contracts.py  test_geometry_np.py  test_matching.py  test_regex_fallback.py
-    test_synthetic_features.py  test_route_invariants.py  test_machine_removal.py (метаморфный)
-    test_risk_monotone.py  test_modes_bounds.py  test_inspection_coverage.py
-    test_ml_labels.py  test_ml_no_leakage.py  test_gap_reset.py
-    test_change_rerun.py  test_determinism.py  test_docs_open.py
-    test_no_hardcoding.py  test_no_jury_paths.py
-  defense/                  # pitch.md, defense_qa.md (цепочки на каждого), limitations.md  (не docs/ — он в .gitignore)
+      a2_geometry/          # agent.py (адаптер), brep.py (STEP → элементы), matching.py (связь с A02)
+      a3_route.py
+      a4_process/           # agent.py, tables.py, modes.py, inspection.py, feasibility.py, facts.py, models.py
+      a5_docs/              # agent.py, content.py, render_docx.py, docx_forms.py, html_kit.py
+      a6_forecast/          # agent.py, load.py, labels.py, features.py, gaps.py, model.py, evaluate.py, pipeline.py, report.py, llm_text.py
+    llm/                    # provider.py (none|stub|anthropic|auto), facts.py
+  tests/                    # test_a2_geometry, test_a3_route, test_a4_process, test_a4_a5, test_a6_forecast,
+                            # test_data, test_integration, test_rerun
+  vibro/disco_dat.py        # декодер DAT (вторая задача)
+  runs/                     # результаты прогонов, не в git
 ```
 
 Метаморфные тесты:

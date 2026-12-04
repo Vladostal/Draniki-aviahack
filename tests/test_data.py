@@ -28,6 +28,7 @@ def read_u06(path: Path) -> list[dict]:
 
 @pytest.mark.parametrize("rel,first_col", CSV_HEADS.items())
 def test_common_csv_readable(rel, first_col):
+    """Каждый общий CSV читается по U06 и начинается с ожидаемого ключевого столбца."""
     rows = read_u06(COMMON / rel)
     assert rows, f"{rel}: пустой файл"
     assert list(rows[0])[0] == first_col
@@ -35,6 +36,7 @@ def test_common_csv_readable(rel, first_col):
 
 @pytest.mark.parametrize("n", [1, 2, 3, 4])
 def test_team_kit_complete(n):
+    """Комплект команды содержит STEP, PDF, задание и 30 требований A02."""
     d = KIT / f"Команда_{n}"
     for suffix in (".step", ".pdf", "_Задание.docx", "_Требования.csv"):
         assert (d / f"NP-0{n}{suffix}").is_file()

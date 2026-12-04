@@ -1,0 +1,74 @@
+"""CLI A6 (отдельный запуск без раннера).
+
+    uv run --locked python -m cncplan.agents.a6_forecast --kit <папка детали> [--telemetry new.csv]
+    uv run --locked python -m cncplan.agents.a6_forecast --a08 A08.csv --a09 A09.csv --as-of <ISO+03:00>
+
+С --kit момент прогноза берётся из Задания, A08/A09 и станки — из комплекта (как у раннера).
+Без --kit пути и момент обязательны, станки — из --machines или все станки из A08.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from cncplan.contracts.forecast import format_risk
+from cncplan.io.kit_loader import load_kit, source_ref
+
+from .agent import forecast_kit
+from .load import machine_ids
+from .pipeline import DEFAULT_SPLIT, run_a6
+from .report import envelope, write_outputs
+
+
+def parser() -> argparse.ArgumentParser:
+    """Аргументы командной строки A6."""
+    p = argparse.ArgumentParser(description="A6: риск отказа станков на 24 ч")
+    p.add_argument("--kit", type=Path, help="папка детали (как у cncplan run): as_of из Задания, данные из комплекта")
+    p.add_argument("--common", type=Path, help="папка общих материалов, если она не рядом с папкой детали")
+    p.add_argument("--telemetry", "--new-readings", dest="telemetry", type=Path,
+                   help="файл новых показаний в формате A08")
+    p.add_argument("--a08", type=Path, help="история показаний A08 (без --kit)")
+    p.add_argument("--a09", type=Path, help="журнал событий A09 (без --kit)")
+    p.add_argument("--as-of", help="момент прогноза, ISO с +03:00; с --kit переопределяет момент из Задания")
+    p.add_argument("--machines", help="станки через запятую (без --kit); по умолчанию — все станки из A08")
+    p.add_argument("--split", default=DEFAULT_SPLIT, help="граница основной проверки U09 (без --kit)")
+    p.add_argument("--out", type=Path, default=Path("runs/a6"))
+    p.add_argument("--llm", choices=["none", "anthropic"], default="none",
+                   help="anthropic: пояснения для A07_02 через Claude (нужен ANTHROPIC_API_KEY); по умолчанию офлайн")
+    return p
+
+
+def main(argv=None) -> int:
+    """Считает прогноз и пишет 06_forecast.json, a07_02_rows.csv и a6_metrics_report.md в --out."""
+    p = parser()
+    a = p.parse_args(argv)
+    if a.kit:
+        kit = load_kit(a.kit, a.common, a.telemetry)
+        env = forecast_kit(kit, a.as_of or kit.order.as_of)
+    else:
+        if not (a.a08 and a.a09 and a.as_of):
+            p.error("укажите --kit или все три аргумента --a08, --a09, --as-of")
+        files = [a.a08] + ([a.telemetry] if a.telemetry else [])
+        machines = a.machines.split(",") if a.machines else sorted(machine_ids(*files))
+        rep = run_a6(a.a08, a.a09, a.as_of, machines, split=a.split, new_readings=a.telemetry)
+        env = envelope(rep, [source_ref(path) for path in [a.a08, a.a09] + files[1:]])
+    rep = env.payload
+    explain = None
+    if a.llm == "anthropic":
+        from .llm_text import explain_with_anthropic
+        explain = explain_with_anthropic(rep)
+    paths = write_outputs(env, a.out, explain)
+    for f in rep.forecasts:
+        print(f"{f.machine_id}  risk={format_risk(f.risk)}  level={f.level}  status={f.status}  "
+              f"as_of={f.as_of.isoformat()}  horizon_end={f.horizon_end.isoformat() if f.horizon_end else '—'}")
+    print("metrics: AP=%s prior=%s events=%s false/wk=%s" % (
+        rep.metrics.get("pr_auc"), rep.metrics.get("pr_auc_prior"), rep.metrics.get("event_recall_high"),
+        rep.metrics.get("false_high_per_machine_week")))
+    for q in rep.questions:
+        print(f"? [{q.qid}] {q.text}")
+    print("files:", *(str(v) for v in paths.values()))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
