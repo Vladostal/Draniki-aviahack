@@ -166,6 +166,8 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
         assert request.url.path == "/v1/messages"
         body = json.loads(request.content)
         assert body["output_config"]["format"]["type"] == "json_schema"
+        assert body["output_config"]["effort"] == "low"
+        assert body["max_tokens"] == 1600
         requests.append(body)
         model = body["model"]
         text = {
