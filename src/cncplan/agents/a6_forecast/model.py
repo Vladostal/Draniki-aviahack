@@ -16,7 +16,7 @@ from .features import features_at
 from .labels import H, label_point
 from .load import Event, Series
 
-C_GRID = (0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0)
+C_GRID = (0.01, 0.03, 0.1, 0.3, 1.0)   # верхняя граница 1.0: при больших C вероятности вырождаются в 0/1
 N_SPLITS = 4
 AP_TOL = 0.002   # допуск по CV-AP, внутри которого C различаются по Brier
 FEATURE_SET_VERSION = "fs1"
