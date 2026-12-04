@@ -57,13 +57,13 @@ uv run --locked cncplan rerun --base 'runs/<id>' --set A05_01.M01.available=no
 
 ## Claude API
 
-В режиме `--llm anthropic` A1 запрашивает пояснение по правилам у **Claude Haiku 5.5**, а A3 запрашивает объяснение выбора станков у **Claude Sonnet 5.5**. Результаты сохраняются отдельно в `01_norms.anthropic.json` и `03_route.anthropic.json`. В API уходят выдержки правил и поля уже рассчитанного маршрута. Геометрия, численный прогноз, назначения и технологические проверки остаются в локальном расчёте.
+Скопируйте `.env.example` в локальный `.env`, если файла ещё нет. CLI читает его из папки запуска. В режиме `CNCPLAN_LLM_PROVIDER=auto` пустой `ANTHROPIC_API_KEY` включает локальные заглушки. Заполните ключ, чтобы тот же запуск начал обращаться к Anthropic. Переменные окружения имеют приоритет над значениями в файле. `.env` игнорируется Git. [Ключи Claude API](https://platform.claude.com/docs/en/manage-claude/api-keys)
 
-Задайте `ANTHROPIC_API_KEY` в окружении или локальном `.env`. В примере ключ загружается из `.env`, который игнорируется Git. [Ключи Claude API](https://platform.claude.com/docs/en/manage-claude/api-keys)
+По умолчанию для A1 выбран **Claude Haiku 5.5**, для A3 — **Claude Sonnet 5.5**. Результаты сохраняются в `01_norms.anthropic.json` и `03_route.anthropic.json`. В этих файлах `status: stub` обозначает локальную заглушку. При запросе в API передаются выдержки правил и поля уже рассчитанного маршрута. Геометрия, численный прогноз, назначения и технологические проверки остаются в локальном расчёте.
 
 ```bash
-uv run --locked --env-file .env cncplan run --kit "$cnc_kit" \
-  --geometry geometry.json --forecast forecast.json --llm anthropic
+uv run --locked cncplan run --kit "$cnc_kit" \
+  --geometry geometry.json --forecast forecast.json
 ```
 
-Флаги `--norms-model` и `--route-model` позволяют задать доступные модели в своём аккаунте. `rerun` сохраняет выбранный режим, переиспользует успешное пояснение A1 и запрашивает пояснение для нового маршрута. Для локального прогона используется режим `--llm none` по умолчанию. При ошибке API или ответе с неизвестным числом либо кодом в результате появится `llm_status: fallback` для соответствующей роли, а рассчитанный маршрут сохранится.
+Модели задаются через `CNCPLAN_NORMS_MODEL` и `CNCPLAN_ROUTE_MODEL` либо через одноимённые флаги `--norms-model` и `--route-model`. `rerun` сохраняет выбранный режим и заново читает ключ. При работе через API он переиспользует успешное пояснение A1 и запрашивает пояснение для нового маршрута. Флаг `--llm none` отключает пояснения, `--llm stub` оставляет заглушки даже с заполненным ключом. При ошибке API или ответе с неизвестным числом либо кодом роль получает `llm_status: fallback`, а рассчитанный маршрут сохраняется.

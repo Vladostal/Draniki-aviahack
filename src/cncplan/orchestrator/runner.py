@@ -20,7 +20,7 @@ from cncplan.contracts.route import DocsReport, ProcessPlan, RoutePlan
 from cncplan.io.change_applier import AppliedChange
 from cncplan.io.kit_loader import Kit, participant_path
 from cncplan.llm.facts import norms_facts, route_facts
-from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, require_credentials
+from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, read_llm_environment
 
 from .checks import check_forecast, check_geometry, check_kit, check_route
 
@@ -106,11 +106,13 @@ def plugin_result(agent: str, spec: str, ctx: RunContext) -> Envelope:
 def execute(
     kit: Kit, as_of: datetime, root: Path, *, plugins: dict[str, str],
     reports: dict[str, Path], changes: list[AppliedChange] | None = None,
-    base: Path | None = None, llm: LLMSettings | None = None,
+    base: Path | None = None, llm: LLMSettings | None = None, api_key: str | None = None,
 ) -> tuple[Path, Manifest]:
     """Сохраняет самостоятельный прогон с валидированными результатами."""
     llm = llm or LLMSettings()
-    require_credentials(llm)
+    if api_key is None:
+        api_key = read_llm_environment()["ANTHROPIC_API_KEY"]
+    active_provider = llm.effective_provider(api_key)
     check_kit(kit)
     if reports.keys() & plugins.keys():
         raise ValueError("Для каждой роли укажите JSON-результат или адаптер")
@@ -146,7 +148,7 @@ def execute(
         filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         model = llm.model_for(agent)
         result = None
-        if reuse and base is not None:
+        if active_provider == "anthropic" and reuse and base is not None:
             previous = participant_path(base / filename)
             if previous.is_file():
                 cached = ClaudeResult.model_validate_json(previous.read_text(encoding="utf-8"))
@@ -154,11 +156,14 @@ def execute(
                     result = cached
         reused = result is not None
         if result is None:
-            result = explain(model, task, facts)
+            result = explain(model, task, facts, api_key=api_key if active_provider == "anthropic" else None)
         save(run_dir / filename, result)
         manifest.outputs[f"{agent}_claude"] = filename
         manifest.llm_status[agent] = result.status
-        event(agent, "llm_cache_hit" if reused else "llm", model=model, status=result.status, reason=result.reason)
+        event(
+            agent, "llm_cache_hit" if reused else "llm", provider=result.provider,
+            model=model, status=result.status, reason=result.reason,
+        )
 
     def initial(agent: str) -> Envelope:
         if agent in reports:
@@ -233,7 +238,7 @@ def execute(
         else:
             manifest.status = "process_only" if process is not None else "route_only"
 
-        if llm.provider == "anthropic" and manifest.status != "invalid":
+        if active_provider != "none" and manifest.status != "invalid":
             record_explanation(
                 "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
                 norms_facts(results["A1"].payload), reuse=True,

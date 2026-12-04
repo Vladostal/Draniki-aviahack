@@ -9,6 +9,7 @@ from anthropic import Anthropic
 from cncplan.cli import main
 from cncplan.io.kit_loader import load_kit
 from cncplan.llm import provider
+from cncplan.orchestrator import runner
 
 KIT = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи" / "Команда_3"
 
@@ -71,7 +72,7 @@ def operation_map(run):
 
 
 def test_route_and_machine_shutdown(tmp_path, capsys):
-    initial = cli_run(tmp_path, capsys)
+    initial = cli_run(tmp_path, capsys, "--llm", "none")
     assert initial["status"] == "route_only"
     run_dir = Path(initial["run_dir"])
     route = operation_map(run_dir)
@@ -111,7 +112,7 @@ def test_forecast_must_match_run_time(tmp_path, capsys):
     geometry, forecast = agent_inputs(tmp_path)
     assert main([
         "run", "--kit", str(KIT), "--geometry", str(geometry), "--forecast", str(forecast),
-        "--as-of", "2026-11-28T12:00+03:00", "--output", str(tmp_path / "runs"),
+        "--as-of", "2026-11-28T12:00+03:00", "--output", str(tmp_path / "runs"), "--llm", "none",
     ]) == 2
     assert "момент прогноза" in capsys.readouterr().err
 
@@ -140,7 +141,7 @@ def check(ctx):
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    result = cli_run(tmp_path, capsys, "--agent", "A4=integration_fixture:check")
+    result = cli_run(tmp_path, capsys, "--agent", "A4=integration_fixture:check", "--llm", "none")
     run_dir = Path(result["run_dir"])
     assert result["status"] == "process_only"
     assert (run_dir / "03_route.iter2.json").is_file()
@@ -165,6 +166,8 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
         assert request.url.path == "/v1/messages"
         body = json.loads(request.content)
         assert body["output_config"]["format"]["type"] == "json_schema"
+        assert body["output_config"]["effort"] == "low"
+        assert body["max_tokens"] == 1600
         requests.append(body)
         model = body["model"]
         text = {
@@ -198,6 +201,7 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
 
 
 def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     geometry, forecast = agent_inputs(tmp_path)
     assert main([
@@ -206,3 +210,35 @@ def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
     ]) == 2
     assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
+
+
+def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in ("ANTHROPIC_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    config = "CNCPLAN_LLM_PROVIDER=auto\nCNCPLAN_NORMS_MODEL=test-haiku\n"
+    env.write_text(config + "ANTHROPIC_API_KEY=\n", encoding="utf-8")
+    calls = []
+
+    def explain(model, task, facts, *, api_key):
+        if api_key is None:
+            return provider.explain(model, task, facts, api_key=None)
+        assert api_key == "env-test-key"
+        calls.append(model)
+        return provider.ClaudeResult(model=model, status="ok", text="Пояснение", prompt_sha256="test")
+
+    monkeypatch.setattr(runner, "explain", explain)
+    initial = cli_run(tmp_path, capsys)
+    assert initial["llm_status"] == {"A1": "stub", "A3": "stub"}
+    assert not calls
+    run_dir = Path(initial["run_dir"])
+    note = read_json(run_dir / "01_norms.anthropic.json")
+    assert (note["provider"], note["model"], note["request_id"]) == ("stub", "test-haiku", None)
+
+    env.write_text(config + "ANTHROPIC_API_KEY=env-test-key\n", encoding="utf-8")
+    assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
+    updated = json.loads(capsys.readouterr().out)
+    assert updated["llm_status"] == {"A1": "ok", "A3": "ok"}
+    assert calls == ["test-haiku", "claude-sonnet-5-5"]
+    assert "env-test-key" not in (Path(updated["run_dir"]) / "manifest.json").read_text(encoding="utf-8")

@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, TypeAdapter
 
 from .io.change_applier import apply_changes, parse_set, read_changes
 from .io.kit_loader import load_kit, participant_path
-from .llm.provider import LLMSettings
+from .llm.provider import LLM_PROVIDERS, LLMSettings, read_llm_environment
 from .orchestrator.checks import check_kit
 from .orchestrator.diff import diff_runs
 from .orchestrator.runner import MODELS, code_hash, execute, read_manifest, save
@@ -29,9 +29,9 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--forecast", type=Path, help="Готовый JSON-результат A6")
     run.add_argument("--telemetry", type=Path)
     run.add_argument("--agent", action="append", default=[], metavar="A2=модуль:функция")
-    run.add_argument("--llm", choices=("none", "anthropic"), default="none")
-    run.add_argument("--norms-model", default=LLMSettings().norms_model)
-    run.add_argument("--route-model", default=LLMSettings().route_model)
+    run.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим из .env")
+    run.add_argument("--norms-model")
+    run.add_argument("--route-model")
     run.add_argument("--output", type=Path, default=Path("runs"))
 
     rerun = commands.add_parser("rerun", help="Повторить расчёт после изменения оборудования")
@@ -39,7 +39,7 @@ def parser() -> argparse.ArgumentParser:
     rerun.add_argument("--change", type=Path, help="JSON-патч или CSV-замена A05_01")
     rerun.add_argument("--set", action="append", default=[], metavar="A05_01.M01.available=no")
     rerun.add_argument("--dry-run", action="store_true")
-    rerun.add_argument("--llm", choices=("none", "anthropic"), help="По умолчанию режим базового прогона")
+    rerun.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим базового прогона")
     rerun.add_argument("--output", type=Path)
 
     diff = commands.add_parser("diff", help="Сравнить два сохранённых маршрута")
@@ -110,9 +110,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         as_of = TypeAdapter(AwareDatetime).validate_python(args.as_of) if args.as_of else kit.order.as_of
         reports = {agent: path for agent, path in {"A2": args.geometry, "A6": args.forecast}.items() if path}
+        env = read_llm_environment()
+        defaults = LLMSettings()
         path, manifest = execute(
             kit, as_of, args.output, plugins=parse_plugins(args.agent), reports=reports,
-            llm=LLMSettings(provider=args.llm, norms_model=args.norms_model, route_model=args.route_model),
+            llm=LLMSettings(
+                provider=args.llm or env["CNCPLAN_LLM_PROVIDER"] or defaults.provider,
+                norms_model=args.norms_model or env["CNCPLAN_NORMS_MODEL"] or defaults.norms_model,
+                route_model=args.route_model or env["CNCPLAN_ROUTE_MODEL"] or defaults.route_model,
+            ),
+            api_key=env["ANTHROPIC_API_KEY"],
         )
         output({"run_dir": str(path), "status": manifest.status, "llm_status": manifest.llm_status})
         return int(manifest.status == "invalid")
