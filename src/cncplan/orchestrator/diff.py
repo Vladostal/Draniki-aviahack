@@ -42,7 +42,9 @@ def change_reason(old: RouteOperation, new: RouteOperation) -> str | None:
             # Текст A3 (detail) уже называет причину по-русски; код — только если текста нет.
             return f"{old.machine_id}: {candidate.detail or candidate.reason_code}"
         if candidate is not None:
-            return f"{old.machine_id} допустим, выбран {new.machine_id} (риск/порядок выбора)"
+            # Решающий критерий выбора называет сам A3 в decision.risk_effect новой операции.
+            effect = new.decision.risk_effect
+            return f"{old.machine_id} допустим, выбран {new.machine_id}" + (f": {effect}" if effect else "")
     return new.reason_code
 
 
@@ -87,7 +89,8 @@ def scalar(value) -> str | None:
 
 
 def card_summary(card: dict) -> dict[str, str]:
-    """Поля карты, которые показываем в diff: станок, установ, инструмент, режимы, нормы времени."""
+    """Поля карты, которые показываем в diff: станок, установ, инструмент, режимы, нормы времени,
+    требования и пределы переходов, критерий годности и пригодность СИ строк ОК ТК."""
     fields = {
         "станок": card.get("machine"), "статус": card.get("status"),
         "причина блокировки": card.get("block_reason"), "установ": card.get("setup_text"),
@@ -101,8 +104,16 @@ def card_summary(card: dict) -> dict[str, str]:
         fields[f"{tid} режим"] = mode.get("cutting_resource_id")
         for name in ("n", "F", "ap", "passes"):
             fields[f"{tid} {name}"] = mode.get(name)
+        # Графа «Требование и контроль»: требования A02 с пределами (меняются при правке допуска).
+        fields[f"{tid} требование и контроль"] = (transition.get("control_text") or "").replace("\n", "; ")
     for line in card.get("lines") or []:
-        fields[f"{line.get('requirement_id')} СИ"] = line.get("instrument_id")
+        rq = line.get("requirement_id")
+        fields[f"{rq} СИ"] = line.get("instrument_id")
+        fields[f"{rq} критерий годности"] = line.get("criterion_text")
+        fit = line.get("instrument_ok")
+        if fit is not None:
+            note = line.get("instrument_note") or ""
+            fields[f"{rq} СИ пригодно"] = "да" if fit else "нет" + (f": {note}" if note else "")
     return {name: text for name, value in fields.items() if (text := scalar(value)) is not None}
 
 

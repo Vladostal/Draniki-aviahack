@@ -125,8 +125,13 @@ def instrument_check(shop: Shop, info: Instrument, row: dict[str, str], lower, u
     return (fits if notes else None), "; ".join(notes)
 
 
-def build_lines(shop: Shop) -> tuple[list[InspectionLine], list[Question]]:
-    """Строки ОК ТК в порядке A02 и вопросы по ним."""
+def build_lines(shop: Shop, inspection_seq: str | None = None) -> tuple[list[InspectionLine], list[Question]]:
+    """Строки ОК ТК в порядке A02 и вопросы по ним.
+
+    `inspection_seq` — номер операции технического контроля в маршруте A3; вопросы о СИ и
+    критериях адресуются ей (affected_ops), как и остальные вопросы — по номеру операции.
+    """
+    affected = [inspection_seq] if inspection_seq else []
     lines: list[InspectionLine] = []
     questions: list[Question] = []
     for index, (rq, row) in enumerate(shop.kit.requirements.items(), 1):
@@ -140,7 +145,7 @@ def build_lines(shop: Shop) -> tuple[list[InspectionLine], list[Question]]:
             questions.append(Question(
                 qid=f"A4-SI-{rq}", origin_agent="A4", severity="warn",
                 text=f"{rq}: в A02 нет средства измерений (measurement_id) или его нет в A06_01.",
-                what_to_clarify="Какое средство измерений применить", affected_ops=["OP80"],
+                what_to_clarify="Какое средство измерений применить", affected_ops=affected,
             ))
             fits, note = None, ""
         else:
@@ -152,14 +157,14 @@ def build_lines(shop: Shop) -> tuple[list[InspectionLine], list[Question]]:
                 questions.append(Question(
                     qid=f"A4-SI-{rq}", origin_agent="A4", severity="warn",
                     text=f"{rq}: средство {iid} может не подходить ({note}).",
-                    what_to_clarify="Подтвердить СИ или назначить другое", affected_ops=["OP80"],
+                    what_to_clarify="Подтвердить СИ или назначить другое", affected_ops=affected,
                     default_assumed=f"оставлено {iid} по A02",
                 ))
         if not numeric and not is_base:
             questions.append(Question(
                 qid=f"A4-VAL-{rq}", origin_agent="A4", severity="warn",
                 text=f"{rq}: нечисловое значение «{row.get('nominal_or_limit')}» в параметре {row.get('parameter')}.",
-                what_to_clarify="Критерий годности", affected_ops=["OP80"],
+                what_to_clarify="Критерий годности", affected_ops=affected,
             ))
         result = "Подлежит измерению" if numeric else ("Подлежит проверке (база измерений)" if is_base else "Подлежит проверке")
         lines.append(InspectionLine(

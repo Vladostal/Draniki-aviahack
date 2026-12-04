@@ -35,7 +35,8 @@ SIDE_WORDS = {
     "+Z": ("верхн", "сверху", "z=t"),
 }
 
-# Для этих видов координата Z в A02 может относиться к любому торцу элемента.
+# Для этих видов координата вдоль оси элемента (обычно Z, см. end_axis) в A02 может относиться
+# к любому его торцу.
 EITHER_END_Z = {"through_hole", "blind_hole", "counterbore", "chamfer", "boss"}
 
 
@@ -104,18 +105,29 @@ def dimension(parameter: str) -> str | None:
     }.get(parameter)
 
 
+def end_axis(element: Element) -> str:
+    """Ось, по торцам которой A02 может задавать координату элемента.
+
+    Обычно это Z. Если все стороны доступа лежат на одной оси X или Y (боковое отверстие),
+    торцы элемента — на этой оси.
+    """
+    letters = {direction[-1].lower() for direction in element.access_dirs}
+    return letters.pop() if len(letters) == 1 else "z"
+
+
 def mismatch_mm(element: Element, rows: list[dict[str, str]]) -> tuple[float, str] | None:
     """Наибольшее расхождение координат и размеров, мм, и способ сравнения; None — несравнимо."""
     errors = []
     located = False
     sized = False
+    ends = end_axis(element)
     for row in rows:
         for i, axis in enumerate(AXES):
             coordinate = number(row.get(f"{axis}_mm", ""))
             if coordinate is None:
                 continue
             measured = (element.position[axis],)
-            if axis == "z" and element.kind in EITHER_END_Z:
+            if axis == ends and element.kind in EITHER_END_Z:
                 # Для отверстия A02 может задавать координату на торце или у дна.
                 measured = (element.bounds.lower[i], element.bounds.upper[i])
             errors.append(min(abs(value - coordinate) for value in measured))

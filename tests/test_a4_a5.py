@@ -359,3 +359,79 @@ def test_split_position_and_blocked_inspection_in_documents(tmp_path, capsys, mo
         assert not codes.search(text), card["card_id"]
     html = (second / "out" / "Комплект_ТД.html").read_text(encoding="utf-8")
     assert f'href="#{tk["card_id"]}"' in html and "— ЗАБЛОКИРОВАНО" in html
+
+
+def test_new_reason_codes_have_russian_text():
+    """Коды причин пределов станка и пустых диапазонов A06_02 переведены (A3 вводит их по мере готовности)."""
+    from cncplan.agents.a5_docs.content import REASON_RU, humanize
+
+    for code in ("MODE_RANGE_EMPTY", "RPM_LIMIT_MISSING", "FEED_LIMIT_MISSING", "FEED_RANGE_EMPTY"):
+        assert code in REASON_RU and not re.search(r"[A-Z]{3,}_", REASON_RU[code])
+        assert code not in humanize(f"Причина {code}.")
+    assert "минимальная подача" in REASON_RU["FEED_RANGE_EMPTY"]
+
+
+def test_a07_02_undefined_metric_and_split_periods():
+    """Метрика без отказов в периоде проверки — «не определена» с пояснением A6, а не «не передано A6»;
+    периоды обучения и проверки печатаются раздельно (SYNTHETIC-правка настоящего отчёта A6)."""
+    from types import SimpleNamespace
+
+    from cncplan.agents.a5_docs.content import metrics_note, period_note
+
+    kit_dir = KITS / "Команда_3"
+    kit = load_kit(kit_dir)
+    report = forecast_kit(kit, kit.order.as_of).payload
+    normal = period_note(SimpleNamespace(forecast=report))
+    training, _, checking = normal.partition(" Проверка: ")
+    assert "Обучение: период" in training and "валидац" not in training and "объём" in training
+    assert checking.startswith("период t ≥") and "объём" in checking
+
+    note = "в периоде проверки нет ни одного отказа: AP и ROC-AUC не определены (SYNTHETIC)"
+    report = report.model_copy(deep=True)
+    report.metrics.update({"pr_auc": None, "roc_auc": None, "pr_auc_note": note, "n_val_pos": 0, "events_val": 0})
+    report.baselines = {name: {**b, "average_precision": None} for name, b in (report.baselines or {}).items()}
+    text = metrics_note(SimpleNamespace(forecast=report))
+    assert "не передано" not in text and note in text and "не определен" in text
+
+    report.metrics = {"not_validated": "нет периода проверки (SYNTHETIC)"}
+    text = metrics_note(SimpleNamespace(forecast=report))
+    assert text == "Метрика проверки не рассчитана: нет периода проверки (SYNTHETIC)."
+
+
+def test_change_rows_print_rows_as_text():
+    """Удалённая и добавленная строка справочника печатаются текстом «поле=значение», без Python-словаря."""
+    from types import SimpleNamespace
+
+    from cncplan.agents.a5_docs.render_docx import change_rows
+
+    changes = [{"table": "A05_01", "key": "X9", "op": "drop", "old": {"machine_id": "X9", "available": "yes"}},
+               {"table": "A06_01", "key": "Y9", "op": "add", "value": {"tool_id": "Y9", "dia_mm": "4"}},
+               {"table": "A05_01", "key": "X8", "field": "available", "op": "set", "old": "yes", "value": "no"}]
+    rows = [[text for text, _ in row] for row in change_rows(SimpleNamespace(manifest={"changes": changes}))]
+    assert rows[0] == ["A05_01.X9", "строка X9: machine_id=X9; available=yes", "удалена строка X9"]
+    assert rows[1] == ["A06_01.Y9", "строки не было", "добавлена строка Y9: tool_id=Y9; dia_mm=4"]
+    assert rows[2] == ["A05_01.X8.available", "yes", "no"]
+    assert not any("{" in cell for row in rows for cell in row)
+
+
+def test_summary_limitations_cover_all_areas(tmp_path, capsys):
+    """З4: «Ограничения» говорят, что проверить по геометрии, маршруту, режимам и контролю;
+    в документах нет английских ключей размеров и статусов A6; после --drop строка печатается текстом."""
+    kit_dir = KITS / "Команда_3"
+    run_dir = run_kit(tmp_path, capsys, kit_dir, real_forecast(tmp_path, kit_dir))
+    table = next(t for t in Document(run_dir / "out" / "Сводка_исходных_данных.docx").tables
+                 if t.rows[0].cells[1].text.startswith("Ограничение"))
+    section = "\n".join(row.cells[1].text for row in table.rows[1:])
+    for area in ("Геометрия:", "Маршрут:", "Режимы:", "Контроль:"):
+        assert area in section, area
+    assert "calc_time" not in section and "ended_at" not in section
+    out = run_dir / "out"
+    for name in ["МК.docx", "Сводка_исходных_данных.docx", "Сводка_прогноза_A07_02.docx", "Вопросы_технологу.docx"]:
+        text = docx_text(out / name)
+        assert not re.search(r"\b(length_y|width_x|corner_radius|in_failure|insufficient_data)\b", text), name
+
+    dropped = load_kit(kit_dir).machine_tool_ids()[1]
+    assert main(["rerun", "--base", str(run_dir), "--drop", f"A05_01.{dropped}"]) == 0
+    second = Path(json.loads(capsys.readouterr().out)["run_dir"])
+    summary = docx_text(second / "out" / "Сводка_исходных_данных.docx")
+    assert f"удалена строка {dropped}" in summary and "{'" not in summary

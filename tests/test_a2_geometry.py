@@ -437,6 +437,113 @@ def test_synthetic_extra_solid_becomes_note(tmp_path):
     assert any("2 твёрдых тела" in note for note in geometry.notes)
 
 
+def free_side_hole(base, through: bool):
+    """Боковое отверстие из базового отчёта: глухое вдоль +X от B или сквозное вдоль Y.
+
+    Возвращает (точка входа, направление оси, радиус, глубина, ось): место выбирается так, чтобы
+    не задеть отверстия H01…H04 и карман P01 базовой детали.
+    """
+    features = linked_features(base)
+    holes = [features[name] for name in ("H01", "H02", "H03", "H04")]
+    first = min(holes, key=lambda hole: hole.position["x"])
+    edge = first.position["x"] - first.dims["dia"] / 2
+    z = base.bbox.z / 2
+    if not through:
+        return (0.0, base.bbox.y / 2, z), (1, 0, 0), 2.5, round(edge / 2, 1), "x"
+    pocket = features["P01"]
+    right = first.position["x"] + first.dims["dia"] / 2
+    x = (right + pocket.position["x"] - pocket.dims["width_x"] / 2) / 2
+    return (round(x, 1), 0.0, z), (0, 1, 0), 2.0, base.bbox.y, "y"
+
+
+@pytest.mark.parametrize("team", [1, 2, 3, 4])
+@pytest.mark.parametrize("through", [False, True])
+def test_synthetic_side_hole_is_recognized_and_linked(tmp_path, team, through):
+    """Отверстие с осью X или Y распознаётся как отверстие с боковым доступом и связывается с A02."""
+    base = analyze_kit(load_kit(KITS / f"Команда_{team}")).payload
+    start, direction, radius, depth, axis = free_side_hole(base, through)
+
+    def drill(solid, base):
+        """SYNTHETIC: боковое отверстие с запасом 1 мм снаружи детали (у сквозного — с обеих сторон)."""
+        entry = [value - d for value, d in zip(start, direction)]
+        ax = gp_Ax2(gp_Pnt(*entry), gp_Dir(*direction))
+        length = depth + (2 if through else 1)
+        return cut(solid, BRepPrimAPI_MakeCylinder(ax, radius, length).Shape())
+
+    common = {
+        "element_id": "H05", "feature_type": "Сквозное отверстие" if through else "Глухое отверстие",
+        "locator": f"SYNTHETIC: ось параллельна {axis.upper()}",
+        "x_mm": f"{start[0]:g}", "y_mm": f"{start[1]:g}", "z_mm": f"{start[2]:g}", "unit": "mm",
+    }
+    rows = [
+        common | {"requirement_id": "RQ-SYN-1", "parameter": "Диаметр", "nominal_or_limit": f"{2 * radius:g}"},
+        common | {"requirement_id": "RQ-SYN-2", "parameter": "Глубина", "nominal_or_limit": f"{depth:g}"},
+        common | {"requirement_id": "RQ-SYN-3", "parameter": "Z_оси", "nominal_or_limit": f"{start[2]:g}"},
+    ]
+    _, kit, _ = synthetic_kit(tmp_path, team, drill, rows)
+    output = analyze_kit(kit)
+    report = output.payload
+    check_geometry(kit, report)
+    features = linked_features(report)
+    assert BASE_ELEMENTS | {"H05"} == set(features)
+    hole = features["H05"]
+    letter = axis.upper()
+    assert hole.kind == ("through_hole" if through else "blind_hole")
+    assert set(hole.access_dirs) == ({f"+{letter}", f"-{letter}"} if through else {f"-{letter}"})
+    assert hole.dims == pytest.approx({"dia": 2 * radius, "depth": depth})
+    assert hole.position == pytest.approx(dict(zip("xyz", start)))
+    link = next(link for link in report.links if link.element_id == "H05")
+    assert link.requirement_ids == ["RQ-SYN-1", "RQ-SYN-2", "RQ-SYN-3"]
+    assert link.residual_mm == pytest.approx(0)
+    assert not output.questions
+
+
+@pytest.mark.parametrize("team", [1, 2, 3, 4])
+@pytest.mark.parametrize("extra_depth", [-1, 1])
+def test_synthetic_slot_through_step_keeps_step_whole(tmp_path, team, extra_depth):
+    """Паз вдоль X через уступ S01 (мельче или глубже уступа) не дробит уступ и сам — один slot."""
+    base = analyze_kit(load_kit(KITS / f"Команда_{team}")).payload
+    features = linked_features(base)
+    step = features["S01"]
+    holes = [features[name] for name in ("H01", "H02", "H03", "H04")]
+    # SYNTHETIC: паз между отверстиями и краем Y, по всей длине X.
+    y0 = max(hole.position["y"] + hole.dims["dia"] / 2 for hole in holes) + 1
+    y1 = base.bbox.y - 1
+    depth = step.dims["depth"] + extra_depth
+
+    def mill(solid, base):
+        """SYNTHETIC: паз с запасом 1 мм за торцами детали."""
+        box = BRepPrimAPI_MakeBox(
+            gp_Pnt(-1, y0, base.bbox.z - depth), base.bbox.x + 2, y1 - y0, depth + 1
+        )
+        return cut(solid, box.Shape())
+
+    rows = [{
+        "requirement_id": "RQ-SYN-1", "element_id": "K01", "feature_type": "Паз",
+        "locator": "SYNTHETIC: паз вдоль X через уступ", "y_mm": f"{(y0 + y1) / 2:g}",
+        "parameter": "Глубина", "nominal_or_limit": f"{depth:g}", "unit": "mm",
+    }]
+    _, kit, _ = synthetic_kit(tmp_path, team, mill, rows)
+    output = analyze_kit(kit)
+    report = output.payload
+    check_geometry(kit, report)
+    linked = linked_features(report)
+    assert BASE_ELEMENTS | {"K01"} == set(linked)
+    # Уступ остаётся одним элементом с прежними размерами и связью с A02.
+    assert linked["S01"].kind == "step"
+    assert linked["S01"].dims == pytest.approx(step.dims)
+    assert linked["S01"].position == pytest.approx(step.position)
+    slot = linked["K01"]
+    assert slot.kind == "slot" and slot.access_dirs == ["+Z"]
+    # Мельче уступа паз кончается у его стенки, глубже — идёт по всей длине детали.
+    length = base.bbox.x - (step.dims["width"] if extra_depth < 0 else 0)
+    assert slot.dims["depth"] == pytest.approx(depth)
+    assert slot.dims["width"] == pytest.approx(y1 - y0)
+    assert slot.dims["length"] == pytest.approx(length)
+    assert len(report.features) == len(base.features) + 1
+    assert not output.questions
+
+
 def test_a2_package_init_has_only_docstring_and_all_code_is_documented():
     """Правила проекта: в __init__.py только докстринг; у функций и классов A2 — русские докстринги."""
     init = ast.parse((A2_SOURCES / "__init__.py").read_text(encoding="utf-8"))

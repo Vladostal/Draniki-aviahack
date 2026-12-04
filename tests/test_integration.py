@@ -107,7 +107,8 @@ def test_route_and_machine_shutdown(tmp_path, capsys):
     changes = read_json(next_dir / "diff.json")["changed"]
     assert any(op["key"] == "OP25" and "machine_id" in op["changes"] for op in changes)
     events = [json.loads(line) for line in (next_dir / "events.jsonl").read_text().splitlines()]
-    assert {event["agent"] for event in events if event["kind"] == "cache_hit"} == {"A1", "A2", "A6"}
+    # A1 зависит от данных комплекта и пересчитывается всегда; A2 и A6 берутся из базового прогона.
+    assert {event["agent"] for event in events if event["kind"] == "cache_hit"} == {"A2", "A6"}
 
     assert main(["rerun", "--base", str(next_dir), "--set", "A05_01.M02.available=no"]) == 0
     final = json.loads(capsys.readouterr().out)

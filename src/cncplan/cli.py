@@ -145,7 +145,8 @@ def rerun(args: argparse.Namespace) -> int:
     if args.as_of:
         changes.append(Change(table=ORDER, key=ORDER, field="as_of", value=parse_as_of(args.as_of).isoformat()))
     if args.telemetry:
-        changes.append(Change(table=TELEMETRY, key="A08", field="file", value=str(args.telemetry)))
+        # Путь сохраняется абсолютным: повторный rerun от этого прогона можно запускать из любого каталога.
+        changes.append(Change(table=TELEMETRY, key="A08", field="file", value=str(participant_path(args.telemetry))))
     if not changes:
         raise ValueError("Укажите --change, --set, --drop, --as-of или --telemetry")
     applied = [item for change in changes if (item := editor.apply(change)) is not None]

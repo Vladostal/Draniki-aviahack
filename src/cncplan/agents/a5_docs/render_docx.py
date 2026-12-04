@@ -153,7 +153,7 @@ def geometry_rows(d: c.DocInput) -> list[list[c.Cell]]:
         methods = "; ".join(link_method(link) for link in found) or "—"
         residuals = [link.residual_mm for link in found]
         residual = "; ".join(fmt(r) if r is not None else "не указана A2" for r in residuals) or "—"
-        rows.append([(f.fid, "STEP (A2)"), (c.KIND_NAMES.get(f.kind, f.kind), f.kind), (f"{dims}; {pos}", None),
+        rows.append([(f.fid, "STEP (A2)"), (c.KIND_NAMES.get(f.kind, f.kind), None), (f"{dims}; {pos}", None),
                      (", ".join(f.access_dirs) or "—", None), (element, "A02"), (methods, None), (residual, None)])
     return rows
 
@@ -196,17 +196,61 @@ def limitation_rows(d: c.DocInput) -> list[list[c.Cell]]:
             items.append((f"{item.machine_id}: {c.risk_cell_text(item).split(' / ')[0]}. "
                           f"{item.question or ''}".strip(), "A6"))
     for reset in ((d.forecast.data_quality or {}).get("operating_hours_resets") or [] if d.forecast else []):
-        items.append((f"Сброс наработки на стыке истории: {reset}. Подтвердить замену или сброс счётчика.", "A6"))
-    for text in (d.forecast.assumptions if d.forecast else []):
-        if "SYNTHETIC" not in text:
-            items.append((c.humanize(text), "A6, допущение"))
+        items.append((f"Сброс наработки на стыке истории: {reset_text(reset)}. "
+                      "Подтвердить замену или сброс счётчика.", "A6"))
+    if d.forecast is not None and d.forecast.assumptions:
+        # Технические допущения модели (время расчёта, отсечка событий) печатаются в A07_02, здесь — ссылка.
+        items.append(("Допущения модели прогноза A6 — в «Сводке прогноза A07_02», раздел «Пояснения». "
+                      "Проверить технологу: уровни риска и станки без оценки.", "A6"))
     listed = {op.seq for op in d.route.ops if c.status_of(d, op) in {"blocked", "conditional"}}
     for index, question in enumerate(d.questions, 1):
         if question.severity != "info" and not set(question.affected_ops) & listed:
             items.append((f"Вопрос {index}: {c.humanize(question.text)}", question.origin_agent))
-    if not items:
-        items.append(("Ограничений, требующих решения технолога, не найдено.", "A3, A4, A6"))
+    items.extend(scope_items(d))
     return [[(str(i), None), (text, None), (source, None)] for i, (text, source) in enumerate(items, 1)]
+
+
+def reset_text(reset) -> str:
+    """Сброс наработки A6 человеческим текстом: «<станок>: 1200 → 3 ч в <время>»."""
+    if not isinstance(reset, dict):
+        return str(reset)
+    return (f"{reset.get('machine_id', '?')}: наработка {reset.get('hours_before', '?')} → "
+            f"{reset.get('hours_after', '?')} ч в {reset.get('at', '?')}")
+
+
+def scope_items(d: c.DocInput) -> list[tuple[str, str]]:
+    """Границы решения по геометрии, маршруту, режимам и контролю: цифры этого прогона плюс постоянный перечень."""
+    items: list[tuple[str, str]] = []
+    features = d.geometry.features if d.geometry else []
+    kinds = sorted({c.KIND_NAMES.get(f.kind, f.kind) for f in features if f.kind != "unknown"})
+    known = ", ".join(name for kind, name in c.KIND_NAMES.items() if kind != "unknown")
+    unknown = sum(f.kind == "unknown" for f in features)
+    no_rows = len(getattr(d.geometry, "unmatched_features", None) or [])
+    no_step = len(getattr(d.geometry, "unmatched_requirements", None) or [])
+    items.append((f"Геометрия: в STEP распознано элементов {len(features) - unknown} "
+                  f"({', '.join(kinds) or 'нет'}), нераспознанных {unknown}; элементов без строк A02 {no_rows}, "
+                  f"строк A02 без элемента STEP {no_step}. A2 распознаёт 2.5D-элементы видов: {known}; "
+                  "остальное (в том числе оси не по Z) — нераспознанный элемент. Проверить технологу: все ли "
+                  "элементы чертежа есть в таблице «Геометрия STEP», невязки привязки к A02.", "A2, постоянно"))
+    ops = d.route.ops
+    statuses = [c.status_of(d, op) for op in ops]
+    items.append((f"Маршрут: операций {len(ops)}, назначено {statuses.count('planned')}, условно "
+                  f"{statuses.count('conditional')}, заблокировано {statuses.count('blocked')}. Станок выбирается "
+                  "по U03: доступность (A05_01) → применимость (A05_02, A06_01, проверки A4) → меньший риск A6 "
+                  "среди оставшихся. Для элемента без операции в справочниках операция не придумывается, "
+                  "позиция блокируется. Проверить технологу: заблокированные и условные операции, выбор станка в МК.",
+                  "A3, постоянно"))
+    with_mode = [tr for card in d.cards for tr in card.transitions if tr.mode is not None]
+    items.append((f"Режимы: переходов с режимом {len(with_mode)}. Режимы учебные (U05): значение внутри "
+                  "диапазона A06_02 и пределов станка A05_01 (обороты, подача) выбрано политикой «середина, "
+                  "для чистовых n выше, F ниже»; vc и fz не считаются. Проверить технологу: режимы в ОК "
+                  "и пределы станков в A05_01.", "A4, постоянно"))
+    lines = d.inspection.lines if d.inspection else []
+    weak = sum(line.instrument_ok is False for line in lines)
+    items.append((f"Контроль: строк ОК ТК {len(lines)}, из них со средством измерения, не прошедшим проверку "
+                  f"«допуск / шаг ≥ 4», — {weak}. Порог 4 — допущение (в A04 его нет); объём выборки операционного контроля в данных "
+                  "не задан. Проверить технологу: средства измерения и объём контроля.", "A4, постоянно"))
+    return items
 
 
 def change_rows(d: c.DocInput) -> list[list[c.Cell]]:
@@ -218,10 +262,26 @@ def change_rows(d: c.DocInput) -> list[list[c.Cell]]:
             continue
         where = ".".join(str(change[k]) for k in ("table", "key", "field") if change.get(k) is not None)
         old, new = change.get("old"), change.get("value")
-        rows.append([(where or "изменение", "changeset.json"),
-                     ("нет значения" if old in (None, "") else str(old), None),
-                     ("удалено" if new in (None, "") else str(new), None)])
+        key = change.get("key", "")
+        if change.get("op") == "drop":
+            before = f"строка {key}: {row_text(old)}" if isinstance(old, dict) else "строка была в справочнике"
+            after = f"удалена строка {key}"
+        elif change.get("op") == "add":
+            before, after = "строки не было", f"добавлена строка {key}: {row_text(new)}"
+        else:
+            before = "нет значения" if old in (None, "") else row_text(old)
+            after = "удалено" if new in (None, "") else row_text(new)
+        rows.append([(where or "изменение", "changeset.json"), (before, None), (after, None)])
     return rows
+
+
+def row_text(value) -> str:
+    """Строка справочника человеческим текстом «поле=значение; …»; не словарь — как есть."""
+    if isinstance(value, dict):
+        return "; ".join(f"{k}={v}" for k, v in value.items() if v not in (None, "")) or "пустая строка"
+    if isinstance(value, list):
+        return "|".join(str(item) for item in value)
+    return str(value)
 
 
 def summary_sections(d: c.DocInput) -> list[tuple[str, list[str], list[list[c.Cell]]]]:

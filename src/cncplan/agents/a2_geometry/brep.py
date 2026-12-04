@@ -282,11 +282,11 @@ def openings(surfaces: list[Surface], part_size: Point) -> tuple[str, ...]:
     )
 
 
-def merge_bands(rounds: list[Surface]) -> list[Band]:
-    """Склеивает грани одного цилиндра или конуса, разрезанные швом STEP, в участки по высоте."""
+def merge_bands(rounds: list[Surface], axis: int = 2) -> list[Band]:
+    """Склеивает грани одного цилиндра или конуса, разрезанные швом STEP, в участки вдоль оси axis."""
     bands: list[Band] = []
-    for face in sorted(rounds, key=lambda face: (face.radius, face.bounds.lower[2])):
-        low, high = face.bounds.lower[2], face.bounds.upper[2]
+    for face in sorted(rounds, key=lambda face: (face.radius, face.bounds.lower[axis])):
+        low, high = face.bounds.lower[axis], face.bounds.upper[axis]
         r_low = face.radius
         r_high = face.radius if face.kind == "cylinder" else face.radius_top
         for index, band in enumerate(bands):
@@ -304,21 +304,47 @@ def round_elements(
     access: tuple[str, ...],
     void_volume: float,
 ) -> list[Element]:
-    """Распознаёт соосную группу по оси Z: отверстие, цековки (ступени) и фаски-конусы."""
-    if not access or any(direction[-1] != "Z" for direction in access):
-        return []
+    """Распознаёт соосную группу: отверстие, цековки (ступени) и фаски-конусы.
+
+    Ось группы — общая координатная ось X, Y или Z её граней; доступ должен быть вдоль этой оси.
+    Ниже «z» — координата вдоль оси группы, «x, y» — две другие координаты её центра.
+    """
     rounds = [face for face in surfaces if face.kind in {"cylinder", "cone"}]
-    if not rounds or any(
-        face.axis != 2 or face.kind not in {"plane", "cylinder", "cone"} or face.inward
+    if not rounds or rounds[0].axis is None:
+        return []
+    axis = rounds[0].axis
+    letter = AXES[axis].upper()
+    if not access or any(direction[-1] != letter for direction in access):
+        return []
+    if any(
+        face.axis != axis or face.kind not in {"plane", "cylinder", "cone"} or face.inward
         for face in surfaces
     ):
         return []
-    x, y, _ = rounds[0].center
-    if any(not near(face.center[0], x) or not near(face.center[1], y) for face in rounds):
+    across = [i for i in range(3) if i != axis]
+    x, y = (rounds[0].center[i] for i in across)
+    if any(
+        not near(face.center[across[0]], x) or not near(face.center[across[1]], y)
+        for face in rounds
+    ):
         return []
 
-    bands = sorted(merge_bands(rounds), key=lambda band: band.low)
-    z0, z1 = bounds.lower[2], bounds.upper[2]
+    def place(along: float) -> dict[str, float]:
+        """Точка на оси группы: координата along вдоль оси, остальные — центр."""
+        point = dict(zip((AXES[i] for i in across), (x, y)))
+        point[AXES[axis]] = along
+        return {name: point[name] for name in AXES}
+
+    def box(radius: float, low: float, high: float) -> Bounds:
+        """Габарит участка радиусом radius от low до high вдоль оси группы."""
+        lower, upper = [0.0] * 3, [0.0] * 3
+        for i, center in zip(across, (x, y)):
+            lower[i], upper[i] = center - radius, center + radius
+        lower[axis], upper[axis] = low, high
+        return Bounds(tuple(lower), tuple(upper))
+
+    bands = sorted(merge_bands(rounds, axis), key=lambda band: band.low)
+    z0, z1 = bounds.lower[axis], bounds.upper[axis]
     if not near(bands[0].low, z0) or not near(bands[-1].high, z1):
         return []
     if any(not near(below.high, above.low) for below, above in zip(bands, bands[1:])):
@@ -337,10 +363,8 @@ def round_elements(
     if tips:
         z0 = min(band.low for band in bands if band not in tips)
         z1 = max(band.high for band in bands if band not in tips)
-    through = "+Z" in access and "-Z" in access
-    hole_bounds = bounds if len(bands) == 1 else Bounds(
-        (x - radius, y - radius, z0), (x + radius, y + radius, z1)
-    )
+    through = f"+{letter}" in access and f"-{letter}" in access
+    hole_bounds = bounds if len(bands) == 1 else box(radius, z0, z1)
     dims = {"dia": 2 * radius, "depth": z1 - z0}
     if tips:
         dims["tip_depth"] = sum(band.high - band.low for band in tips)
@@ -348,7 +372,7 @@ def round_elements(
         Element(
             "through_hole" if through else "blind_hole",
             dims,
-            {"x": x, "y": y, "z": z0},
+            place(z0),
             access,
             hole_bounds,
         )
@@ -356,9 +380,9 @@ def round_elements(
     for band in bands:
         if band is core or band in tips:
             continue
-        side = "+Z" if band.low >= core.high - GEOMETRY_TOLERANCE_MM else "-Z"
+        side = ("+" if band.low >= core.high - GEOMETRY_TOLERANCE_MM else "-") + letter
         outer = max(band.r_low, band.r_high)
-        band_bounds = Bounds((x - outer, y - outer, band.low), (x + outer, y + outer, band.high))
+        band_bounds = box(outer, band.low, band.high)
         if band.is_cylinder:
             if side not in access:
                 return []
@@ -366,7 +390,7 @@ def round_elements(
                 Element(
                     "counterbore",
                     {"dia": 2 * outer, "depth": band.high - band.low},
-                    {"x": x, "y": y, "z": band.low},
+                    place(band.low),
                     (side,),
                     band_bounds,
                 )
@@ -381,7 +405,7 @@ def round_elements(
                         "size": abs(band.r_high - band.r_low),
                         "depth": band.high - band.low,
                     },
-                    {"x": x, "y": y, "z": band.high if side == "+Z" else band.low},
+                    place(band.high if side.startswith("+") else band.low),
                     (side,),
                     band_bounds,
                 )
@@ -578,8 +602,8 @@ def split(shape: TopoDS_Shape, axis: int, coordinate: float) -> list[TopoDS_Shap
     return pieces
 
 
-def covers_xy(outer: Bounds, inner: Bounds) -> bool:
-    """Накрывает ли габарит outer габарит inner в плане XY.
+def covers_xy(outer: Bounds, inner: Bounds, axis: int = 2) -> bool:
+    """Накрывает ли габарит outer габарит inner в сечении поперёк оси axis (по умолчанию — в плане XY).
 
     Доступ передаётся только от широкой части к узкой: отверстие в дне кармана открыто
     вверх через карман, но карман не становится открытым вниз через это отверстие.
@@ -587,7 +611,8 @@ def covers_xy(outer: Bounds, inner: Bounds) -> bool:
     return all(
         outer.lower[i] - SPLIT_MARGIN_MM <= inner.lower[i]
         and inner.upper[i] <= outer.upper[i] + SPLIT_MARGIN_MM
-        for i in (0, 1)
+        for i in range(3)
+        if i != axis
     )
 
 
@@ -597,13 +622,18 @@ Hint = tuple[str, float]
 def with_hints(
     access: tuple[str, ...], bounds: Bounds, hints: frozenset[Hint]
 ) -> tuple[str, ...]:
-    """Добавляет к доступу направления, открытые через разрез в соседнюю открытую часть."""
-    extra = {
-        direction
-        for direction, level in hints
-        if near(bounds.upper[2] if direction == "+Z" else bounds.lower[2], level)
-    }
-    return access + tuple(direction for direction in ("+Z", "-Z") if direction in extra - set(access))
+    """Добавляет к доступу направления, открытые через разрез в соседнюю открытую часть.
+
+    Подсказка (направление, уровень) действует, если грань части с этой стороны лежит на уровне разреза.
+    """
+    extra = set()
+    for direction, level in hints:
+        i = AXES.index(direction[1].lower())
+        if near((bounds.upper if direction[0] == "+" else bounds.lower)[i], level):
+            extra.add(direction)
+    return access + tuple(
+        direction for direction in ("+Z", "-Z", *SIDES) if direction in extra - set(access)
+    )
 
 
 def classify(
@@ -653,25 +683,90 @@ def piece_hints(
     axis: int,
     level: float,
 ) -> list[tuple[TopoDS_Shape, frozenset[Hint]]]:
-    """Передаёт частям доступ по Z через горизонтальный разрез от соседних открытых частей."""
+    """Передаёт частям доступ через разрез от соседних частей, открытых наружу.
+
+    Разрез по Z передаёт ±Z (отверстие в дне кармана открыто вверх через карман), разрез по X/Y —
+    боковое открытие ±X/±Y (паз, выходящий в открытый уступ, открыт с этого торца через уступ).
+    Доступ получает только часть, сечение которой соседняя часть накрывает целиком.
+    """
     info = []
     for piece in pieces:
         bounds = Bounds.of(piece).relative_to(origin)
         surfaces = [surface_info(face, origin) for face in subshapes(piece, TopAbs_FACE)]
         info.append((piece, bounds, with_hints(openings(surfaces, part_size), bounds, hints)))
-    if axis != 2:
-        return [(piece, hints) for piece, _, _ in info]
+    letter = AXES[axis].upper()
     result = []
     for piece, bounds, _ in info:
         extra = set(hints)
         for _, other, other_access in info:
-            if not covers_xy(other, bounds):
+            if not covers_xy(other, bounds, axis):
                 continue
-            if near(bounds.upper[2], level) and near(other.lower[2], level) and "+Z" in other_access:
-                extra.add(("+Z", level))
-            if near(bounds.lower[2], level) and near(other.upper[2], level) and "-Z" in other_access:
-                extra.add(("-Z", level))
+            if (
+                near(bounds.upper[axis], level)
+                and near(other.lower[axis], level)
+                and f"+{letter}" in other_access
+            ):
+                extra.add((f"+{letter}", level))
+            if (
+                near(bounds.lower[axis], level)
+                and near(other.upper[axis], level)
+                and f"-{letter}" in other_access
+            ):
+                extra.add((f"-{letter}", level))
         result.append((piece, frozenset(extra)))
+    return result
+
+
+FLAT_KINDS = {"pocket", "step", "bottom_step", "slot"}
+
+
+def merge_stacked(elements: list[Element]) -> list[Element]:
+    """Склеивает части одного плоского элемента, разрезанные по высоте при делении полости.
+
+    Две части одного вида и доступа ±Z склеиваются, если стыкуются по Z, а дальняя от открытой
+    стороны (с дном) накрывает в плане ближнюю. Элемент не может расширяться от входа к дну, поэтому
+    более узкая верхняя часть означает, что её остаток забрал соседний элемент (уступ, через который
+    проходит паз). Ступенчатые элементы, сужающиеся к дну, не склеиваются.
+    """
+    result = list(elements)
+    merged = True
+    while merged:
+        merged = False
+        for deep in result:
+            if deep.kind not in FLAT_KINDS or deep.access_dirs not in (("+Z",), ("-Z",)):
+                continue
+            up = deep.access_dirs == ("+Z",)
+            for near_piece in result:
+                if (
+                    near_piece is deep
+                    or near_piece.kind != deep.kind
+                    or near_piece.access_dirs != deep.access_dirs
+                    or not covers_xy(deep.bounds, near_piece.bounds)
+                    or not near(
+                        deep.bounds.upper[2] if up else deep.bounds.lower[2],
+                        near_piece.bounds.lower[2] if up else near_piece.bounds.upper[2],
+                    )
+                ):
+                    continue
+                lower, upper = list(deep.bounds.lower), list(deep.bounds.upper)
+                if up:
+                    upper[2] = near_piece.bounds.upper[2]
+                else:
+                    lower[2] = near_piece.bounds.lower[2]
+                bounds = Bounds(tuple(lower), tuple(upper))
+                whole = Element(
+                    deep.kind,
+                    deep.dims | {"depth": upper[2] - lower[2]},
+                    deep.position,
+                    deep.access_dirs,
+                    bounds,
+                    deep.faces,
+                )
+                result = [e for e in result if e is not deep and e is not near_piece] + [whole]
+                merged = True
+                break
+            if merged:
+                break
     return result
 
 
@@ -700,7 +795,7 @@ def extract_geometry(path: Path) -> StepGeometry:
     elements = []
     for void in voids:
         try:
-            elements.extend(classify(void, part.lower, part.size()))
+            elements.extend(merge_stacked(classify(void, part.lower, part.size())))
         except Exception as error:
             # Сбой OCC на одной полости не должен терять её молча: отдаём её как нераспознанную.
             bounds = Bounds.of(void).relative_to(part.lower)

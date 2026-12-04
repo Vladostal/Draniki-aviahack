@@ -247,11 +247,93 @@ def test_transfer_inserted_across_blocked_position():
     geometry = synthetic_geometry(kit)
     axis = next(f for f in geometry.features if f.fid == fid_of(geometry, "H01")).position
     add_element(kit, geometry, "X01", "counterbore", dict(axis), ["-Z"])
-    add_element(kit, geometry, "X02", "counterbore", {"x": axis["x"] + 30, "y": axis["y"]}, ["-Z"])
+    add_element(kit, geometry, "X02", "chamfer", {"x": axis["x"] + 30, "y": axis["y"]}, ["+Z"])
     plan = route(kit, geometry, synthetic_forecast(kit, M02={"risk": 0.995, "level": "high"}))
     codes = [op.op_code or op.key.split(":")[0] for op in plan.ops]
     assert codes.index("OP70") < codes.index("unsupported") < codes.index("OP75")
     assert_transfers(plan)
+
+
+@pytest.mark.parametrize("kind", ["counterbore", "bottom_step"])
+def test_bottom_element_off_axis_gets_op70_with_warning(kind):
+    """Элемент снизу не на оси из A05_03: OP70 назначается без якоря и с неблокирующим вопросом."""
+    kit = kit_of()
+    geometry = synthetic_geometry(kit)
+    axis = next(f for f in geometry.features if f.fid == fid_of(geometry, "H01")).position
+    aligned = add_element(kit, geometry, "X01", kind, dict(axis), ["-Z"])
+    off = add_element(kit, geometry, "X02", kind, {"x": axis["x"] + 30, "y": axis["y"]}, ["-Z"])
+    plan = route(kit, geometry)
+    op70 = ops(plan)["OP70"]
+    assert op70.status == "planned" and {aligned, off} <= set(op70.features)
+    assert not [op for op in plan.ops if op.status == "blocked"]
+    question = next(q for q in plan.questions if q.qid == "A3-ANCHOR-OP70")
+    assert question.severity == "warn" and question.affected_ops == [op70.seq]
+    assert off in question.text and aligned not in question.text and "не соосен оси H01" in question.text
+    assert "переустанова" in question.what_to_clarify and "ОК технического контроля" in question.default_assumed
+    assert_questions_filled(plan)
+    # Якорь соосного элемента сохраняется: блокировка операции оси делает OP70 условной.
+    axis_op = next(op.op_code for op in plan.ops if op.op_code and fid_of(geometry, "H01") in op.features)
+    refusals = [Infeasibility(op_code=axis_op, machine_id=m, reason_code="TEST") for m in ("M01", "M02", "M03")]
+    plan = route(kit, geometry, refusals=refusals)
+    assert ops(plan)["OP70"].status == "conditional"
+    # Операции OP70 нет в A05_02: элемент снизу по-прежнему блокируется с RESOURCE_MISSING.
+    kit.operations.pop("OP70")  # SYNTHETIC
+    plan = route(kit, geometry)
+    assert ops(plan)[f"unsupported:{off}"].reason_code == "RESOURCE_MISSING"
+
+
+def test_equal_levels_name_transfer_as_deciding_criterion():
+    """Равные уровни, но выбран станок с большей оценкой: текст называет перенос OP15 (U04), а не риск."""
+    kit = set_available(kit_of(), M02="no")
+    plan = route(kit)
+    effect = ops(plan)["OP40"].decision.risk_effect
+    assert ops(plan)["OP40"].machine_id == "M01"
+    assert effect.startswith("Уровни равны (low); выбран M01, чтобы не добавлять межоперационное перемещение OP15")
+    assert "M03 2.0e-07 меньше, чем M01 3.0e-07" in effect and "U04" in effect
+    assert "меньшей оценкой риска A6" not in effect
+    # Предел оборотов M02 исключает его для OP20: OP10 остаётся на M01 вместе с OP20.
+    kit = kit_of()
+    kit.machines["M02"] = kit.machines["M02"].model_copy(update={"max_spindle_rpm": 4000.0})  # SYNTHETIC
+    plan = route(kit)
+    assert ops(plan)["OP10"].machine_id == "M01"
+    assert "M02 1.3e-07 меньше, чем M01 3.0e-07" in ops(plan)["OP10"].decision.risk_effect
+    # Меньшая оценка недопустима для второй операции установа OP50/OP60: так и написано.
+    kit = set_available(kit_of(), M02="no")
+    refusal = [Infeasibility(op_code="OP60", machine_id="M03", reason_code="TEST")]
+    plan = route(kit, refusals=refusal)
+    assert ops(plan)["OP50"].machine_id == "M01"
+    assert "не допустимы для второй операции общего установа OP50/OP60" in ops(plan)["OP50"].decision.risk_effect
+
+
+def mode_conflict(kit, code="OP20", machine="M01"):
+    """Отказ transition_conflict для операции на станке."""
+    return a3_route.transition_conflict(kit, code, kit.machines[machine])
+
+
+def test_transition_conflict_names_actual_cause():
+    """Пустой диапазон режима, не заданный предел станка и непересечение различаются кодом и текстом."""
+    kit = kit_of()
+    assert mode_conflict(kit) is None
+    mode = kit.transitions[kit.operations["OP20"].transition_ids[0]]["cutting_resource_id"]
+    row = dict(kit.modes[mode])
+    machine = kit.machines["M01"]
+    cases = [
+        ({"n_max_rpm": "1"}, {}, "MODE_RANGE_EMPTY", f"n_min_rpm {row['n_min_rpm']} > n_max_rpm 1"),
+        ({}, {"max_spindle_rpm": None}, "RPM_LIMIT_MISSING", "не задан max_spindle_rpm"),
+        ({}, {"max_spindle_rpm": 1.0}, "RPM_RANGE_EMPTY", f"{row['n_min_rpm']} об/мин > max_spindle_rpm станка 1"),
+        ({"feed_max_mm_min": "1"}, {}, "MODE_RANGE_EMPTY", f"feed_min_mm_min {row['feed_min_mm_min']} > feed_max_mm_min 1"),
+        ({}, {"max_feed_mm_min": None}, "FEED_LIMIT_MISSING", "не задан max_feed_mm_min"),
+        ({}, {"max_feed_mm_min": 1.0}, "FEED_RANGE_EMPTY", "мм/мин > max_feed_mm_min станка 1"),
+        ({"material": "SYNTHETIC"}, {}, "NO_MODE_ROW", "задан для материала «SYNTHETIC»"),
+        ({"tool_id": "T99"}, {}, "NO_MODE_ROW", "задан для инструмента T99"),
+        ({"machine_ids": "M99"}, {}, "NO_MODE_ROW", "не задан для станка M01"),
+    ]
+    for mode_update, machine_update, code, text in cases:
+        kit.modes[mode] = {**row, **mode_update}  # SYNTHETIC
+        kit.machines["M01"] = machine.model_copy(update=machine_update)
+        conflict = mode_conflict(kit)
+        assert conflict and conflict[0] == code and text in conflict[1], (code, conflict)
+        assert "выше предела" not in conflict[1]
 
 
 def test_bottom_step_axis_from_reamed_hole_and_predecessor():

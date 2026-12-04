@@ -97,7 +97,7 @@ def test_chain_summary_printed(tmp_path):
 
 
 def test_rerun_machine_unavailable(base, tmp_path):
-    """Убран станок: изменённая A05_01 материализована под тем же именем, A1/A2/A6 из кэша, есть diff.md."""
+    """Убран станок: изменённая A05_01 материализована под тем же именем, A2/A6 из кэша, A1 пересчитан, есть diff.md."""
     run_dir, result, err = rerun(base, tmp_path, "--set", "A05_01.M02.available=no")
     manifest = read_json(run_dir / "manifest.json")
     change = manifest["changes"][0]
@@ -113,8 +113,10 @@ def test_rerun_machine_unavailable(base, tmp_path):
     # Остальные столбцы и строки не потеряны.
     assert read_table(copy)[0] == read_table(original)[0]
     assert all(op["machine_id"] != "M02" for op in ops(run_dir).values())
-    for agent in ("A1", "A2", "A6"):
+    for agent in ("A2", "A6"):
         assert "cache_hit" in kinds(run_dir, agent)
+    # A1 не кэшируется: причины применимости строятся по изменённым таблицам комплекта.
+    assert "recomputed" in kinds(run_dir, "A1") and "cache_hit" not in kinds(run_dir, "A1")
     assert Path(result["diff_md"]).parent == run_dir
     assert "M02 → M01" in Path(result["diff_md"]).read_text(encoding="utf-8")
     assert "Сравнение с базовым прогоном" in err
@@ -154,10 +156,12 @@ def test_rerun_drop_tool_blocks_operation(base, tmp_path):
 
 
 def test_rerun_as_of_recomputes_only_a6(base, tmp_path):
-    """Новый момент прогноза: A6 пересчитан, A1 и A2 взяты из базового прогона."""
+    """Новый момент прогноза: A6 и A1 пересчитаны (причины A1 называют новый момент), A2 из базы."""
     run_dir, _, _ = rerun(base, tmp_path, "--as-of", "2026-11-20T15:00:00+03:00")
     assert "recomputed" in kinds(run_dir, "A6")
-    assert "cache_hit" in kinds(run_dir, "A1") and "cache_hit" in kinds(run_dir, "A2")
+    assert "recomputed" in kinds(run_dir, "A1") and "cache_hit" in kinds(run_dir, "A2")
+    norms = (run_dir / "01_norms.json").read_text(encoding="utf-8")
+    assert "20.11.2026" in norms and "28.11.2026" not in norms
     forecast = read_json(run_dir / "06_forecast.json")["payload"]
     assert {item["as_of"][:16] for item in forecast["forecasts"]} == {"2026-11-20T15:00"}
     diff = read_json(run_dir / "diff.json")
@@ -498,3 +502,75 @@ def test_mode_limits_checked_on_every_transition(base):
 
     assert any(card["seq"] in item and "n=" in item for item in limits(raise_n))
     assert any(original["op_cards"][0]["seq"] in item and "F=" in item for item in limits(raise_feed))
+
+
+def test_a1_explanation_reused_only_if_norms_unchanged(base, tmp_path):
+    """LLM-пояснение A1 берётся из базы, только если пересчитанный результат A1 совпал с базовым."""
+    from cncplan.contracts.common import Envelope
+    from cncplan.contracts.norms import NormsReport
+    from cncplan.orchestrator.runner import same_norms
+
+    current = Envelope[NormsReport].model_validate_json((base / "01_norms.json").read_text(encoding="utf-8"))
+    assert same_norms(base, current)
+    assert not same_norms(None, current)
+    changed = current.model_copy(deep=True)
+    changed.payload.rules = changed.payload.rules[1:]
+    assert not same_norms(base, changed)
+
+
+def test_rerun_tolerance_change_shows_in_cards(base, tmp_path):
+    """SYNTHETIC: сужен допуск строки A02 — diff показывает новые пределы в ОК ТК и в переходе ОК."""
+    process = read_json(base / "04_process.json")["payload"]
+    controls = "\n".join(
+        tr.get("control_text") or "" for card in process["op_cards"] for tr in card.get("transitions") or []
+    )
+    line = next(
+        item for item in process["inspection_card"]["lines"]
+        if item.get("lower") is not None and item.get("upper") is not None
+        and item["upper"] > item["lower"] and f"{item['requirement_id']} " in controls
+    )
+    rq = line["requirement_id"]
+    row = next(row for row in read_table(load_kit(KIT).path("A02"))[1] if row["requirement_id"] == rq)
+    upper = float(row["lower_deviation"] or 0) + 0.001
+    run_dir, _, err = rerun(base, tmp_path, "--set", f"A02.{rq}.upper_deviation={upper}")
+    diff = read_json(run_dir / "diff.json")
+    fields = {(card["key"], item["field"]) for card in diff["process_cards"] for item in card["fields"]}
+    assert any(name == f"{rq} критерий годности" for _, name in fields), fields
+    assert any(name.endswith("требование и контроль") for _, name in fields), fields
+    markdown = (run_dir / "diff.md").read_text(encoding="utf-8")
+    assert f"{rq} критерий годности" in markdown and "требование и контроль" in markdown
+    assert "Изменились карты" in err
+
+
+def test_machine_change_reason_uses_route_decision(base, tmp_path):
+    """Причина смены станка в diff — текст решения A3 (risk_effect), а не общая заглушка."""
+    from cncplan.contracts.route import RouteDecision, RouteOperation
+    from cncplan.orchestrator.diff import change_reason
+
+    route = RoutePlan.model_validate(read_json(base / "03_route.json")["payload"])
+    op = next(op for op in route.ops if op.machine_id and len(op.candidates) > 1)
+    other = next(c.machine for c in op.candidates if c.machine != op.machine_id)
+    old = op.model_copy(deep=True, update={"machine_id": other})
+    for candidate in op.candidates:
+        if candidate.machine == other:
+            candidate.verdict = "feasible"
+    new = RouteOperation.model_validate(op.model_dump() | {
+        "decision": RouteDecision(rule_ids=[], risk_effect="SYNTHETIC: меньше перемещений OP15").model_dump(),
+    })
+    reason = change_reason(old, new)
+    assert "SYNTHETIC: меньше перемещений OP15" in reason and "риск/порядок выбора" not in reason
+
+
+def test_relative_telemetry_path_saved_absolute(base, tmp_path, monkeypatch):
+    """Относительный --telemetry сохраняется абсолютным: rerun от этого прогона работает из другого каталога."""
+    telemetry = load_kit(KIT).path("A08")
+    (tmp_path / "chg").mkdir()
+    shutil.copyfile(telemetry, tmp_path / "chg" / "tele.csv")
+    monkeypatch.chdir(tmp_path)
+    code, result, err = cli(
+        "rerun", "--base", base, "--output", tmp_path / "rerun", "--telemetry", "chg/tele.csv", "--dry-run",
+    )
+    assert code == 0, err
+    change = next(item for item in result if item["table"] != "order")
+    assert Path(change["value"]).is_absolute()
+    assert Path(change["value"]) == (tmp_path / "chg" / "tele.csv").resolve()

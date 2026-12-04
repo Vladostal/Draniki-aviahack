@@ -56,6 +56,8 @@ class OperationNeed:
     reason_code: str | None = None
     reason: str | None = None
     anchors: list[str] = field(default_factory=list)
+    # Элементы, назначенные без оси привязки из A05_03: fid → почему ось не подошла.
+    unanchored: dict[str, str] = field(default_factory=dict)
 
 
 def number(value: Decimal) -> str:
@@ -244,23 +246,25 @@ def operation_needs(kit: Kit, geometry: GeometryReport) -> list[OperationNeed]:
                 and isclose(feature.position[coord], hole.position[coord], rel_tol=0, abs_tol=1e-6)
                 for coord in ("x", "y")
             )]
-            if aligned:
-                need = needs.setdefault("OP70", OperationNeed("OP70"))
-                need.features.append(feature.fid)
-                need.requirements.update(links[feature.fid])
-                need.anchors.extend(fid for fid in aligned if fid not in need.anchors)
+            if "OP70" not in kit.operations and not aligned:
+                unknown.append(OperationNeed(
+                    None, [feature.fid], links[feature.fid], "RESOURCE_MISSING", "в A05_02 нет операции OP70",
+                ))
                 continue
-            if "OP70" not in kit.operations:
-                code, reason = "RESOURCE_MISSING", "в A05_02 нет операции OP70"
+            # Элемент снизу обрабатывается OP70 и без соосности: ось лишь задаёт привязку после переустанова.
+            need = needs.setdefault("OP70", OperationNeed("OP70"))
+            need.features.append(feature.fid)
+            need.requirements.update(links[feature.fid])
+            if aligned:
+                need.anchors.extend(fid for fid in aligned if fid not in need.anchors)
             elif axis is None:
-                code, reason = "UNSUPPORTED_FEATURE", "в переходах OP70 (A05_03) не названа ось привязки"
+                need.unanchored[feature.fid] = "в переходах OP70 (A05_03) не названа ось привязки"
             elif not axis_features:
-                code, reason = "UNSUPPORTED_FEATURE", (
-                    f"ось привязки {axis[1]} из A05_03 не найдена среди обрабатываемых отверстий"
+                need.unanchored[feature.fid] = (
+                    f"ось привязки {axis[1]} из переходов OP70 (A05_03) не найдена среди обрабатываемых отверстий"
                 )
             else:
-                code, reason = "UNSUPPORTED_FEATURE", f"элемент не соосен оси {axis[1]}, указанной в переходах OP70 (A05_03)"
-            unknown.append(OperationNeed(None, [feature.fid], links[feature.fid], code, reason))
+                need.unanchored[feature.fid] = f"элемент не соосен оси {axis[1]}, указанной в переходах OP70 (A05_03)"
 
     # Габариты и базы могут входить в bbox и datum A2 без отдельных граней в features.
     for key, row in kit.requirements.items():
@@ -305,29 +309,40 @@ def transition_conflict(kit: Kit, code: str, machine: Machine) -> tuple[str, str
         if transition["cutting_resource_id"]:
             mode_id = transition["cutting_resource_id"]
             mode = kit.modes[mode_id]
-            if (
-                machine.machine_id not in mode["machine_ids"].split("|")
-                or kit.order.material.casefold() != mode["material"].casefold()
-                or mode["tool_id"] != tool_id
-            ):
+            # Строка режима не подходит: называем, что именно не совпало.
+            if kit.order.material.casefold() != mode["material"].casefold():
                 return "NO_MODE_ROW", (
-                    f"режим {mode_id} (A06_02) не задан для станка, материала «{kit.order.material}» "
-                    f"или инструмента {tool_id}"
+                    f"режим {mode_id} (A06_02) задан для материала «{mode['material']}», "
+                    f"а в задании материал «{kit.order.material}»"
                 )
-            if machine.max_spindle_rpm is None or float(mode["n_min_rpm"]) > min(
-                float(mode["n_max_rpm"]), machine.max_spindle_rpm
+            if mode["tool_id"] != tool_id:
+                return "NO_MODE_ROW", (
+                    f"режим {mode_id} (A06_02) задан для инструмента {mode['tool_id'] or '—'}, "
+                    f"а в переходе {transition_id} инструмент {tool_id or '—'}"
+                )
+            if machine.machine_id not in mode["machine_ids"].split("|"):
+                return "NO_MODE_ROW", (
+                    f"в A06_02 режим {mode_id} не задан для станка {machine.machine_id} "
+                    f"(machine_ids: {mode['machine_ids'] or '—'})"
+                )
+            for unit, low, high, limit, field_name, limit_code, range_code in (
+                ("об/мин", "n_min_rpm", "n_max_rpm", machine.max_spindle_rpm, "max_spindle_rpm",
+                 "RPM_LIMIT_MISSING", "RPM_RANGE_EMPTY"),
+                ("мм/мин", "feed_min_mm_min", "feed_max_mm_min", machine.max_feed_mm_min,
+                 "max_feed_mm_min", "FEED_LIMIT_MISSING", "FEED_RANGE_EMPTY"),
             ):
-                return "RPM_RANGE_EMPTY", (
-                    f"n режима {mode_id} от {mode['n_min_rpm']} об/мин выше предела станка "
-                    f"{limit_text(machine.max_spindle_rpm)} (A05_01)"
-                )
-            if machine.max_feed_mm_min is None or float(mode["feed_min_mm_min"]) > min(
-                float(mode["feed_max_mm_min"]), machine.max_feed_mm_min
-            ):
-                return "FEED_RANGE_EMPTY", (
-                    f"подача режима {mode_id} от {mode['feed_min_mm_min']} мм/мин выше предела станка "
-                    f"{limit_text(machine.max_feed_mm_min)} (A05_01)"
-                )
+                # Сначала диапазон режима сам по себе, потом наличие предела станка, потом их пересечение.
+                if float(mode[low]) > float(mode[high]):
+                    return "MODE_RANGE_EMPTY", (
+                        f"в A06_02 режим {mode_id}: {low} {mode[low]} > {high} {mode[high]} {unit}"
+                    )
+                if limit is None:
+                    return limit_code, f"в A05_01 у станка {machine.machine_id} не задан {field_name}"
+                if float(mode[low]) > limit:
+                    return range_code, (
+                        f"{low} режима {mode_id} {mode[low]} {unit} > {field_name} станка "
+                        f"{limit_text(limit)} (A05_01)"
+                    )
     return None
 
 
@@ -468,12 +483,48 @@ def risk_label(candidate: Candidate) -> str:
     return f"{candidate.machine} ({candidate.level or 'unknown'}, {format_risk(candidate.risk)})"
 
 
-def risk_effect(chosen: Candidate | None, candidates: list[Candidate], baseline: str | None) -> str | None:
-    """Как риск повлиял на выбор: сравниваемые станки с уровнем и риском (U03)."""
+def tie_text(chosen: Candidate, others: list[Candidate], partner: list[Candidate] | None) -> str | None:
+    """Почему при равном уровне выбран станок с большей оценкой A6; None — таких допустимых станков нет.
+
+    Ключ assignments сравнивает оценки риска только после числа перемещений, поэтому
+    более низкая оценка того же уровня проигрывает лишнему OP15 или общему установу OP50/OP60.
+    """
+    if chosen.risk is None:
+        return None
+    cheaper = [c for c in others if c.level == chosen.level and c.risk is not None and c.risk < chosen.risk]
+    if not cheaper:
+        return None
+    paired = {c.machine for c in partner if c.verdict == "feasible"} if partner is not None else None
+    movable = [c for c in cheaper if paired is None or c.machine in paired]
+    listed = ", ".join(f"{c.machine} {format_risk(c.risk)}" for c in (movable or cheaper))
+    if movable:
+        return (
+            f"Уровни равны ({chosen.level}); выбран {chosen.machine}, чтобы не добавлять межоперационное "
+            f"перемещение OP15 между станками (U04: операции объединяются на одном рабочем месте): "
+            f"оценка A6 {listed} меньше, чем {chosen.machine} {format_risk(chosen.risk)}, "
+            f"но различие внутри одного уровня не перевешивает лишний перенос."
+        )
+    return (
+        f"Уровни равны ({chosen.level}); выбран {chosen.machine} {format_risk(chosen.risk)}: "
+        f"станки с меньшей оценкой A6 ({listed}) не допустимы для второй операции общего установа OP50/OP60."
+    )
+
+
+def risk_effect(
+    chosen: Candidate | None, candidates: list[Candidate], baseline: str | None,
+    partner: list[Candidate] | None = None,
+) -> str | None:
+    """Как риск повлиял на выбор: сравниваемые станки с уровнем и риском (U03) и решающий критерий.
+
+    partner — кандидаты второй операции общего установа OP50/OP60, если она есть.
+    """
     if chosen is None or chosen.level is None:
         return None
     others = [c for c in candidates if c.verdict == "feasible" and c.machine != chosen.machine]
     base = next((c for c in candidates if c.machine == baseline), None)
+    tie = tie_text(chosen, others, partner)
+    if tie and not (base and base.machine != chosen.machine and base.level != chosen.level):
+        return tie
     if base and base.machine != chosen.machine:
         if base.level != chosen.level:
             return (
@@ -522,8 +573,12 @@ def operation_reason(op_exists: bool, candidates: list[Candidate]) -> str:
 def make_operation(
     kit: Kit, need: OperationNeed, key: str, machine: str | None,
     candidates: list[Candidate], baseline: str | None, rule_ids: list[str], name: str | None = None,
+    partner: list[Candidate] | None = None,
 ) -> RouteOperation:
-    """Позиция маршрута: станок, статус, нормы времени из A05_02 и источники."""
+    """Позиция маршрута: станок, статус, нормы времени из A05_02 и источники.
+
+    partner — кандидаты второй операции общего установа OP50/OP60 для текста выбора станка.
+    """
     op = kit.operations.get(need.code) if need.code else None
     chosen = next((entry for entry in candidates if entry.machine == machine), None)
     status = "planned"
@@ -549,7 +604,7 @@ def make_operation(
         t_sht=op.piece_min if op and machine else None,
         t_batch=round(op.setup_min_per_batch + kit.order.batch_size * op.piece_min, 6) if op and machine else None,
         candidates=[c.model_copy(update={"verdict": "chosen"}) if c is chosen else c for c in candidates],
-        decision=RouteDecision(rule_ids=rule_ids, risk_effect=risk_effect(chosen, candidates, baseline)),
+        decision=RouteDecision(rule_ids=rule_ids, risk_effect=risk_effect(chosen, candidates, baseline, partner)),
         sources=sources,
     )
 
@@ -645,6 +700,23 @@ def blocked_question(op: RouteOperation, need: OperationNeed, describe: Describe
         qid=f"A3-{op.key}", origin_agent="A3", severity="blocker", text=". ".join(parts) + ".",
         affected_ops=[op.seq], what_to_clarify=clarify,
         default_assumed="Позиция заблокирована и не входит в расчёт времени партии; ОК не обоснована до ответа.",
+    )
+
+
+def anchor_question(op: RouteOperation, need: OperationNeed, describe: Describer) -> Question | None:
+    """Неблокирующий вопрос: элемент снизу назначен без оси привязки, названной в переходах A05_03."""
+    fids = [fid for fid in op.features if fid in need.unanchored]
+    if not fids or op.status == "blocked":
+        return None
+    elements = "; ".join(f"{describe.element(fid)} — {need.unanchored[fid]}" for fid in fids)
+    return Question(
+        qid=f"A3-ANCHOR-{op.key}", origin_agent="A3", severity="warn",
+        text=f"{op.seq} {op.op_code} «{op.name}» назначена без оси привязки из A05_03: {elements}.",
+        affected_ops=[op.seq],
+        what_to_clarify=f"Как привязать {', '.join(describe.element(fid) for fid in fids)} после переустанова: "
+                        f"по какой базе или оси задать нуль для {op.op_code}.",
+        default_assumed="Привязка по базам B и C (U01) после переустанова; координаты элемента "
+                        "проверяются в ОК технического контроля.",
     )
 
 
@@ -786,8 +858,10 @@ def run(
             key, name = f"unsupported:{need.features[0]}", describe.title(need, suffix)
         else:
             key, name = f"unlinked:{min(need.requirements)}", describe.title(need, "элемент не найден в STEP")
+        pair = dict(zip(FINISH_PAIR, reversed(FINISH_PAIR))).get(code)
         current = make_operation(
             kit, need, key, chosen.get(code), candidate_lists.get(code, []), baseline.get(code), rule_ids, name,
+            partner=production.get(pair),
         )
         by_key[key] = need
         if code in FINISH_PAIR and current.machine_id:
@@ -810,6 +884,7 @@ def run(
     questions = [
         blocked_question(op, by_key[op.key], describe) for op in route if op.status == "blocked"
     ]
+    questions.extend(filter(None, (anchor_question(op, by_key[op.key], describe) for op in route)))
     if predecessor := propagate_blocking(route, by_key):
         questions.append(predecessor)
     questions.extend(risk_questions(route))

@@ -15,7 +15,7 @@ import pytest
 
 from cncplan.agents import a1_norms, a3_route
 from cncplan.agents.a2_geometry.agent import analyze_kit
-from cncplan.agents.a4_process.agent import rebase_qid, refusal, run as a4_run, setup_text
+from cncplan.agents.a4_process.agent import formed_bases, rebase_qid, refusal, run as a4_run, setup_text
 from cncplan.agents.a4_process.agent import rebase_question
 from cncplan.agents.a4_process.facts import Bound, Depth, op_facts
 from cncplan.agents.a4_process.feasibility import check_pair, check_reach, check_transition
@@ -269,6 +269,11 @@ def test_cards_on_blocked_bases_are_conditional(regular, tmp_path):
         assert card["status"] == "conditional", card["card_id"]
         assert "Условно: базы" in card["setup_text"]
         assert re.search(r"см\. вопрос ([\w-]+)", card["setup_text"]).group(1) in qids
+        # Рядом с номером вопроса — его суть словами (что уточнить), а не только qid.
+        qid, gist = re.search(r"см\. вопрос ([\w-]+) — ([^)]+)\)", card["setup_text"]).groups()
+        question = next(q for q in all_questions(result) if q.qid == qid)
+        expected = question.what_to_clarify.rstrip(". ")
+        assert gist == expected[:1].lower() + expected[1:]
 
 
 def test_missing_reference_rows_do_not_raise(regular, tmp_path):
@@ -335,6 +340,78 @@ def test_rebase_question_matches_card_reference(regular):
     question = rebase_question(shop, op, facts, lines)
     assert f"см. вопрос {question.qid}" in text
     assert question.what_to_clarify and question.default_assumed and op.seq in question.affected_ops
+
+
+@pytest.mark.parametrize("team", [t.name for t in TEAMS])
+def test_setup_rests_only_on_ready_bases(regular, team):
+    """Ни одна ОК не опирается на базу, которую формирует сама или которая ещё не сформирована.
+
+    Порядок баз берётся из маршрута: база готова после операции, к которой A3 привязал её строки A02.
+    """
+    result = regular[team]
+    shop = Shop(result["kit"])
+    cards = {c["seq"]: c for c in result["processes"][-1].payload.op_cards}
+    inspection = result["processes"][-1].payload.inspection_card["seq"]
+    bases = [name for name, _ in shop.base_elements()]
+    assert bases
+    ready: set[str] = set()
+    forming_seen = 0
+    for op in result["routes"][-1].payload.ops:
+        if op.seq == inspection:
+            continue
+        rows = [(rq, shop.kit.requirements[rq]) for rq in op.requirement_ids if rq in shop.kit.requirements]
+        here = formed_bases(shop, rows)
+        card = cards.get(op.seq)
+        if card is not None:
+            text = card["setup_text"]
+            for name in bases:
+                if name not in ready:
+                    assert not re.search(rf"\b{name} \(\d точк", text), (card["card_id"], name, text)
+            if here and "Установ 1" not in text:
+                forming_seen += 1
+                assert f"базы {', '.join(here)} формируются в этой операции" in text
+                assert "чернов" in text
+        ready.update(here)
+    assert forming_seen, "в маршруте нет операции, формирующей базы схемой на плите"
+
+
+def test_first_op_forming_primary_base_does_not_rest_on_it(regular):
+    """SYNTHETIC: операция без переустанова формирует все базы → опора на заготовку, не на A/B/C."""
+    result = regular["Команда_3"]
+    shop = Shop(result["kit"])
+    route = result["routes"][-1].payload
+    op = next(o for o in route.ops if o.machine_id and o.op_code and formed_bases(
+        shop, [(rq, shop.kit.requirements[rq]) for rq in o.requirement_ids if rq in shop.kit.requirements])
+        and not any("переустанов" in shop.transition(t).get("action", "").casefold()
+                    for t in shop.transition_ids(o.op_code)))
+    tids, facts = op_facts_for(shop, result["geometry"], op)
+    text = setup_text(shop, op.machine_id, facts, tids, rebase_qid(op), ready=set())
+    primary = shop.base_elements()[0][0]
+    assert f"вместо {primary} (черновая база)" in text
+    assert not re.search(r"\b[A-ZА-Я] \(\d точк", text), text
+    # После формирования всех баз та же операция получает обычную схему 3-2-1 (готовые базы).
+    later = op_facts_for(shop, result["geometry"], op)[1]
+    later.rows = []
+    full = setup_text(shop, op.machine_id, later, tids, rebase_qid(op), ready={n for n, _ in shop.base_elements()})
+    assert f"Схема 3-2-1: опора на {primary} (3 точки)" in full
+
+
+def test_inspection_questions_address_route_seq(regular):
+    """SYNTHETIC A02 без СИ и с нечисловым значением: вопросы A4-SI/A4-VAL адресованы номеру операции контроля."""
+    base = regular["Команда_3"]
+    kit = base["kit"].model_copy(deep=True)
+    numeric_rq = next(rq for rq, row in kit.requirements.items() if num(row["nominal_or_limit"]) is not None)
+    kit.requirements[numeric_rq]["measurement_id"] = ""
+    text_rq = next(rq for rq, row in kit.requirements.items()
+                   if rq != numeric_rq and "базов" not in row.get("feature_type", "").casefold())
+    kit.requirements[text_rq]["nominal_or_limit"] = "SYNTHETIC без числа"
+    results = {"A1": a1_norms.run(kit), "A2": analyze_kit(kit), "A3": base["routes"][-1]}
+    process = a4_run(RunContext(kit, kit.order.as_of, ROOT, results))
+    seq = process.payload.inspection_card["seq"]
+    assert seq and not seq.startswith("OP")
+    asked = {q.qid: q.affected_ops for q in process.questions if q.qid.startswith(("A4-SI-RQ", "A4-VAL-"))}
+    assert f"A4-SI-{numeric_rq}" in asked and f"A4-VAL-{text_rq}" in asked
+    assert all(ops == [seq] for ops in asked.values()), asked
 
 
 def test_instrument_kind_is_checked(regular):

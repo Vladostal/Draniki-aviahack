@@ -42,7 +42,8 @@ AGENT_NAMES = {
     "A3": "Маршрут", "A4": "Переходы", "A5": "Документы",
 }
 # Входные файлы, от которых зависит результат агента. При rerun совпадение отпечатка → результат из базы.
-AGENT_INPUTS = {"A1": ("A04",), "A2": ("step", "A02"), "A6": ("A08", "A09", "telemetry")}
+# A1 не кэшируется: его причины зависят от задания и таблиц комплекта, а разбор A04 занимает миллисекунды.
+AGENT_INPUTS = {"A2": ("step", "A02"), "A6": ("A08", "A09", "telemetry")}
 MAX_ITERATIONS = 5
 
 
@@ -102,7 +103,7 @@ def code_hash() -> str:
 
 
 def fingerprint(agent: str, kit: Kit, as_of: datetime) -> str:
-    """Отпечаток входов агента A1/A2/A6: хеши его файлов, для A6 ещё момент прогноза и список станков."""
+    """Отпечаток входов агента A2/A6: хеши его файлов, для A6 ещё момент прогноза и список станков."""
     data: dict = {key: kit.files[key].sha256 for key in AGENT_INPUTS[agent] if key in kit.files}
     if agent == "A6":
         # Импорт ленивый: модуль A6 тянет numpy/sklearn.
@@ -213,8 +214,8 @@ def execute(
 ) -> tuple[Path, Manifest]:
     """Сохраняет самостоятельный прогон с валидированными результатами.
 
-    При `base` агенты A1/A2/A6 берутся из базового прогона, только если отпечаток их входов
-    не изменился; иначе они пересчитываются адаптером. A3, A4 и A5 считаются всегда.
+    При `base` агенты A2/A6 берутся из базового прогона, только если отпечаток их входов
+    не изменился; иначе они пересчитываются адаптером. A1, A3, A4 и A5 считаются всегда.
     """
     llm = llm or LLMSettings()
     if api_key is None:
@@ -280,20 +281,19 @@ def execute(
         if agent in reports:
             manifest.agents[agent] = f"внешний JSON {reports[agent].name}"
             return load_envelope(reports[agent], agent), "external"
+        if agent == "A1":
+            # A1 считается всегда: правила и причины применимости строятся по данным комплекта.
+            manifest.agents[agent] = "пересчёт" if previous is not None else "расчёт"
+            return a1_norms.run(kit), "recomputed" if previous is not None else "output"
         same_inputs = (
             previous is not None and previous.fingerprints.get(agent) == manifest.fingerprints[agent]
             and (base / FILES[agent]).is_file()
         )
         if same_inputs:
             manifest.agents[agent] = "из базового прогона (входы не изменились)"
-            if agent == "A1":
-                text = participant_path(base / FILES["A1"]).read_text(encoding="utf-8")
-                return Envelope[NormsReport].model_validate_json(text), "cache_hit"
             return load_envelope(base / FILES[agent], agent), "cache_hit"
         kind = "recomputed" if previous is not None else "output"
         manifest.agents[agent] = "пересчёт (изменились входы)" if previous is not None else "расчёт"
-        if agent == "A1":
-            return a1_norms.run(kit), kind
         spec = plugins.get(agent, DEFAULT_PLUGINS[agent])
         return plugin_result(agent, spec, RunContext(kit, as_of, run_dir)), kind
 
@@ -381,7 +381,7 @@ def execute(
         if active_provider != "none" and manifest.status != "invalid":
             record_explanation(
                 "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
-                norms_facts(results["A1"].payload), reuse=True,
+                norms_facts(results["A1"].payload), reuse=same_norms(base, results["A1"]),
             )
             record_explanation(
                 "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
@@ -408,6 +408,17 @@ def execute(
         save(run_dir / "issues.json", manifest.issues)
         save(run_dir / "manifest.json", manifest)
     return run_dir, manifest
+
+
+def same_norms(base: Path | None, current: Envelope) -> bool:
+    """Совпадает ли результат A1 с базовым прогоном: только тогда LLM-пояснение A1 берётся из базы."""
+    if base is None:
+        return False
+    path = participant_path(base / FILES["A1"])
+    if not path.is_file():
+        return False
+    previous = Envelope[NormsReport].model_validate_json(path.read_text(encoding="utf-8"))
+    return previous.payload.model_dump(mode="json") == current.payload.model_dump(mode="json")
 
 
 def read_manifest(run_dir: Path) -> Manifest:

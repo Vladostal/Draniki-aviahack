@@ -70,7 +70,10 @@ REASON_RU = {
     "NO_MODE_FOR_MATERIAL": "нет режима A06_02 для материала заготовки",
     "NO_MODE_ROW": "нет строки режима A06_02 для станка, материала и инструмента",
     "RPM_RANGE_EMPTY": "диапазон частоты вращения A06_02 не пересекается с пределом станка (A05_01)",
-    "FEED_RANGE_EMPTY": "диапазон подачи A06_02 не пересекается с пределом станка (A05_01)",
+    "FEED_RANGE_EMPTY": "минимальная подача режима A06_02 выше предела подачи станка (A05_01)",
+    "MODE_RANGE_EMPTY": "диапазон режима в A06_02 пуст: минимальное значение больше максимального",
+    "RPM_LIMIT_MISSING": "в A05_01 у станка не задан предел оборотов шпинделя",
+    "FEED_LIMIT_MISSING": "в A05_01 у станка не задан предел подачи",
     "FEED_GT_MACHINE": "диапазон подачи A06_02 не пересекается с пределом подачи станка (A05_01)",
     "TOOL_REACH": "вылета инструмента не хватает на глубину элемента",
     "TOOL_DIA_GT_WIDTH": "диаметр инструмента больше ширины элемента",
@@ -85,7 +88,10 @@ CODE_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 LEVEL_WORD_RE = re.compile(r"\b(low|medium|high|unknown)\b")
 # Размеры элемента A2 (ключи dims) по-русски.
 DIM_RU = {"dia": "Ø", "depth": "глубина", "width": "ширина", "width_x": "ширина по X", "length": "длина",
+          "length_y": "длина по Y", "height": "высота", "size": "размер",
           "corner_radius": "R угла", "tip_depth": "глубина конуса"}
+# Статус прогноза A6 (значения контракта) → текст для графы источника A07_02.
+STATUS_RU = {"ok": "риск рассчитан", "in_failure": "станок в отказе", "insufficient_data": "недостаточно данных"}
 
 # Флаги данных A6 → текст.
 FLAG_RU = {
@@ -591,7 +597,8 @@ def influence(d: DocInput, machine_id: str) -> str:
 def a07_02_row(d: DocInput, machine_id: str) -> list[Cell]:
     """Строка сводки прогноза по станку."""
     item = forecast_of(d, machine_id)
-    status = (forecast_status(item) or "не указан") if item else "прогноз не передан"
+    status = forecast_status(item) if item else None
+    status = STATUS_RU.get(status, status or "не указан") if item else "прогноз не передан"
     return [
         (machine_id, None),
         horizon_cell(d, item),
@@ -692,14 +699,19 @@ def levels_note(d: DocInput) -> str:
 def metrics_note(d: DocInput) -> str:
     """Метрика качества человеческим текстом с пояснением, что она значит."""
     m = d.forecast.metrics if d.forecast else {}
+    # Поле есть, но None: метрика не определена (в периоде проверки нет отказов), а не «не передана».
+    undefined = "pr_auc" in m and m["pr_auc"] is None
+    note = m.get("pr_auc_note") or m.get("not_validated") or "в периоде проверки нет ни одного отказа"
     parts = []
-    if "pr_auc" in m:
+    if undefined:
+        parts.append(f"Average Precision (PR-AUC) и ROC-AUC не определены: {note}")
+    elif "pr_auc" in m:
         part = (f"Average Precision (PR-AUC) = {number(m['pr_auc'])} — насколько выше остальных модель ставит моменты, "
                 f"после которых в 24 ч был отказ (1 — идеально)")
         if "pr_auc_prior" in m:
             part += f"; уровень угадывания = доля таких моментов {number(m['pr_auc_prior'], '.3f')}"
         parts.append(part)
-    if "roc_auc" in m:
+    if "roc_auc" in m and not (undefined and m["roc_auc"] is None):
         parts.append(f"ROC-AUC = {number(m['roc_auc'])} (0.5 — угадывание)")
     if "brier" in m:
         parts.append(f"Brier = {number(m['brier'], '.4f')} — средний квадрат ошибки вероятности, меньше — лучше")
@@ -711,13 +723,18 @@ def metrics_note(d: DocInput) -> str:
     if "false_high_per_machine_week" in m:
         parts.append(f"ложных тревог «высокий»: {number(m['false_high_per_machine_week'], 'g')} на станко-неделю")
     if not parts:
+        if m.get("not_validated"):
+            return f"Метрика проверки не рассчитана: {m['not_validated']}."
         return f"Метрика проверки: {NOT_PASSED}."
     text = "Метрика проверки (валидационная модель, период после границы): " + "; ".join(parts) + "."
-    baselines = [f"{BASELINE_RU.get(name, name)} — AP {number(b['average_precision'])}"
+    baselines = [f"{BASELINE_RU.get(name, name)} — AP "
+                 + ("не определена" if b["average_precision"] is None else number(b["average_precision"]))
                  for name, b in (d.forecast.baselines or {}).items()
                  if isinstance(b, dict) and "average_precision" in b]
     if baselines:
         text += " Для сравнения простые правила: " + "; ".join(baselines) + "."
+    if m.get("not_validated") and m["not_validated"] not in text:
+        text += f" Модель не проверена: {m['not_validated']}."
     return text
 
 
@@ -730,11 +747,17 @@ def period_note(d: DocInput) -> str:
     split = rep.split.isoformat() if rep.split else NOT_PASSED
     text = f"Граница проверки: {split} (U09)."
     if rep.model is not None:
-        text += (f" Обучение: {rep.model.trained_on}; {rep.model.n_train} точек, {rep.model.n_pos_train} "
-                 f"с отказом в следующие 24 ч, {rep.model.n_events_train} отказов.")
+        # trained_on у валидационной модели может содержать и правило проверки — его печатаем отдельно.
+        train_rule = re.split(r";\s*валидац", rep.model.trained_on, maxsplit=1)[0].strip()
+        text += (f" Обучение: период {train_rule} (окно метки целиком до границы); объём "
+                 f"{rep.model.n_train} точек, из них {rep.model.n_pos_train} с отказом в следующие 24 ч, "
+                 f"{rep.model.n_events_train} отказов.")
     if "n_val" in m:
-        text += (f" Проверка: t ≥ границы с полным 24-ч окном; {m['n_val']} точек, "
-                 f"{m.get('n_val_pos', NOT_PASSED)} положительных, {m.get('events_val', NOT_PASSED)} отказов.")
+        labels = (rep.inputs or {}).get("labels_until")
+        until = f" до {labels}" if labels else ""
+        text += (f" Проверка: период t ≥ {split} с полным 24-ч окном{until}; объём {m['n_val']} точек, "
+                 f"из них {m.get('n_val_pos', NOT_PASSED)} с отказом в следующие 24 ч, "
+                 f"{m.get('events_val', NOT_PASSED)} отказов.")
     if rep.inference_model is not None:
         text += (f" Прогноз выдаёт итоговая модель: {rep.inference_model.trained_on}; "
                  f"{rep.inference_model.n_train} точек.")

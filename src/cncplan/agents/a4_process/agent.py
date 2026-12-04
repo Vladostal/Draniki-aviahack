@@ -75,9 +75,22 @@ def rules_line(applicable: set[str], wanted: tuple[str, ...]) -> str:
     return "Применённые правила A04: " + (", ".join(ids) if ids else "нет данных A1")
 
 
+def formed_bases(shop: Shop, rows) -> list[str]:
+    """Базы A02 (feature_type «Базовая поверхность»), которые формирует операция: элементы её строк A02."""
+    names = [name for name, _ in shop.base_elements()]
+    elements = {row["element_id"] for _, row in rows}
+    return [name for name in names if name in elements]
+
+
 def setup_text(shop: Shop, machine_id: str, facts: OpFacts, transition_ids: list[str],
-               rebase_qid: str | None = None) -> str:
-    """Установ и базы (N06): приспособление, опоры и упоры по схеме 3-2-1."""
+               rebase_qid: str | None = None, ready: set[str] | None = None) -> str:
+    """Установ и базы (N06): приспособление, опоры и упоры по схеме 3-2-1.
+
+    `ready` — базы, сформированные предшествующими операциями маршрута (None — считать готовыми
+    все базы, кроме формируемых здесь). Опираться можно только на готовые базы: базы, которые
+    формирует сама операция или ещё не сформированные, заменяются необработанными гранями
+    заготовки (черновые базы).
+    """
     kit = shop.kit
     bases = [name for name, _ in shop.base_elements()] or ["A", "B", "C"]
     primary, rest = bases[0], bases[1:]
@@ -98,6 +111,25 @@ def setup_text(shop: Shop, machine_id: str, facts: OpFacts, transition_ids: list
                 f"обработка плоскости {primary}. Установ 2: переустанов на {primary} как технологическую базу, "
                 f"обработка противоположной плоскости в размер.")
     points = ["3 точки", "2 точки", "1 точка"]
+    here = formed_bases(shop, facts.rows)
+    pending = [name for name in bases if name in here or (ready is not None and name not in ready)]
+    if pending:
+        # Операция до формирования баз или сама их формирует: схема 3-2-1 только на готовые базы.
+        support = (f"опора на параллельные подкладки по необработанной плоскости заготовки вместо {primary} "
+                   f"(черновая база)" if primary in pending else f"опора на {primary} (3 точки, база готова)")
+        stops = [f"упор {name} ({points[i] if i < 3 else 'упор'})"
+                 for i, name in enumerate(bases) if i and name not in pending]
+        rough = [name for name in rest if name in pending]
+        if rough:
+            stops.append(f"упоры по необработанным боковым граням заготовки вместо {' и '.join(rough)} (черновые базы)")
+        notes = []
+        if here:
+            notes.append(f"базы {', '.join(here)} формируются в этой операции")
+        later = [name for name in pending if name not in here]
+        if later:
+            notes.append(f"базы {', '.join(later)} ещё не сформированы")
+        return (f"{fixture_text}. Базирование на готовые и черновые базы: {'; '.join([support, *stops])}; "
+                f"{'; '.join(notes)}; прижимы сверху вне контура обработки.")
     scheme = ", ".join(f"{name} ({points[i] if i < 3 else 'упор'})" for i, name in enumerate(bases))
     return f"{fixture_text}. Схема 3-2-1: опора на {scheme}; прижимы сверху вне зоны обработки."
 
@@ -163,8 +195,11 @@ def other_depths(shop: Shop, facts: OpFacts, tids: list[str]) -> list[tuple[str,
 
 
 def build_card(shop: Shop, op: RouteOperation, facts: OpFacts, lines: dict[str, InspectionLine], tk_id: str,
-               applicable: set[str], last_op: dict[str, str], tk_blocked: str | None = None) -> tuple[OpCard, list[str]]:
+               applicable: set[str], last_op: dict[str, str], tk_blocked: str | None = None,
+               ready: set[str] | None = None) -> tuple[OpCard, list[str]]:
     """Операционная карта обработки на станке, выбранном A3.
+
+    `ready` — базы, сформированные предшествующими операциями (для схемы базирования).
 
     Требование A02 печатается в той операции, которая формирует размер последней
     (`last_op`): например, Ø под развёртку — в развёртывании, а не в предварительном сверлении.
@@ -232,7 +267,7 @@ def build_card(shop: Shop, op: RouteOperation, facts: OpFacts, lines: dict[str, 
     card = OpCard(
         card_id=card_id(op), seq=op.seq, op_code=op.op_code, op_name=op.name, machine=machine_id,
         workplace=op.workplace, status=op.status,
-        setup_text=setup_text(shop, machine_id, facts, tids, rebase_qid(op)),
+        setup_text=setup_text(shop, machine_id, facts, tids, rebase_qid(op), ready),
         transitions=transitions,
         op_control=f"Операционный контроль: {control} ({ids or 'СИ не указаны'}; A05_02 {op.op_code})" if control else "",
         requirement_ids=op.requirement_ids,
@@ -407,6 +442,11 @@ def rebase_question(shop: Shop, op: RouteOperation, facts: OpFacts, lines: dict[
     )
 
 
+def bases_clarify(forming: str) -> str:
+    """Суть вопроса A4-BASES: что уточнить, если базы формируются в заблокированных операциях."""
+    return f"Как базировать последующие операции: восстановить {forming} или назначить временные базы"
+
+
 def last_forming_ops(route: RoutePlan) -> dict[str, str]:
     """Для каждой строки A02 — номер последней операции обработки, к которой её привязал A3."""
     last: dict[str, str] = {}
@@ -435,7 +475,7 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
         tk_blocked = ", ".join(filter(None, [inspection_op.reason_code] + [
             f"{c.machine}: {c.reason_code}" for c in inspection_op.candidates
             if c.reason_code and c.reason_code != "NOT_ALLOWED_A05"]))
-    lines, questions = build_lines(shop)
+    lines, questions = build_lines(shop, inspection_op.seq if inspection_op else None)
     by_rq = {line.requirement_id: line for line in lines}
     last_op = last_forming_ops(route)
 
@@ -462,10 +502,16 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
     issues: list[str] = []
     depth_unknown: list[str] = []
     conditional_by_bases: list[str] = []
+    # Базы, сформированные предшествующими операциями (в т.ч. заблокированными — карты после них условны).
+    ready: set[str] | None = set() if base_names else None
 
     for index, op in enumerate(route.ops):
         if op is inspection_op:
             continue
+        ready_before = set(ready) if ready is not None else None
+        if ready is not None:
+            ready.update(kit.requirements[rq]["element_id"] for rq in op.requirement_ids
+                         if kit.requirements.get(rq, {}).get("element_id") in base_names)
         if op.status == "blocked" or op.machine_id is None or op.op_code is None:
             reasons = {c.machine: text for c in op.candidates if (text := candidate_reason(op, c, log))}
             a4 = a4_reasons(op, log)
@@ -508,7 +554,8 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
                 item = refusal(op, candidate.machine, failed, facts)
                 infeasible.append(item)
                 issues.append(f"A4 → A3: {item.text}")
-        card, notes = build_card(shop, op, facts, by_rq, tk_id, applicable, last_op, tk_blocked)
+        card, notes = build_card(shop, op, facts, by_rq, tk_id, applicable, last_op, tk_blocked,
+                                 ready_before)
         chosen_row = next((r for r in feasibility if r.seq == op.seq and r.chosen), None)
         if chosen_row:
             passed = sum(c.ok for c in chosen_row.checks)
@@ -531,13 +578,17 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
             bases = ", ".join(blocked_bases)
             forming = ", ".join(dict.fromkeys(c for ids in blocked_bases.values() for c in ids))
             # Если A3 уже задал вопрос о заблокированной предшествующей операции — ссылаемся на него.
-            qid = next((q.qid for q in route.questions if op.seq in q.affected_ops
-                        and op.reason_code == "PREDECESSOR_BLOCKED"), None)
-            if qid is None:
-                qid = "A4-BASES"
+            asked = next((q for q in route.questions if op.seq in q.affected_ops
+                          and op.reason_code == "PREDECESSOR_BLOCKED"), None)
+            if asked is None:
+                qid, gist = "A4-BASES", bases_clarify(forming)
                 conditional_by_bases.append(op.seq)
+            else:
+                qid, gist = asked.qid, asked.what_to_clarify or asked.text
+            gist = gist.rstrip(". ")
             card.setup_text += (f" Условно: базы {bases} формируются в заблокированных {forming}; "
-                                f"до решения технолога карта не исполняется (см. вопрос {qid}).")
+                                f"до решения технолога карта не исполняется "
+                                f"(см. вопрос {qid} — {gist[:1].lower()}{gist[1:]}).")
             if card.status == "planned":
                 card.status = "conditional"
         issues.extend(notes)
@@ -583,7 +634,7 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
             text=f"Базы {', '.join(blocked_bases)} (строки A02 {', '.join(rqs)}) формируются в заблокированных "
                  f"{forming}, а карты {', '.join(f'ОК-{seq}' for seq in conditional_by_bases)} базируются на них.",
             affected_ops=conditional_by_bases,
-            what_to_clarify=f"Как базировать последующие операции: восстановить {forming} или назначить временные базы",
+            what_to_clarify=bases_clarify(forming),
             default_assumed="Карты выпущены условно со схемой 3-2-1 на базы из A02 и до решения технолога не исполняются",
         ))
 
