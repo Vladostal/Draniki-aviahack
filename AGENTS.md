@@ -40,10 +40,12 @@
 ## Где что лежит
 ```
 AGENTS.md            ← этот файл, читать первым
+README.md            установка, одна команда прогона, роли агентов, ML, сценарий защиты, ограничения
 docs/
   SCORING_checklist.md   что проверяет жюри и за что баллы (105 = 100 + 5) — главный ориентир
   TZ_summary.md          ТЗ целиком своими словами + наш вариант NP-03 + справочники + ML-правила
-  ARCHITECTURE.md        архитектура: контракты агентов, оркестрация, трассировка, план дня 1 и дня 2
+  ARCHITECTURE.md        архитектура: контракты агентов, оркестрация, план дня 1 и дня 2 (часть — план, см. статус реализации)
+  A6_FORECAST.md         агент 6: запуск, выходы, крайние случаи
   MEETING_2026-12-04_expert.md   встреча с экспертом: вибрации, ГОСТ-зоны, теория для питча
   DISCO_DAT_format.md    формат DAT, датчик KD13 3,9 мВ/(м/с²), каналы, первые числа и подводные камни
 data/
@@ -53,15 +55,38 @@ data/
     Команда_3/           НАША деталь: NP-03.step, NP-03_Требования.csv, NP-03_Задание.docx, NP-03.pdf
     Команда_1, 2, 4/     чужие варианты: на них проверяем, что код не заточен под NP-03
   vibro/README.md        как скачать вибро-DAT (в git их нет, 67 МБ)
+src/cncplan/
+  cli.py                 команды run, doctor, rerun, diff
+  contracts/             контракты агентов (pydantic): common, geometry, norms, forecast, route
+  io/                    kit_loader.py (чтение комплекта), change_applier.py (изменение условий)
+  orchestrator/          runner.py (A1, A2, A6 параллельно → A3 ⇄ A4 → A5), checks.py, diff.py
+  agents/                a1_norms.py, a2_geometry/, a3_route.py, a4_process/, a5_docs/, a6_forecast/
+  llm/                   provider.py, facts.py — только текст пояснений
+tests/                   pytest (на NP-01…NP-04 и синтетических деталях)
+scripts/run_a6.py        отдельный запуск агента 6
 vibro/disco_dat.py       декодер DAT: read_disco(path) → вольты по каналам A/B
-pyproject.toml           зависимости (uv)
+pyproject.toml, uv.lock  зависимости (uv)
+runs/                    результаты прогонов (не в git)
 ```
 
 ## Запуск
 
 Установка окружения и проверка тестов описаны в [README.md](README.md). Используем Python 3.12 из `.python-version`. Зависимости добавляем через `uv add <пакет>` и коммитим `uv.lock`.
 
-Текущая команда для декодера вибрационных записей:
+Полный прогон всех шести агентов одной командой (результаты — в `runs/<id>/`, подробности в README):
+
+```bash
+uv run --locked cncplan run --kit "data/03_Новые_детали_и_чертежи/Команда_3"
+```
+
+Изменение условия и сравнение (`<id>` — папка базового прогона):
+
+```bash
+uv run --locked cncplan rerun --base runs/<id> --set A05_01.M02.available=no
+uv run --locked cncplan diff runs/<до> runs/<после>
+```
+
+Команда для декодера вибрационных записей:
 
 ```bash
 uv run --locked python -m vibro.disco_dat "data/vibro/<файл>.dat" --csv out.csv
