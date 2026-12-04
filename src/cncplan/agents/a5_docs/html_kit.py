@@ -30,6 +30,7 @@ def anchor(card_id: str) -> str:
 
 
 def cell(value: c.Cell, link: str | None = None) -> str:
+    """Ячейка HTML: значение, при необходимости ссылка, источник мелким шрифтом."""
     text, source = value
     body = escape(text or "").replace("\n", "<br>")
     if link:
@@ -41,6 +42,7 @@ def cell(value: c.Cell, link: str | None = None) -> str:
 
 def table(header: list[str], rows: list[list[c.Cell]], links: dict[int, int] | None = None,
           classes: list[str] | None = None) -> str:
+    """Таблица HTML; в столбцах из `links` номер карты становится ссылкой на якорь."""
     out = ["<table><tr>" + "".join(f"<th>{escape(h)}</th>" for h in header) + "</tr>"]
     for index, row in enumerate(rows):
         css = f' class="{classes[index]}"' if classes and classes[index] else ""
@@ -55,10 +57,12 @@ def table(header: list[str], rows: list[list[c.Cell]], links: dict[int, int] | N
 
 
 def notes(lines: list[str]) -> str:
+    """Абзацы пояснений под таблицей."""
     return "".join(f'<p class="note">{escape(line)}</p>' for line in lines)
 
 
 def header(labels: list[str], values: list[str]) -> str:
+    """Шапка карты: «поле значение» через разделитель."""
     return '<p class="head">' + " &nbsp;·&nbsp; ".join(
         f"<b>{escape(label)}</b> {escape(value)}" for label, value in zip(labels, values)) + "</p>"
 
@@ -104,7 +108,9 @@ def build(d: c.DocInput) -> str:
         card = d.inspection
         docx_name = file_name(card.card_id, card.op_code)
         flagged = ["warn" if line.instrument_ok is False else "" for line in card.lines]
-        parts += [f'<h2 id="{anchor(card.card_id)}">Операционная карта технического контроля {escape(card.card_id)}</h2>',
+        blocked = " — ЗАБЛОКИРОВАНО" if card.status == "blocked" else ""
+        parts += [f'<h2 id="{anchor(card.card_id)}">Операционная карта технического контроля '
+                  f'{escape(card.card_id)}{blocked}</h2>',
                   header(["Деталь", "№ операции", "Рабочее место"], c.tk_header(d, card)),
                   table(["№ пер.", "Элемент и параметр", "Критерий годности", "Метод и средство",
                          "Результат / заключение"], c.tk_rows(card), classes=flagged),
@@ -133,6 +139,7 @@ def build(d: c.DocInput) -> str:
 
 
 def write(d: c.DocInput, out: Path) -> Path:
+    """Пишет Комплект_ТД.html в папку out."""
     path = out / "Комплект_ТД.html"
     path.write_text(build(d), encoding="utf-8")
     return path
