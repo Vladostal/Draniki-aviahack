@@ -1,131 +1,246 @@
 """Команды проверки, запуска, пересчёта и сравнения маршрутов."""
 
-import argparse
-import json
-import sys
-from pathlib import Path
-from zipfile import BadZipFile
+import os
 
-from pydantic import AwareDatetime, TypeAdapter
+# Детерминизм A6: численные библиотеки в один поток (иначе на Windows возможны расхождения в
+# последних знаках). Должно стоять до импорта numpy/sklearn.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 
-from .io.change_applier import apply_changes, parse_set, read_changes
-from .io.kit_loader import load_kit, participant_path
-from .llm.provider import LLM_PROVIDERS, LLMSettings, read_llm_environment
-from .orchestrator.checks import check_kit
-from .orchestrator.diff import diff_runs
-from .orchestrator.runner import MODELS, code_hash, execute, read_manifest, save
+import argparse  # noqa: E402
+import json  # noqa: E402
+import shutil  # noqa: E402
+import sys  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+from zipfile import BadZipFile  # noqa: E402
+
+from pydantic import AwareDatetime, TypeAdapter  # noqa: E402
+
+from .io.change_applier import (  # noqa: E402
+    ORDER, TELEMETRY, Change, KitEditor, describe, parse_drop, parse_set, read_changes,
+)
+from .io.kit_loader import allow_control_kit, build_kit, load_kit, participant_path, source_ref  # noqa: E402
+from .llm.provider import LLM_PROVIDERS, LLMSettings, read_llm_environment  # noqa: E402
+from .orchestrator.checks import check_kit  # noqa: E402
+from .orchestrator.diff import diff_runs, render_markdown, summary_lines  # noqa: E402
+from .orchestrator.runner import (  # noqa: E402
+    DEFAULT_PLUGINS, MODELS, chain_summary, code_hash, execute, new_run_dir, read_manifest, save,
+)
+
+CONTROL_HELP = "Разрешить комплект контрольной детали и файлы изменения, выданные жюри на защите"
 
 
 def parser() -> argparse.ArgumentParser:
+    """Аргументы командной строки."""
     cli = argparse.ArgumentParser(prog="cncplan", description="Учебный маршрут изготовления детали")
     commands = cli.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="Проверить входной комплект и справочники")
-    run = commands.add_parser("run", help="Запустить исходный комплект")
+    run = commands.add_parser("run", help="Запустить все шесть агентов на комплекте")
     for command in (run, doctor):
         command.add_argument("--kit", required=True, type=Path)
-        command.add_argument("--common", type=Path)
-    run.add_argument("--as-of")
-    run.add_argument("--geometry", type=Path, help="Готовый JSON-результат A2")
-    run.add_argument("--forecast", type=Path, help="Готовый JSON-результат A6")
-    run.add_argument("--telemetry", type=Path)
-    run.add_argument("--agent", action="append", default=[], metavar="A2=модуль:функция")
+        command.add_argument("--common", type=Path, help="Папка 00_Общие_материалы, если она не рядом")
+        command.add_argument("--as-of", help="Момент прогноза ISO с поясом; заменяет значение из задания")
+        command.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
+    run.add_argument("--geometry", type=Path, help="Готовый JSON-результат A2 вместо встроенного агента")
+    run.add_argument("--forecast", type=Path, help="Готовый JSON-результат A6 вместо встроенного агента")
+    run.add_argument("--telemetry", type=Path, help="Новые показания A08 для A6")
+    run.add_argument(
+        "--agent", action="append", default=[], metavar="A2=модуль:функция",
+        help="Заменить встроенный адаптер; A4=none отключает A4 и A5",
+    )
     run.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим из .env")
     run.add_argument("--norms-model")
     run.add_argument("--route-model")
     run.add_argument("--output", type=Path, default=Path("runs"))
 
-    rerun = commands.add_parser("rerun", help="Повторить расчёт после изменения оборудования")
+    rerun = commands.add_parser("rerun", help="Повторить расчёт после изменения условий")
     rerun.add_argument("--base", type=Path, required=True)
-    rerun.add_argument("--change", type=Path, help="JSON-патч или CSV-замена A05_01")
-    rerun.add_argument("--set", action="append", default=[], metavar="A05_01.M01.available=no")
+    rerun.add_argument(
+        "--change", type=Path, action="append", default=[],
+        help="JSON-патч или CSV-замена любой таблицы (A02, A05_01…A06_02, A09; A08 — новые показания)",
+    )
+    rerun.add_argument("--set", action="append", default=[], metavar="ТАБЛИЦА.КЛЮЧ.ПОЛЕ=ЗНАЧЕНИЕ",
+                       help="Например A05_01.M01.available=no или order.batch_size=50")
+    rerun.add_argument("--drop", action="append", default=[], metavar="ТАБЛИЦА.КЛЮЧ",
+                       help="Удалить строку справочника, например A06_01.T05")
+    rerun.add_argument("--as-of", help="Новый момент прогноза (ISO с поясом)")
+    rerun.add_argument("--telemetry", type=Path, help="Новые показания A08")
     rerun.add_argument("--dry-run", action="store_true")
     rerun.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим базового прогона")
     rerun.add_argument("--output", type=Path)
+    rerun.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
 
-    diff = commands.add_parser("diff", help="Сравнить два сохранённых маршрута")
+    diff = commands.add_parser("diff", help="Сравнить два сохранённых прогона")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
+    diff.add_argument("--out", type=Path, help="Папка для diff.json и diff.md")
     return cli
 
 
 def parse_plugins(values: list[str]) -> dict[str, str]:
+    """`--agent A4=модуль:функция` → {агент: адаптер}; значение none отключает агента."""
     plugins = {}
     for value in values:
         agent, delimiter, spec = value.partition("=")
-        if not delimiter or agent not in MODELS or agent in plugins or ":" not in spec:
-            raise ValueError("--agent ожидает уникальное назначение A2, A4, A5 или A6 в виде A2=модуль:функция")
+        if not delimiter or agent not in MODELS or agent in plugins or (":" not in spec and spec != "none"):
+            raise ValueError(
+                "--agent ожидает уникальное назначение A2, A4, A5 или A6 в виде A2=модуль:функция (или A4=none)"
+            )
         plugins[agent] = spec
     return plugins
 
 
 def output(value: dict | list) -> None:
+    """Печатает результат команды в stdout как JSON."""
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
+def report(lines: list[str]) -> None:
+    """Печатает человекочитаемую сводку в stderr (stdout остаётся JSON)."""
+    print("\n".join(lines), file=sys.stderr)
+
+
+def parse_as_of(value: str | None):
+    """Момент прогноза из CLI (ISO с часовым поясом) или None."""
+    return TypeAdapter(AwareDatetime).validate_python(value) if value else None
+
+
+def write_diff(diff: dict, folder: Path) -> tuple[Path, Path]:
+    """Сохраняет diff.json и diff.md в папку."""
+    folder.mkdir(parents=True, exist_ok=True)
+    save(folder / "diff.json", diff)
+    (folder / "diff.md").write_text(render_markdown(diff), encoding="utf-8")
+    return folder / "diff.json", folder / "diff.md"
+
+
 def rerun(args: argparse.Namespace) -> int:
+    """Пересчёт базового прогона с изменёнными условиями; результат — новый прогон и diff."""
     base = participant_path(args.base)
     previous = read_manifest(base)
+    allowed = args.allow_control_kit or previous.control_kit_allowed
+    allow_control_kit(allowed)
     if previous.status in {"failed", "invalid", "running"}:
         raise ValueError("Для повторного расчёта нужен завершённый базовый прогон")
     if previous.code_sha256 != code_hash():
         raise ValueError("Код изменился. Выполните новый базовый прогон этой версией.")
-    kit = load_kit(previous.kit, previous.common, previous.telemetry)
-    if {key: value.sha256 for key, value in kit.files.items()} != previous.input_hashes:
-        raise ValueError("Исходный комплект изменился. Восстановите его или выполните новый базовый прогон.")
-    kit, _ = apply_changes(kit, previous.changes)
-    changes = [parse_set(value) for value in args.set]
-    if args.change:
-        changes = read_changes(args.change, kit) + changes
+    originals = {key: Path(ref.file) for key, ref in previous.source_inputs.items()}
+    changed = sorted(
+        key for key, ref in previous.source_inputs.items() if source_ref(originals[key]).sha256 != ref.sha256
+    )
+    if changed:
+        raise ValueError(
+            f"Исходные файлы комплекта изменились после базового прогона: {', '.join(changed)}. "
+            "Верните исходные файлы и передайте новую версию через --change <файл>, "
+            "или выполните новый run и сравните прогоны командой cncplan diff."
+        )
+
+    editor = KitEditor(originals)
+    for change in previous.changes:
+        editor.apply(change)
+    changes: list[Change] = []
+    for path in args.change:
+        changes.extend(read_changes(path, editor))
+    changes += [parse_set(value) for value in args.set] + [parse_drop(value) for value in args.drop]
+    if args.as_of:
+        changes.append(Change(table=ORDER, key=ORDER, field="as_of", value=parse_as_of(args.as_of).isoformat()))
+    if args.telemetry:
+        changes.append(Change(table=TELEMETRY, key="A08", field="file", value=str(args.telemetry)))
     if not changes:
-        raise ValueError("Укажите --change или --set")
-    kit, applied = apply_changes(kit, changes)
+        raise ValueError("Укажите --change, --set, --drop, --as-of или --telemetry")
+    applied = [item for change in changes if (item := editor.apply(change)) is not None]
+    if not applied:
+        raise ValueError("Изменения совпадают с базовым прогоном: пересчитывать нечего")
+
+    all_changes = previous.changes + applied
+    as_of_changed = any(item.table == ORDER and item.field == "as_of" for item in all_changes)
+    override = previous.as_of if previous.as_of_source == "cli" and not as_of_changed else None
     if args.dry_run:
-        output([change.model_dump() for change in applied])
+        with tempfile.TemporaryDirectory() as folder:
+            build_kit(previous.kit, previous.common, editor.materialize(Path(folder)), override)
+        output([item.model_dump(mode="json") | {"text": describe(item)} for item in applied])
         return 0
+
+    run_dir = new_run_dir(args.output or base.parent)
+    try:
+        kit = build_kit(previous.kit, previous.common, editor.materialize(run_dir / "inputs"), override)
+    except Exception:
+        shutil.rmtree(run_dir)
+        raise
     path, manifest = execute(
-        kit, previous.as_of, args.output or base.parent, plugins=previous.plugins,
-        reports={}, changes=previous.changes + applied, base=base,
+        kit, kit.order.as_of, run_dir.parent, plugins=previous.plugins, reports={}, changes=all_changes,
+        base=base, run_dir=run_dir, source_inputs=previous.source_inputs,
+        as_of_source="cli" if override else "order", control_kit_allowed=allowed,
         llm=previous.llm.model_copy(update={"provider": args.llm or previous.llm.provider}),
     )
-    save(path / "diff.json", diff_runs(base, path))
+    diff = diff_runs(base, path)
+    diff_json, diff_md = write_diff(diff, path)
+    report(chain_summary(path, manifest) + ["", "Сравнение с базовым прогоном:"] + summary_lines(diff))
     output({
-        "run_dir": str(path), "status": manifest.status, "diff": str(path / "diff.json"),
+        "run_dir": str(path), "status": manifest.status, "diff": str(diff_json), "diff_md": str(diff_md),
         "llm_status": manifest.llm_status,
     })
     return int(manifest.status == "invalid")
 
 
+def run(args: argparse.Namespace) -> int:
+    """Полный прогон комплекта всеми агентами (встроенные адаптеры, переопределяемые флагами)."""
+    as_of = parse_as_of(args.as_of)
+    kit = load_kit(args.kit, args.common, args.telemetry, as_of)
+    reports = {agent: path for agent, path in {"A2": args.geometry, "A6": args.forecast}.items() if path}
+    chosen = DEFAULT_PLUGINS | parse_plugins(args.agent)
+    for agent in ("A2", "A6"):
+        if chosen[agent] == "none" and agent not in reports:
+            raise ValueError(f"{agent} нельзя отключить: укажите его готовый JSON (--geometry/--forecast)")
+    plugins = {agent: spec for agent, spec in chosen.items() if spec != "none" and agent not in reports}
+    if "A4" not in plugins:
+        plugins.pop("A5", None)
+    env = read_llm_environment()
+    defaults = LLMSettings()
+    path, manifest = execute(
+        kit, kit.order.as_of, args.output, plugins=plugins, reports=reports,
+        as_of_source="cli" if as_of else "order", control_kit_allowed=args.allow_control_kit,
+        llm=LLMSettings(
+            provider=args.llm or env["CNCPLAN_LLM_PROVIDER"] or defaults.provider,
+            norms_model=args.norms_model or env["CNCPLAN_NORMS_MODEL"] or defaults.norms_model,
+            route_model=args.route_model or env["CNCPLAN_ROUTE_MODEL"] or defaults.route_model,
+        ),
+        api_key=env["ANTHROPIC_API_KEY"],
+    )
+    report(chain_summary(path, manifest))
+    output({"run_dir": str(path), "status": manifest.status, "llm_status": manifest.llm_status})
+    return int(manifest.status == "invalid")
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Точка входа CLI: 0 — успех, 1 — прогон invalid, 2 — ошибка входных данных."""
     args = parser().parse_args(argv)
+    allow_control_kit(getattr(args, "allow_control_kit", False))
     try:
         if args.command == "diff":
-            output(diff_runs(args.before, args.after))
+            diff = diff_runs(participant_path(args.before), participant_path(args.after))
+            if args.out:
+                write_diff(diff, args.out)
+            report(summary_lines(diff))
+            output(diff)
             return 0
         if args.command == "rerun":
             return rerun(args)
-        kit = load_kit(args.kit, args.common, getattr(args, "telemetry", None))
-        if args.command == "doctor":
-            check_kit(kit)
-            output({"status": "ok", "part": kit.order.part_id, "inputs": list(kit.files)})
-            return 0
-        as_of = TypeAdapter(AwareDatetime).validate_python(args.as_of) if args.as_of else kit.order.as_of
-        reports = {agent: path for agent, path in {"A2": args.geometry, "A6": args.forecast}.items() if path}
-        env = read_llm_environment()
-        defaults = LLMSettings()
-        path, manifest = execute(
-            kit, as_of, args.output, plugins=parse_plugins(args.agent), reports=reports,
-            llm=LLMSettings(
-                provider=args.llm or env["CNCPLAN_LLM_PROVIDER"] or defaults.provider,
-                norms_model=args.norms_model or env["CNCPLAN_NORMS_MODEL"] or defaults.norms_model,
-                route_model=args.route_model or env["CNCPLAN_ROUTE_MODEL"] or defaults.route_model,
-            ),
-            api_key=env["ANTHROPIC_API_KEY"],
-        )
-        output({"run_dir": str(path), "status": manifest.status, "llm_status": manifest.llm_status})
-        return int(manifest.status == "invalid")
+        if args.command == "run":
+            return run(args)
+        kit = load_kit(args.kit, args.common, None, parse_as_of(args.as_of))
+        issues = check_kit(kit)
+        output({
+            "status": "issues" if issues else "ok", "part": kit.order.part_id,
+            "as_of": kit.order.as_of.isoformat(), "inputs": list(kit.files),
+            "files": {key: ref.file for key, ref in kit.files.items()}, "issues": issues,
+        })
+        return 0
     except (OSError, ValueError, ImportError, AttributeError, KeyError, BadZipFile) as error:
         print(f"cncplan: {error}", file=sys.stderr)
         return 2
+    finally:
+        allow_control_kit(False)
 
 
 if __name__ == "__main__":

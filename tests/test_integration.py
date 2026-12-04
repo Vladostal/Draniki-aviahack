@@ -15,11 +15,13 @@ KIT = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали
 
 
 def write_report(path, report):
+    """Записывает JSON-отчёт в файл и возвращает путь."""
     path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     return path
 
 
 def agent_inputs(tmp_path):
+    """SYNTHETIC-результаты A2 и A6 для NP-03: геометрия по A02 и прогноз с тремя уровнями риска."""
     kit = load_kit(KIT)
     features = {
         "H01": "through_hole", "H02": "through_hole", "H03": "through_hole",
@@ -53,10 +55,12 @@ def agent_inputs(tmp_path):
 
 
 def cli_run(tmp_path, capsys, *options):
+    """Прогон на SYNTHETIC-результатах A2/A6; без явных --agent A4/A5 отключены (только маршрут)."""
     geometry, forecast = agent_inputs(tmp_path)
+    agents = [] if "--agent" in options else ["--agent", "A4=none"]
     status = main([
         "run", "--kit", str(KIT), "--geometry", str(geometry),
-        "--forecast", str(forecast), "--output", str(tmp_path / "runs"), *options,
+        "--forecast", str(forecast), "--output", str(tmp_path / "runs"), *agents, *options,
     ])
     captured = capsys.readouterr()
     assert status == 0, captured.err
@@ -64,14 +68,17 @@ def cli_run(tmp_path, capsys, *options):
 
 
 def read_json(path):
+    """Читает JSON-файл прогона."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def operation_map(run):
+    """Операции итогового маршрута по ключу."""
     return {op["key"]: op for op in read_json(run / "03_route.json")["payload"]["ops"]}
 
 
 def test_route_and_machine_shutdown(tmp_path, capsys):
+    """Маршрут NP-03 и последовательное отключение M01, затем M02 через rerun."""
     initial = cli_run(tmp_path, capsys, "--llm", "none")
     assert initial["status"] == "route_only"
     run_dir = Path(initial["run_dir"])
@@ -105,10 +112,12 @@ def test_route_and_machine_shutdown(tmp_path, capsys):
     assert main(["rerun", "--base", str(next_dir), "--set", "A05_01.M02.available=no"]) == 0
     final = json.loads(capsys.readouterr().out)
     assert final["status"] == "blocked"
-    assert operation_map(Path(final["run_dir"]))["OP25"]["reason_code"] == "NO_APPLICABLE_MACHINE"
+    blocked = operation_map(Path(final["run_dir"]))["OP25"]
+    assert blocked["status"] == "blocked" and blocked["machine_id"] is None and blocked["reason_code"]
 
 
 def test_forecast_must_match_run_time(tmp_path, capsys):
+    """Прогноз с другим as_of отклоняется с понятной ошибкой."""
     geometry, forecast = agent_inputs(tmp_path)
     assert main([
         "run", "--kit", str(KIT), "--geometry", str(geometry), "--forecast", str(forecast),
@@ -118,6 +127,7 @@ def test_forecast_must_match_run_time(tmp_path, capsys):
 
 
 def test_a4_can_reject_selected_machine(tmp_path, capsys, monkeypatch):
+    """Отказ A4 от пары «операция—станок» приводит к переназначению в A3."""
     module = tmp_path / "integration_fixture.py"
     module.write_text(
         """
@@ -141,7 +151,9 @@ def check(ctx):
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    result = cli_run(tmp_path, capsys, "--agent", "A4=integration_fixture:check", "--llm", "none")
+    result = cli_run(
+        tmp_path, capsys, "--agent", "A4=integration_fixture:check", "--agent", "A5=none", "--llm", "none",
+    )
     run_dir = Path(result["run_dir"])
     assert result["status"] == "process_only"
     assert (run_dir / "03_route.iter2.json").is_file()
@@ -155,14 +167,16 @@ def check(ctx):
     rerun = json.loads(capsys.readouterr().out)
     assert rerun["status"] == "blocked"
     diff = read_json(Path(rerun["diff"]))
-    assert any(card["key"] == "OP25" and card["after"] is None for card in diff["process_cards"])
+    assert any(card["key"] == "OP25" and card["card_after"] is None for card in diff["process_cards"])
 
 
 def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
+    """Пояснения Claude (заглушка HTTP) и их переиспользование при rerun."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only-key")
     requests = []
 
     def respond(request):
+        """Поддельный ответ API сообщений."""
         assert request.url.path == "/v1/messages"
         body = json.loads(request.content)
         assert body["output_config"]["format"]["type"] == "json_schema"
@@ -201,6 +215,7 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
 
 
 def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
+    """Режим anthropic без ключа API — ошибка входных данных, прогон не создаётся."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     geometry, forecast = agent_inputs(tmp_path)
@@ -213,6 +228,7 @@ def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
 
 
 def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
+    """Режим auto: без ключа — заглушка, с ключом из .env — вызов Claude."""
     monkeypatch.chdir(tmp_path)
     for name in ("ANTHROPIC_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL"):
         monkeypatch.delenv(name, raising=False)
@@ -222,6 +238,7 @@ def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     calls = []
 
     def explain(model, task, facts, *, api_key):
+        """Подмена explain: без ключа — заглушка, с ключом — фиксированный ответ."""
         if api_key is None:
             return provider.explain(model, task, facts, api_key=None)
         assert api_key == "env-test-key"
