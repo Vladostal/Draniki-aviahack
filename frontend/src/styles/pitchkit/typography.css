@@ -1,0 +1,23 @@
+/* Копия static/pitchkit без @import Google Fonts: шрифты офлайн из @fontsource (main.tsx). */
+
+/* Шрифты: Onest для заголовков (700) и текста (400, 600, 700), с кириллицей. */
+:root {
+  --font-heading: "Onest", system-ui, sans-serif; /* вместо Yeseva One: пользователь попросил более простой для чтения шрифт */
+  --font-heading-weight: 700;
+  --font-body: "Onest", system-ui, sans-serif;
+
+  /* Шкала для слайдов 1920×1080. Ничего мельче 24px на слайде. */
+  --type-display: 126px;
+  --type-display-short: 176px;  /* название на обложке до 10 знаков */
+  --type-display-long: 132px;   /* 11–20 знаков */
+  --type-display-xlong: 100px;  /* длиннее 20 знаков */
+  --type-title: 72px;
+  --type-subtitle: 42px;
+  --type-body: 36px;
+  --type-small: 30px;
+  --type-kicker: 24px;
+  --pad-x: 144px;
+  --pad-top: 108px;
+  --pad-bottom: 108px;
+  --baseline: 54px;
+}

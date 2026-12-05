@@ -1,0 +1,68 @@
+/* Палитры включаются атрибутом на <html>: data-palette="sage | market | dark | acid | corp".
+   Без атрибута (или "clay") действует базовая «Терракота» из colors.css. */
+
+/* Шалфей: те же цвета, роли акцентов поменяны местами */
+html[data-palette="sage"] {
+  --color-accent: #7a8a5e; --color-accent-2: #c67139;
+  --color-accent-100: #f0fae1; --color-accent-200: #e1eecc; --color-accent-300: #ccdbb2; --color-accent-400: #aebf92; --color-accent-500: #8fa073; --color-accent-600: #728157; --color-accent-700: #56633f; --color-accent-800: #3d472b; --color-accent-900: #272e1b;
+  --color-accent-2-100: #fff2eb; --color-accent-2-200: #ffe1d0; --color-accent-2-300: #ffc6a5; --color-accent-2-400: #f6a06b; --color-accent-2-500: #d67f48; --color-accent-2-600: #b2622d; --color-accent-2-700: #8c491a; --color-accent-2-800: #643312; --color-accent-2-900: #402310;
+}
+/* Маркетплейс: пурпур и фиолетовый на светлом */
+html[data-palette="market"] {
+  --color-bg: #faf5fb; --color-surface: #f1e6f4; --color-text: #1c1024;
+  --color-divider: color-mix(in srgb, #1c1024 16%, transparent);
+  --color-accent: #cb11ab; --color-accent-2: #6a36c2;
+  --color-neutral-100: #faf7fb; --color-neutral-200: #f0eaf2; --color-neutral-300: #dfd6e3; --color-neutral-400: #c2b7c8; --color-neutral-500: #a295a9; --color-neutral-600: #81748a; --color-neutral-700: #62566b; --color-neutral-800: #463c4d; --color-neutral-900: #2c2532;
+  --color-accent-100: #fdeefa; --color-accent-200: #fad6f3; --color-accent-300: #f4aee6; --color-accent-400: #e86fd0; --color-accent-500: #d93bbd; --color-accent-600: #b80f9a; --color-accent-700: #8e0b78; --color-accent-800: #650a56; --color-accent-900: #400837;
+  --color-accent-2-100: #f3ecfd; --color-accent-2-200: #e4d5fa; --color-accent-2-300: #cdb2f5; --color-accent-2-400: #a87fec; --color-accent-2-500: #8552dc; --color-accent-2-600: #6a36c2; --color-accent-2-700: #53259e; --color-accent-2-800: #3d1a78; --color-accent-2-900: #291252;
+  --deep: #481173; --deep-2: #6a1691; --deep-3: #9a1aa3;
+  --on-deep: #faf5fb; --on-deep-soft: #f4d9f2; --on-deep-accent: #f4aee6;
+  --deep-mark: #f4aee6; --on-mark: #481173; --paper: #ffffff; --paper-ink: #1c1024;
+  --color-danger: #b3261e; --color-success: #2e6b3d; --color-warning: #8a5300; --shadow-ink: #2c2532;
+}
+/* Тёмная: графит, мята и индиго (шкалы перевёрнуты) */
+html[data-palette="dark"] {
+  --color-bg: #101216; --color-surface: #1b1e25; --color-text: #eef0f3;
+  --color-divider: color-mix(in srgb, #eef0f3 16%, transparent);
+  --color-accent: #4de3c1; --color-accent-2: #8794f0;
+  --color-neutral-100: #171a20; --color-neutral-200: #1f232b; --color-neutral-300: #2c313b; --color-neutral-400: #434a57; --color-neutral-500: #636b7a; --color-neutral-600: #868e9c; --color-neutral-700: #a9b0bc; --color-neutral-800: #cdd2da; --color-neutral-900: #e9ecf0;
+  --color-accent-100: #0f2a26; --color-accent-200: #123b34; --color-accent-300: #17564b; --color-accent-400: #1f8a76; --color-accent-500: #2fc4a6; --color-accent-600: #4de3c1; --color-accent-700: #86efd6; --color-accent-800: #b9f6e7; --color-accent-900: #e0fbf4;
+  --color-accent-2-100: #1a1d33; --color-accent-2-200: #232848; --color-accent-2-300: #323a69; --color-accent-2-400: #4a56a0; --color-accent-2-500: #6875d6; --color-accent-2-600: #8794f0; --color-accent-2-700: #aab3f6; --color-accent-2-800: #cdd2fa; --color-accent-2-900: #e8eafd;
+  --deep: #2b3170; --deep-2: #353d8c; --deep-3: #4350ad;
+  --on-deep: #f1f3ff; --on-deep-soft: #cdd2fa; --on-deep-accent: #aab3f6;
+  --deep-mark: #4de3c1; --on-mark: #2b3170; --paper: #f4f6f8; --paper-ink: #171a20;
+  --color-danger: #ff8a7a; --color-success: #6fdc9c; --color-warning: #ffc857; --shadow-ink: #000000;
+}
+/* Кислотная: чёрный, лайм и красный (шкалы перевёрнуты, глубокие слайды лаймовые) */
+html[data-palette="acid"] {
+  --color-bg: #0b0b0c; --color-surface: #1a1a1c; --color-text: #f5f5f2;
+  --color-divider: color-mix(in srgb, #f5f5f2 16%, transparent);
+  --color-accent: #c6ff1a; --color-accent-2: #ff4d3d;
+  --color-neutral-100: #141415; --color-neutral-200: #1d1d1f; --color-neutral-300: #2a2a2d; --color-neutral-400: #424246; --color-neutral-500: #646469; --color-neutral-600: #88888d; --color-neutral-700: #adadb1; --color-neutral-800: #d0d0d3; --color-neutral-900: #ededee;
+  --color-accent-100: #1b2206; --color-accent-200: #27330a; --color-accent-300: #3b4d0c; --color-accent-400: #6a8a10; --color-accent-500: #9dcc14; --color-accent-600: #c6ff1a; --color-accent-700: #d6ff5c; --color-accent-800: #e6ff99; --color-accent-900: #f4ffd1;
+  --color-accent-2-100: #2a0d0a; --color-accent-2-200: #40120d; --color-accent-2-300: #641a12; --color-accent-2-400: #a3261a; --color-accent-2-500: #e03323; --color-accent-2-600: #ff4d3d; --color-accent-2-700: #ff8275; --color-accent-2-800: #ffb5ad; --color-accent-2-900: #ffe0dc;
+  --deep: #c6ff1a; --deep-2: #b4ea12; --deep-3: #9dcc14;
+  --on-deep: #0b0b0c; --on-deep-soft: #27330a; --on-deep-accent: #3b4d0c;
+  --deep-mark: #e03323; --on-mark: #0b0b0c; --paper: #ffffff; --paper-ink: #141415;
+  --color-danger: #ff6b5e; --color-success: #6fdc9c; --color-warning: #ffc857; --shadow-ink: #000000;
+}
+/* Деловая: синий и бирюза на холодном светлом, глубокие слайды тёмно-синие */
+html[data-palette="corp"] {
+  --color-bg: #f3f6fa; --color-surface: #e4eaf3; --color-text: #0f1b2d;
+  --color-divider: color-mix(in srgb, #0f1b2d 16%, transparent);
+  --color-accent: #2457e6; --color-accent-2: #14877a;
+  --color-neutral-100: #f8fafc; --color-neutral-200: #eef2f7; --color-neutral-300: #dde4ee; --color-neutral-400: #bfc9d8; --color-neutral-500: #98a5b8; --color-neutral-600: #74829a; --color-neutral-700: #55627a; --color-neutral-800: #3a4558; --color-neutral-900: #232b3a;
+  --color-accent-100: #eef3ff; --color-accent-200: #dae5ff; --color-accent-300: #b6cbff; --color-accent-400: #7fa2fb; --color-accent-500: #4c7af0; --color-accent-600: #2457e6; --color-accent-700: #1941b8; --color-accent-800: #142f85; --color-accent-900: #0f2059;
+  --color-accent-2-100: #e8f8f5; --color-accent-2-200: #cdeee8; --color-accent-2-300: #a3ddd3; --color-accent-2-400: #63c2b3; --color-accent-2-500: #2ea596; --color-accent-2-600: #14877a; --color-accent-2-700: #0f695f; --color-accent-2-800: #0d4c46; --color-accent-2-900: #0a322e;
+  --deep: #12264d; --deep-2: #1a3670; --deep-3: #2449a0;
+  --on-deep: #f3f6fa; --on-deep-soft: #dae5ff; --on-deep-accent: #b6cbff;
+  --deep-mark: #63c2b3; --on-mark: #12264d; --paper: #ffffff; --paper-ink: #0f1b2d;
+  --color-danger: #b42318; --color-success: #1f6f43; --color-warning: #8a5300; --shadow-ink: #232b3a;
+}
+
+/* В тёмных палитрах тени плотнее, иначе на тёмном фоне их не видно */
+html[data-palette="dark"], html[data-palette="acid"] {
+  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--shadow-ink) 45%, transparent);
+  --shadow-md: 0 3px 10px color-mix(in srgb, var(--shadow-ink) 50%, transparent);
+  --shadow-lg: 0 12px 32px color-mix(in srgb, var(--shadow-ink) 60%, transparent);
+}

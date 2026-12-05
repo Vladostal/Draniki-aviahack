@@ -1,0 +1,30 @@
+/* Hero: правая часть экрана «Расчёт» — заголовок с деталью, строка о прогоне, три крупных числа.
+   .metric*, цвета .tx-* и keyframes rise-in — в global.css; здесь — только раскладка Hero. */
+
+.hero-copy { min-width: 0; }
+.hero-title {
+  margin: 0 0 14px; font-size: clamp(48px, 4.6vw, 72px); line-height: 1.02; letter-spacing: -0.02em;
+}
+.hero-title .nw { white-space: nowrap; }
+.hero-line { margin: 0; font-size: 20px; line-height: 1.4; color: var(--color-neutral-800); max-width: 32em; }
+/* Итог перезапуска — следующей строкой, тем же размером, но основным цветом текста */
+.hero-line.hero-result { margin-top: 6px; color: var(--color-text); font-weight: 600; }
+/* Замечания проверок — под числами */
+.hero-line.hero-note { margin-top: 28px; font-weight: 600; }
+
+/* Числа столбиком: подпись сразу за числом на той же базовой линии — читается фразой («3 вопроса технологу») */
+.metrics-grid { display: grid; row-gap: 10px; margin-top: 36px; }
+.metrics-grid .metric { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
+.metrics-grid .metric-n { font-size: clamp(56px, 5vw, 80px); }
+.metrics-grid .metric-l { margin: 0; font-size: 20px; color: var(--color-neutral-800); }
+
+/* Появление чисел по очереди */
+.metrics-grid .metric { animation: rise-in var(--dur-in) var(--ease-out) backwards; animation-delay: calc(var(--i) * var(--stagger-step)); }
+
+/* Граф ещё доигрывает живой расчёт (AgentStage data-showing): готовые числа и итог ждут конца показа.
+   display: none, а не прозрачность — при появлении анимация rise-in проигрывается заново */
+.stage:has(.agent-stage[data-showing="on"]) :is(.metrics-grid, .hero-result, .hero-note) { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .metrics-grid .metric { animation: none; }
+}

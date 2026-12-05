@@ -1,0 +1,48 @@
+/* RouteMap: дорожки станков и траектория детали (clay app.css 210–240). keyframes draw — в global.css. */
+
+/* Строка-итог вместо заголовка: вкладка «Маршрут» уже подчёркнута в шапке */
+.block-head:has(> .route-line) { margin-bottom: 16px; }
+.route-line { margin-top: 0; color: var(--color-text); }
+
+.route { border-radius: var(--radius-xl); background: var(--color-surface); padding: 22px 30px 14px; }
+.route svg { width: 100%; height: auto; overflow: visible; }
+.r-lane { fill: var(--color-bg); }
+.r-lane.off { fill: var(--color-neutral-200); }
+.r-lane-id { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 26px; fill: var(--color-text); }
+.r-lane-type { font-size: 18px; fill: var(--color-neutral-700); }
+.r-lane.off + .r-lane-id, .r-lane-id.off { fill: var(--color-neutral-700); text-decoration: line-through; }
+.r-lane-id.none { fill: var(--color-danger); }
+.r-off { font-size: 18px; font-weight: 700; fill: var(--color-danger); }
+.r-col { fill: transparent; cursor: pointer; }
+.r-col-hi { fill: var(--color-accent-200); }
+.r-bar { fill: var(--chart-muted); }
+.r-bar.hi { fill: var(--chart-a); }
+.r-val { font-size: 18px; font-weight: 700; fill: var(--color-text); font-variant-numeric: tabular-nums; }
+
+/* Траектория детали рисуется один раз при показе нового прогона */
+.r-path { fill: none; stroke: var(--color-accent-600); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.r-path.draw { stroke-dasharray: 1; animation: draw var(--dur-draw) var(--ease-out) backwards; }
+
+/* Узлы операций: цвет по статусу, кольцо выбранной */
+.r-node { fill: var(--color-accent-700); }
+.r-node.conditional { fill: var(--color-warning); }
+.r-node.blocked { fill: var(--color-danger); }
+.r-node-t { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 18px; fill: var(--color-bg); pointer-events: none; }
+.r-sel { fill: none; stroke: var(--color-accent-2-600); stroke-width: 4; }
+
+/* Призрак: где операция стояла до перезапуска, пунктир — куда ушла */
+.r-ghost { fill: var(--color-bg); stroke: var(--color-neutral-500); stroke-width: 3; stroke-dasharray: 6 6; }
+.r-ghost-t { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 16px; fill: var(--color-neutral-700); }
+.r-move { fill: none; stroke: var(--color-neutral-600); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 2 9; }
+
+/* Колонка операции — кнопка: щелчок, Enter или Пробел выбирают операцию, ←/→ — соседнюю */
+.r-g { cursor: pointer; }
+.r-g:focus { outline: none; }
+.r-g:focus-visible .r-col { fill: var(--color-accent-100); stroke: var(--color-accent); stroke-width: 2; }
+.r-nodes .r-g circle.r-node { transition: scale 0.3s var(--ease-spring); transform-box: fill-box; transform-origin: center; }
+.r-g:hover circle.r-node { scale: 1.1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .r-path.draw { animation: none; }
+  .r-nodes .r-g circle.r-node { transition: none; }
+}

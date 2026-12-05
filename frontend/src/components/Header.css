@@ -1,0 +1,62 @@
+/* Шапка: бренд с деталью, выбор комплекта, кнопка «Рассчитать».
+   Перенесено из clay app.css 27–30, 45–56. Кнопка .btn-big — в styles/global.css. */
+
+.top { position: sticky; top: 0; z-index: 20; background: var(--color-bg); }
+.top-row { display: flex; align-items: center; gap: var(--space-4); min-height: 96px; }
+.brand {
+  margin: 0; display: flex; align-items: baseline; gap: 18px;
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 40px; line-height: 1; letter-spacing: -0.01em;
+}
+/* Деталь — тем же шрифтом, цветом акцента: видно при прокрутке, какая деталь открыта */
+.brand-part { color: var(--color-accent-700); }
+
+.kit-field { position: relative; }
+.kit-select {
+  appearance: none; font: inherit; font-size: 20px; font-weight: 600; color: var(--color-text);
+  min-height: 56px; padding: 0 56px 0 26px; border: 0; border-radius: var(--radius-pill);
+  background: var(--color-surface); cursor: pointer; max-width: 340px;
+}
+/* Стрелка списка — Lucide chevron-down поверх правого края select */
+.kit-chev { position: absolute; right: 22px; top: 50%; translate: 0 -50%; pointer-events: none; color: var(--color-text); }
+.kit-select:hover { background: var(--color-neutral-300); }
+
+/* Экраны: слова в строку, текущий — цвет акцента и подчёркивание */
+.screens { display: flex; gap: 0; margin: 0 auto; }
+.screen-tab {
+  font: inherit; font-size: 20px; font-weight: 600; color: var(--color-neutral-800); background: none; border: 0;
+  padding: 10px 10px; cursor: pointer; border-radius: var(--radius-sm, 8px); white-space: nowrap;
+  text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 3px; text-underline-offset: 10px;
+  transition: color 0.15s, text-decoration-color 0.15s;
+}
+.screen-tab:hover:not(:disabled) { color: var(--color-text); text-decoration-color: var(--color-neutral-400); }
+.screen-tab[aria-current="page"] { color: var(--color-accent-700); text-decoration-color: var(--color-accent-700); }
+/* Недоступная вкладка — без подчёркивания и курсора; цвет не бледнее neutral-700 */
+.screen-tab:disabled { color: var(--color-neutral-700); cursor: default; }
+.screen-tab:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+/* С вкладками шапка плотнее: бренд в одну строку, список и кнопка компактнее */
+.brand { font-size: 30px; white-space: nowrap; gap: 12px; }
+.top-row { gap: var(--space-3, 16px); }
+.top .kit-select { font-size: 18px; min-height: 48px; padding: 0 48px 0 20px; max-width: 200px; }
+.top .kit-chev { right: 18px; }
+.top .btn-big { min-height: 48px; padding-inline: 22px; font-size: 18px; white-space: nowrap; }
+
+/* Узкие экраны: медиа-запросы стоят последними, чтобы перебивать базовые правила выше */
+@media (max-width: 1500px) { .screen-tab { font-size: 18px; padding: 10px 8px; } .brand { font-size: 26px; } }
+@media (max-width: 1366px) {
+  .screen-tab { font-size: 17px; padding: 8px 7px; }
+  .brand { font-size: 24px; }
+  .top .kit-select { max-width: 150px; padding: 0 44px 0 18px; }
+  .top .kit-chev { right: 16px; }
+  .top .btn-big { padding-inline: 18px; font-size: 17px; }
+}
+@media (max-width: 1280px) { .screen-tab { font-size: 16px; padding: 8px 6px; } }
+
+/* Переключатель темы: круглая кнопка с иконкой Lucide */
+.theme-toggle {
+  display: grid; place-items: center; width: 48px; height: 48px; flex: none; border: 0; border-radius: 50%;
+  background: var(--color-surface); color: var(--color-text); cursor: pointer;
+}
+.theme-toggle:hover { background: var(--color-neutral-300); }
+.theme-toggle:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.theme-toggle svg { width: 22px; height: 22px; }

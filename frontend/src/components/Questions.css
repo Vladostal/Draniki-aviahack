@@ -1,0 +1,18 @@
+/* Questions: вопросы технологу (clay app.css 376–385). Цвета важности .tx-* — в global.css.
+   Крупно — суть и что уточнить; подробности и справки свёрнуты. */
+
+.questions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.questions:empty { display: none; }
+.q { padding: 24px 30px; border-radius: var(--radius-lg); background: var(--color-surface); }
+.q-meta { margin: 0 0 8px; font-size: 18px; font-weight: 700; color: var(--color-neutral-800); }
+.q-text { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 700; }
+.q-ask { margin: 10px 0 0; font-size: 19px; line-height: 1.4; color: var(--color-neutral-800); }
+.q details { margin-top: 12px; font-size: 17px; }
+.q summary, .q-infos summary { cursor: pointer; font-weight: 700; color: var(--color-accent-700); }
+.q details p { margin: 8px 0 0; line-height: 1.45; color: var(--color-neutral-800); }
+
+/* Справки (severity info): одна свёрнутая строка под вопросами */
+.q-infos { margin-top: 22px; font-size: 19px; }
+.q-infos ul { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.q-infos li p { margin: 0; font-size: 17px; line-height: 1.45; color: var(--color-neutral-800); }
+.q-infos li .q-info-head { font-size: 19px; font-weight: 600; color: var(--color-text); }

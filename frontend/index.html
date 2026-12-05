@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru" data-palette="clay" data-theme="clay">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CNC-Plan</title>
+    <script>
+      // Тема до отрисовки: сохранённый выбор, иначе настройка системы
+      (function () {
+        var saved = null;
+        try { saved = localStorage.getItem('cncplan-theme'); } catch (e) {}
+        var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        if (dark) { document.documentElement.dataset.palette = 'clay-dark'; document.documentElement.dataset.theme = 'clay-dark'; }
+      })();
+    </script>
+  </head>
+<body>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
