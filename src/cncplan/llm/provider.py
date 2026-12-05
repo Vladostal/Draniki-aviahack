@@ -53,9 +53,9 @@ class LLMSettings(BaseModel):
         return getattr(self, field)
 
     def effective_provider(self, api_key: str, qwen_api_key: str = "") -> str:
-        """В режиме auto использует доступный ключ Qwen, Anthropic или заглушку."""
+        """В режиме auto — Claude при наличии ключа, иначе Qwen, иначе заглушка; Qwen явно — --llm qwen."""
         if self.provider == "auto":
-            return "qwen" if qwen_api_key else "anthropic" if api_key else "stub"
+            return "anthropic" if api_key else "qwen" if qwen_api_key else "stub"
         if self.provider in API_PROVIDERS and not {"anthropic": api_key, "qwen": qwen_api_key}[self.provider]:
             raise ValueError(f"Для --llm {self.provider} заполните {API_KEYS[self.provider]} в .env или в окружении.")
         return self.provider

@@ -62,7 +62,7 @@ def main(argv=None) -> int:
     env_vars = read_llm_environment()
     mode = a.llm or env_vars["CNCPLAN_LLM_PROVIDER"] or "auto"
     if mode == "auto":
-        mode = next((provider for provider in ("qwen", "anthropic") if env_vars[API_KEYS[provider]]), "none")
+        mode = next((provider for provider in ("anthropic", "qwen") if env_vars[API_KEYS[provider]]), "none")
     if mode in API_KEYS and not env_vars[API_KEYS[mode]]:
         print(f"A6: заполните {API_KEYS[mode]} для текстового пояснения. Используется локальное пояснение.",
               file=sys.stderr)

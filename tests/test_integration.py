@@ -74,6 +74,27 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def test_auto_prefers_claude_over_qwen():
+    """auto: Claude при наличии его ключа; Qwen — без ключа Claude или явно (--llm qwen)."""
+    from argparse import Namespace
+
+    from cncplan.cli import llm_settings
+
+    auto = provider.LLMSettings(provider="auto")
+    assert auto.effective_provider("claude-key", "qwen-key") == "anthropic"
+    assert auto.effective_provider("", "qwen-key") == "qwen"
+    assert auto.effective_provider("", "") == "stub"
+    assert provider.LLMSettings(provider="qwen").effective_provider("claude-key", "qwen-key") == "qwen"
+    env = {key: "" for key in ("CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL",
+                                "QWEN_BASE_URL", "QWEN_MODEL")}
+    both = llm_settings(Namespace(llm="auto", forecast_provider=None, forecast_model=None),
+                        {**env, "ANTHROPIC_API_KEY": "claude-key", "QWEN_API_KEY": "qwen-key"})
+    assert not both.auto_uses_qwen and both.route_model.startswith("claude")
+    only_qwen = llm_settings(Namespace(llm="auto", forecast_provider=None, forecast_model=None),
+                             {**env, "ANTHROPIC_API_KEY": "", "QWEN_API_KEY": "qwen-key"})
+    assert only_qwen.auto_uses_qwen and only_qwen.route_model == provider.QWEN_MODEL
+
+
 def test_qwen_run_and_rerun(tmp_path, capsys, monkeypatch):
     """Запрашивает Qwen по Chat Completions, записывает токены и переиспользует пояснения."""
     monkeypatch.setenv("QWEN_API_KEY", "qwen-test-key")
