@@ -341,6 +341,8 @@ export const isBlockedDoc = (d: Pick<DocItem, 'kind' | 'name'>): boolean =>
 
 /** Подпись документа: номер карты («ОК-060 заблокирована» у заглушки), «Прогноз A07_02» или вид. */
 export function docLabel(d: DocItem): string {
+  // Карта эскизов (КЭ) ссылается на свою ОК через card_id: подписываем её как «КЭ к ОК-070», а не дублем ОК
+  if (d.kind === 'КЭ') return d.card_id ? `КЭ к ${d.card_id}` : 'Карта эскизов';
   if (d.card_id) return isBlockedDoc(d) ? `${d.card_id} заблокирована` : d.card_id;
   if (d.kind === 'A07_02') return 'Прогноз A07_02';
   return d.kind || d.name;

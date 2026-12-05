@@ -270,6 +270,7 @@ describe('документы', () => {
     expect(docLabel(stub)).toBe('ОК-060 заблокирована');
     expect(docKindClass(stub)).toBe('k-blocked');
     expect(docLabel(doc('ОК', 'ОК-070_OP75.docx', 'ОК-070'))).toBe('ОК-070');
+    expect(docLabel(doc('КЭ', 'KE-070_OP60.pdf', 'ОК-070'))).toBe('КЭ к ОК-070');
     expect(docFileLabel('ОК-060_ЗАБЛОКИРОВАНО.docx')).toBe('ОК-060 заблокирована');
     expect(docFileLabel('Сводка_прогноза_A07_02.docx')).toBe('Сводка прогноза A07_02');
     expect(docKindClass(doc('A07_02', 'Сводка_прогноза_A07_02.docx', null))).toBe('');
