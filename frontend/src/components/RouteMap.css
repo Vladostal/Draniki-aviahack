@@ -51,3 +51,9 @@
 /* Компактная схема над 3D-моделью: меньше поля, узлы и столбики мельче, подписи того же размера */
 .route.compact { padding: 12px 24px 8px; }
 .route.compact .r-lane-id { font-size: 24px; }
+
+/* Телефон: схема не сжимается в нечитаемую полоску — держит ширину и листается пальцем по горизонтали */
+@media (max-width: 720px) {
+  .route { padding: 14px 12px 8px; border-radius: var(--radius-lg); overflow-x: auto; overscroll-behavior-x: contain; }
+  .route svg { width: 820px; max-width: none; }
+}

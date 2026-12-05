@@ -34,3 +34,13 @@
 @media (prefers-reduced-motion: reduce) {
   .doc-main { transition: none; }
 }
+
+/* Телефон: номер карты и операция в одну строку, без широкой первой колонки */
+@media (max-width: 720px) {
+  .doc-main { padding: 18px 20px; gap: 14px; border-radius: var(--radius-lg); }
+  .doc-main .ico { width: 30px; height: 30px; }
+  .doc-list { columns: 1; }
+  .doc-list.with-notes { display: flex; flex-direction: column; gap: 4px; }
+  .doc-list.with-notes li { display: flex; align-items: baseline; gap: 12px; }
+  .doc-list.with-notes .doc { flex: none; min-width: 5.2em; }
+}

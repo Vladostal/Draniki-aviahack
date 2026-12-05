@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../api';
 import rerunSample from '../mock/mock-rerun.json';
 import type { AssistantReply, RunSummary } from '../types';
-import { Assistant, SUGGESTIONS } from './Assistant';
+import { Assistant, PANEL_W, SUGGESTIONS, answerLines } from './Assistant';
 
 const run = rerunSample as unknown as RunSummary;
 const reply: AssistantReply = {
@@ -23,9 +23,9 @@ describe('Assistant', () => {
     const ask = vi.fn().mockResolvedValue(reply);
     render(<Assistant api={{ ask } as unknown as Api} run={run} />);
     fireEvent.click(screen.getByTestId('assistant-open'));
-    fireEvent.click(screen.getByText(SUGGESTIONS[4]));
+    fireEvent.click(screen.getByText(SUGGESTIONS[3]));
     await waitFor(() => expect(screen.getByTestId('assistant-assistant').textContent).toContain('файл ниже'));
-    expect(ask).toHaveBeenCalledWith(run.id, [{ role: 'user', content: SUGGESTIONS[4] }]);
+    expect(ask).toHaveBeenCalledWith(run.id, [{ role: 'user', content: SUGGESTIONS[3] }]);
     const link = screen.getByText('МК.pdf') as HTMLAnchorElement;
     expect(link.getAttribute('download')).toBe('МК.pdf');
     expect(screen.getByText('Откуда данные')).toBeTruthy();
@@ -62,6 +62,38 @@ describe('Assistant', () => {
     expect(screen.getByTestId('assistant-assistant').classList.contains('assistant')).toBe(false);
     expect(screen.getByTestId('assistant-input')).toBeTruthy();
     expect(screen.getByLabelText('Закрыть помощника')).toBeTruthy();
+  });
+
+  it('ответ строками: числа и уровни по-русски, маркеры списка и длинные тире убраны', () => {
+    expect(answerLines('Риск низкий.\n— M01: риск 3.03136903613e-07 (low)\n- M02 — выбран\n\n2) OP60')).toEqual([
+      'Риск низкий.', 'M01: риск 3,0 × 10⁻⁷ (низкий)', 'M02 – выбран', 'OP60',
+    ]);
+    expect(answerLines('Прогноз с 2026-11-28T09:00:00+03:00 на 24 ч')).toEqual(['Прогноз с 28.11.2026 09:00 на 24 ч']);
+  });
+
+  it('пока помощник ищет ответ — три точки; потом ответ', async () => {
+    let done: (r: AssistantReply) => void = () => {};
+    const ask = vi.fn().mockReturnValue(new Promise<AssistantReply>((r) => { done = r; }));
+    render(<Assistant api={{ ask } as unknown as Api} run={run} />);
+    fireEvent.click(screen.getByTestId('assistant-open'));
+    fireEvent.click(screen.getByText(SUGGESTIONS[1]));
+    expect(screen.getByTestId('assistant-typing')).toBeTruthy();
+    done(reply);
+    await waitFor(() => expect(screen.queryByTestId('assistant-typing')).toBeNull());
+    expect(screen.getByTestId('assistant-assistant').textContent).toContain('файл ниже');
+  });
+
+  it('ширина панели: стрелки с клавиатуры, запоминается; Home — исходная', () => {
+    localStorage.removeItem('cncplan-assistant-width');
+    render(<Assistant api={{ ask: vi.fn() } as unknown as Api} run={run} />);
+    fireEvent.click(screen.getByTestId('assistant-open'));
+    const grip = screen.getByRole('separator', { name: 'Ширина помощника' });
+    expect(grip.getAttribute('aria-valuenow')).toBe(String(PANEL_W.initial));
+    fireEvent.keyDown(grip, { key: 'ArrowLeft' });
+    expect(grip.getAttribute('aria-valuenow')).toBe(String(PANEL_W.initial + PANEL_W.step));
+    expect(localStorage.getItem('cncplan-assistant-width')).toBe(String(PANEL_W.initial + PANEL_W.step));
+    fireEvent.keyDown(grip, { key: 'Home' });
+    expect(grip.getAttribute('aria-valuenow')).toBe(String(PANEL_W.initial));
   });
 
   it('без прогона спрашивать нельзя', () => {

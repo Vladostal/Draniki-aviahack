@@ -88,3 +88,8 @@
 @media (prefers-reduced-motion: reduce) {
   .g-flow, .g-label, .g-disc, .g-ring { animation: none; transition: none; }
 }
+
+/* Телефон: граф во всю ширину, таймер не поверх узлов, а строкой под графом */
+@media (max-width: 720px) {
+  .g-clock { position: static; margin-top: 8px; }
+}
