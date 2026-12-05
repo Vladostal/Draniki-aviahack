@@ -85,6 +85,8 @@ export interface RunListItem {
   /** Изменения условий по-русски (change_applier.describe), «было → стало». */
   changes: string[];
   duration_s: number | null;
+  /** Путь комплекта (manifest.kit): по нему при смене детали в шапке открывается её последний расчёт. */
+  kit?: string | null;
 }
 
 /* ---------- GET /api/runs/<id> ---------- */
@@ -156,6 +158,8 @@ export interface ForecastMachine {
   in_failure_at_as_of: boolean;
   horizon_end: string | null;
   top_factors: ForecastFactor[];
+  /** Все признаки станка в порядке модели (новые прогоны); у старых прогонов нет — тогда только top_factors. */
+  factors?: ForecastFactor[];
 }
 
 /** Метрики модели A6 (summary.METRIC_KEYS). */
@@ -497,4 +501,411 @@ export interface AssistantReply {
   mode: 'llm' | 'offline';
   blocked: boolean;
   unverified: string[];
+}
+
+/* ---------- Инженерные данные прогона (GET /api/runs/<id>/engineering; web/engineering.py) ---------- */
+
+/** Источник числа: справочник комплекта, строка и столбец. */
+export interface SourceRef {
+  /** Код справочника: «A06_02», «A05_01», «A02», «Задание», «STEP». */
+  table: string;
+  /** Имя файла в комплекте. */
+  file: string;
+  row: string | null;
+  column: string | null;
+}
+
+/** Число с единицей, правилом получения и источниками (contracts/common.py Quantity). */
+export interface Quantity {
+  value: number | null;
+  unit: string;
+  /** Как получено число: правило и исходные значения. */
+  derivation: string;
+  sources: SourceRef[];
+}
+
+/** Производственное задание (00_kit.json order). */
+export interface EngOrder {
+  part_id: string | null;
+  material: string | null;
+  blank: Record<Axis, number> | null;
+  batch_size: number | null;
+  as_of: string | null;
+}
+
+/** Элемент STEP (02_geometry.json features + links). */
+export interface EngFeature {
+  fid: string;
+  /** counterbore, pocket, step, through_hole… */
+  kind: string;
+  /** Размеры элемента, мм: dia, depth, width_x, length_y, corner_radius… */
+  dims: Record<string, number>;
+  position: Record<Axis, number>;
+  access_dirs: string[];
+  /** Элемент A02, с которым связан (C01, P01…). */
+  element_id: string | null;
+  requirement_ids: string[];
+  /** Метод сопоставления с A02. */
+  method: string | null;
+  /** Невязка сопоставления, мм. */
+  residual_mm: number | null;
+  /** Номера позиций маршрута (seq), которым назначен элемент. */
+  ops: string[];
+}
+
+/** Геометрия детали (02_geometry.json). */
+export interface EngGeometry {
+  units: string;
+  bbox: Record<Axis, number>;
+  volume_mm3: number | null;
+  datum: { A: string | null; B: string | null; C: string | null; method: string | null; translation: number[] } | null;
+  features: EngFeature[];
+  unmatched_features: string[];
+  unmatched_requirements: string[];
+}
+
+/** Строка требований A02 с покрытием. Номинал и отклонения — как в CSV (строкой: бывает «A», «H7»). */
+export interface EngRequirement {
+  requirement_id: string;
+  element_id: string;
+  feature_type: string;
+  locator: string;
+  x_mm: number | null;
+  y_mm: number | null;
+  z_mm: number | null;
+  parameter: string;
+  nominal: string;
+  lower: string;
+  upper: string;
+  unit: string;
+  bases: string[];
+  measurement_id: string;
+  note: string;
+  /** Элемент STEP, с которым связано требование. */
+  fid: string | null;
+  /** Номера позиций маршрута (seq), которые обеспечивают требование. */
+  ops: string[];
+  /** Где требование закрыто: «ОК-010 пер.01», «ОК-ТК-110 п.01». */
+  coverage: string[];
+}
+
+/** Режим перехода: выбранные значения, диапазон A06_02, предел станка и производные величины. */
+export interface EngMode {
+  cutting_resource_id: string;
+  /** Политика выбора внутри диапазона: mid… */
+  policy: string | null;
+  n: Quantity | null;
+  F: Quantity | null;
+  ap: Quantity | null;
+  passes: number | null;
+  /** Диапазон строки A06_02 [мин, макс] и предел станка A05_01. */
+  range: {
+    n: [number, number] | null;
+    F: [number, number] | null;
+    ap: [number, number] | null;
+    n_limit: number | null;
+    F_limit: number | null;
+  };
+  /** Расчёт (не из справочника): vc = π·D·n/1000, м/мин; f = F/n, мм/об. */
+  derived: { vc: Quantity | null; f_rev: Quantity | null };
+}
+
+/** Переход операционной карты (04_process.json op_cards[].transitions). */
+export interface EngTransition {
+  tr_no: string;
+  tid: string;
+  text: string;
+  tool_id: string | null;
+  holder_id: string | null;
+  fixture_ids: string[];
+  mode: EngMode | null;
+  mode_note: string | null;
+  compat_line: string | null;
+  requirement_refs: string[];
+  control_text: string | null;
+  sources: SourceRef[];
+}
+
+/** Операция техпроцесса: маршрут A3 (03_route.json) вместе с картой A4 (04_process.json). */
+export interface EngOp {
+  key: string;
+  seq: string;
+  op_code: string | null;
+  name: string;
+  machine_id: string | null;
+  workplace: string | null;
+  status: OpStatus;
+  setup_id: string | null;
+  features: string[];
+  requirement_ids: string[];
+  t_pz: Quantity | null;
+  t_sht: Quantity | null;
+  t_batch: number | null;
+  card_id: string | null;
+  setup_text: string | null;
+  op_control: string | null;
+  risk_note: string | null;
+  feasibility_text: string | null;
+  block_reason: string | null;
+  reason_code: string | null;
+  /** Правила A04, применённые к операции (N01, U03…). */
+  rules: string[];
+  risk_effect: string | null;
+  candidates: Candidate[];
+  transitions: EngTransition[];
+  sources: SourceRef[];
+}
+
+/** Одна проверка выполнимости операции на станке. */
+export interface EngCheck {
+  /** envelope, method, tool_machine, holder_machine, fixture_machine, mode_row, rpm_range, feed_range, reach. */
+  check: string;
+  ok: boolean;
+  reason_code: string | null;
+  text: string;
+  elements: string[];
+  fids: string[];
+}
+
+/** Ячейка матрицы «операция × станок» (04_process.json feasibility_table). */
+export interface EngFeasibility {
+  seq: string;
+  op_code: string | null;
+  machine_id: string;
+  chosen: boolean;
+  verdict: string;
+  reason_codes: string[];
+  checks: EngCheck[];
+}
+
+/** Строка ОК технического контроля. */
+export interface EngInspectionLine {
+  line_no: string;
+  requirement_id: string;
+  element_id: string | null;
+  element_label: string | null;
+  parameter: string;
+  lower: number | null;
+  upper: number | null;
+  unit: string;
+  criterion_text: string;
+  method: string;
+  instrument_id: string | null;
+  /** Пригодность средства измерений; null — проверка не применима (база). */
+  instrument_ok: boolean | null;
+  instrument_note: string;
+  result: string;
+  sources: SourceRef[];
+}
+
+/** ОК технического контроля (04_process.json inspection_card). */
+export interface EngInspection {
+  card_id: string;
+  seq: string;
+  op_code: string | null;
+  machine: string | null;
+  setup_text: string | null;
+  lines: EngInspectionLine[];
+  t_pz: Quantity | null;
+  t_sht: Quantity | null;
+  rules: string[];
+}
+
+/** Правило A04 (01_norms.json rules). */
+export interface EngRule {
+  rule_id: string;
+  text_excerpt: string;
+  applies_to: string[];
+  status: string;
+  reason: string | null;
+  check_id: string | null;
+  /** Номера позиций маршрута (seq), где правило применено. */
+  ops: string[];
+}
+
+/** Паспорт станка (A05_01). */
+export interface EngMachine {
+  id: string;
+  model: string | null;
+  equipment_type: string | null;
+  cnc_type: string | null;
+  available: boolean;
+  operation_ids: string[];
+  capacity: Record<Axis, number | null>;
+  tool_slots: number | null;
+  max_spindle_rpm: number | null;
+  max_feed_mm_min: number | null;
+  positioning_limit_mm: number | null;
+  constraints: string | null;
+}
+
+/** Строка оснастки (A06_01): инструмент, державка, приспособление, средство измерений. */
+export interface EngTool {
+  id: string;
+  category: string | null;
+  description: string | null;
+  diameter_mm: number | null;
+  work_length_mm: number | null;
+  machine_ids: string[];
+  note: string | null;
+}
+
+/** Строка режимов (A06_02). */
+export interface EngModeRow {
+  id: string;
+  material: string | null;
+  tool_id: string | null;
+  machine_ids: string[];
+  n_min: number | null;
+  n_max: number | null;
+  feed_min: number | null;
+  feed_max: number | null;
+  ap_min: number | null;
+  ap_max: number | null;
+  note: string | null;
+}
+
+/** Модель A6 целиком: пороги уровней, метрики, сравнение с простыми правилами, качество данных. */
+export interface EngForecast {
+  split: string | null;
+  model: {
+    name: string | null;
+    n_features: number;
+    n_train: number | null;
+    n_pos_train: number | null;
+    n_events_train: number | null;
+    trained_on: string | null;
+  };
+  thresholds: { high: number | null; medium: number | null } | null;
+  levels_summary: string | null;
+  metrics: Record<string, number | string | null>;
+  /** prior, warning_rule, vibration_rule → их метрики. */
+  baselines: Record<string, Record<string, number | string | null>>;
+  data_quality: {
+    duplicates: number;
+    dropped_after_as_of: { a08_rows: number; a09_events: number } | null;
+    time_gaps: number;
+    operating_hours_resets: number;
+    machines_without_forecast: string[];
+  } | null;
+  assumptions: string[];
+}
+
+/** Ответ GET /api/runs/<id>/engineering: всё, что нужно технологу, из файлов прогона без пересчёта. */
+export interface Engineering {
+  order: EngOrder | null;
+  code_sha256: string | null;
+  geometry: EngGeometry | null;
+  requirements: EngRequirement[];
+  ops: EngOp[];
+  /** Допущения A4 (правила выбора режимов, вылета, пригодности СИ). */
+  assumptions: string[];
+  feasibility: EngFeasibility[];
+  inspection: EngInspection | null;
+  rules: EngRule[];
+  machines: EngMachine[];
+  tooling: EngTool[];
+  modes: EngModeRow[];
+  forecast: EngForecast | null;
+}
+
+/* ---------- Показания станков (GET /api/runs/<id>/telemetry; A08 и A09 до момента прогноза) ---------- */
+
+/** Показание A08. */
+export interface TelemetryPoint {
+  t: string;
+  state: string;
+  hours: number | null;
+  load: number | null;
+  temp: number | null;
+  vib: number | null;
+  warn: number | null;
+}
+
+/** Событие A09. */
+export interface TelemetryEvent {
+  id: string;
+  start: string;
+  end: string | null;
+  type: string;
+  cause: string | null;
+}
+
+/** Показания и события по станкам; только данные не позже as_of. */
+export interface Telemetry {
+  as_of: string | null;
+  data_type: string | null;
+  machines: Record<string, { points: TelemetryPoint[]; events: TelemetryEvent[] }>;
+}
+
+// ── Вибрации шпинделя (GET /api/vibro, /api/vibro/<id>; расчёт — cncplan/vibro/analysis.py) ──
+
+/** Режим записи: из имени файла или из таблицы слайда 5 задания; частоты вращения и зубцовая, Гц. */
+export interface VibroMode {
+  rpm?: number;
+  teeth?: number;
+  diameter_mm?: number;
+  feed_mm_min?: number;
+  depth_mm?: number;
+  rotation_hz?: number;
+  tooth_hz?: number;
+  /** «имя файла» или «слайд 5 задания». */
+  source?: string;
+}
+
+/** Запись осциллографа в data/vibro: параметры по заголовку, без расчёта. */
+export interface VibroRecord {
+  id: string;
+  name: string;
+  /** Папка внутри data/vibro, «» — корень. */
+  folder: string;
+  size_bytes: number;
+  mode: VibroMode;
+  fs_hz?: number | null;
+  samples?: number;
+  channels?: string[];
+  duration_s?: number | null;
+  error?: string;
+}
+
+/** Сигналы по окнам: время середины окна, с; СКЗ и пик виброскорости, мм/с; пик-фактор. */
+export interface VibroSeries {
+  t: number[];
+  rms: number[];
+  peak: number[];
+  crest: number[];
+}
+
+export interface VibroChannel {
+  name: string;
+  /** «вдоль оси шпинделя» или «радиально». */
+  axis: string;
+  /** false — мало уровней квантования или импульсный сигнал: числа для справки. */
+  reliable: boolean;
+  notes: string[];
+  acc_rms_m_s2: number;
+  vel_rms_mm_s: number;
+  vel_peak_mm_s: number;
+  crest: number | null;
+  /** Зона A–D по СКЗ виброскорости. */
+  zone: string;
+  series: VibroSeries;
+}
+
+export interface VibroResult {
+  name: string;
+  fs_hz: number;
+  samples: number;
+  duration_s: number;
+  mode: VibroMode;
+  method: {
+    sensitivity_mv_per_ms2: number;
+    band_hz: [number, number];
+    window_s: number;
+    step_s: number;
+    edge_s: number;
+    zones_mm_s: number[];
+    sources: Record<string, string>;
+  };
+  channels: VibroChannel[];
 }

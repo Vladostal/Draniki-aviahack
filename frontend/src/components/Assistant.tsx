@@ -1,17 +1,18 @@
-// Помощник технолога: кнопка в правом нижнем углу и боковая панель с диалогом по текущему прогону.
+// Помощник технолога: диалог по текущему прогону. Два вида:
+// - docked: панель стоит в потоке окна (правая область), всегда открыта, без кнопки в углу и ручки ширины —
+//   размером управляет каркас окна; «Закрыть» и Esc в поле зовут onClose;
+// - без docked: кнопка в правом нижнем углу и боковая панель поверх окна.
 // Помощник отвечает только по данным прогона (запросы к его базе на сервере, cncplan/assistant); под каждым
 // ответом — «Откуда данные»: запросы и полученные строки. Документы в другом формате приходят файлами.
 // Чаты сохраняются в браузере (chats.ts): «Новый чат» начинает пустой, прежний остаётся в «Истории», его можно
 // открыть и продолжить — вопросы идут по прогону этого чата. Смена прогона начинает новый чат.
-// Ширину панели оператор тянет за левый край (мышью или стрелками с клавиатуры), она запоминается в браузере.
-// На телефоне панель — лист снизу во всю ширину.
+// Ширину панели поверх окна оператор тянет за левый край (мышью или стрелками с клавиатуры), она запоминается в браузере.
 
 import {
   useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { Api } from '../api';
-import { prefersReducedMotion } from '../agentflow';
 import { ruText } from '../format';
 import { Icon } from '../icons';
 import {
@@ -20,10 +21,18 @@ import {
 import type { AssistantMessage, RunSummary } from '../types';
 import './Assistant.css';
 
+/** Пользователь просит меньше движения: ответ сразу целиком. */
+const prefersReducedMotion = (): boolean =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 export interface AssistantProps {
   api: Api;
   /** Показанный прогон; без него помощнику не по чему отвечать. */
   run: RunSummary | null;
+  /** Панель в потоке окна: всегда открыта, без кнопки в углу и без ручки ширины. */
+  docked?: boolean;
+  /** «Закрыть» у панели в потоке окна; без него кнопки закрытия нет. */
+  onClose?: () => void;
 }
 
 /** Примеры вопросов в пустом диалоге: щелчок отправляет вопрос. */
@@ -120,8 +129,10 @@ function BotText({ text, animate }: { text: string; animate: boolean }) {
   );
 }
 
-export function Assistant({ api, run }: AssistantProps) {
+export function Assistant({ api, run, docked = false, onClose }: AssistantProps) {
   const [open, setOpen] = useState(false);
+  /** Панель на экране: в потоке окна — всегда, поверх окна — после нажатия кнопки. */
+  const shown = docked || open;
   const [chats, setChats] = useState<Chat[]>(() => loadChats());
   /** Открытый чат; null — новый, ещё без вопросов. */
   const [chatId, setChatId] = useState<string | null>(null);
@@ -159,9 +170,12 @@ export function Assistant({ api, run }: AssistantProps) {
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, INPUT_MAX)}px`;
-  }, [draft, open]);
+  }, [draft, shown]);
   // Открыли панель — курсор сразу в поле
   useEffect(() => { if (open && runId) inputRef.current?.focus(); }, [open, runId]);
+  // Панель в потоке окна: курсор в поле только при появлении, смена прогона фокус не забирает
+  useEffect(() => { if (docked) inputRef.current?.focus(); }, [docked]);
+  const close = () => { if (docked) onClose?.(); else setOpen(false); };
 
   const saveWidth = useCallback((w: number) => {
     const v = clampWidth(w);
@@ -242,10 +256,10 @@ export function Assistant({ api, run }: AssistantProps) {
       e.preventDefault();
       void send(draft);
     }
-    if (e.key === 'Escape') setOpen(false);
+    if (e.key === 'Escape') close();
   };
 
-  if (!open) {
+  if (!shown) {
     return (
       <button type="button" className="as-open" data-testid="assistant-open" aria-label="Помощник" onClick={() => setOpen(true)}>
         <Icon name="chat" />
@@ -258,14 +272,16 @@ export function Assistant({ api, run }: AssistantProps) {
 
   return (
     <aside
-      className="assistant" data-testid="assistant" aria-label="Помощник технолога" data-dragging={dragging ? 'on' : 'off'}
-      style={{ '--as-w': `${width}px` } as CSSProperties}
+      className={docked ? 'assistant docked' : 'assistant'} data-testid="assistant" aria-label="Помощник технолога"
+      data-dragging={dragging ? 'on' : 'off'} style={docked ? undefined : { '--as-w': `${width}px` } as CSSProperties}
     >
-      <div
-        className="as-grip" role="separator" aria-orientation="vertical" aria-label="Ширина помощника" tabIndex={0}
-        aria-valuemin={PANEL_W.min} aria-valuemax={PANEL_W.max} aria-valuenow={width}
-        onPointerDown={onGripDown} onKeyDown={onGripKey} onDoubleClick={() => saveWidth(PANEL_W.initial)}
-      />
+      {!docked && (
+        <div
+          className="as-grip" role="separator" aria-orientation="vertical" aria-label="Ширина помощника" tabIndex={0}
+          aria-valuemin={PANEL_W.min} aria-valuemax={PANEL_W.max} aria-valuenow={width}
+          onPointerDown={onGripDown} onKeyDown={onGripKey} onDoubleClick={() => saveWidth(PANEL_W.initial)}
+        />
+      )}
       <div className="as-head">
         <h2>{view === 'history' ? 'История' : 'Помощник'}</h2>
         {chats.length > 0 && (
@@ -281,9 +297,11 @@ export function Assistant({ api, run }: AssistantProps) {
             <Icon name="fresh" />
           </button>
         )}
-        <button type="button" className="as-icon" aria-label="Закрыть помощника" title="Закрыть" onClick={() => setOpen(false)}>
-          <Icon name="close" />
-        </button>
+        {(!docked || onClose) && (
+          <button type="button" className="as-icon" aria-label="Закрыть помощника" title="Закрыть" onClick={close}>
+            <Icon name="close" />
+          </button>
+        )}
       </div>
 
       <div className="as-list" ref={listRef}>

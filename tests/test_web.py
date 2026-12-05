@@ -224,6 +224,26 @@ def test_run_files_and_traversal(server, runs):
         assert request(server, "GET", path)[0] == 404, path
 
 
+def test_kit_docx(server, runs):
+    """Комплект ТД одним .docx: все карты прогона по порядку, каждая своим разделом; файлы прогона не меняются."""
+    import io
+
+    from docx import Document
+
+    _, base, _ = runs
+    cards = sorted(p.name for p in (base / "out").glob("*.docx"))
+    status, headers, payload = request(server, "GET", f"/runs/{base.name}/out/{quote('Комплект_ТД.docx')}")
+    assert status == 200 and payload[:2] == b"PK"
+    assert headers["Content-Disposition"].startswith("attachment")
+    assert quote("Комплект_ТД.docx") in headers["Content-Disposition"]
+    kit = Document(io.BytesIO(payload))
+    assert len(kit.sections) == len(cards)
+    text = "\n".join(p.text for p in kit.paragraphs)
+    assert text.index("Маршрутная карта") < text.index("Операционная карта")
+    # Склейка в памяти: в out/ файла комплекта не появилось
+    assert sorted(p.name for p in (base / "out").glob("*.docx")) == cards
+
+
 def test_api_reads(server, runs):
     """Чтение API: список прогонов, карточка, сравнение, 404 на неизвестное."""
     _, base, rerun = runs

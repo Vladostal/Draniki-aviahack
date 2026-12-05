@@ -1,179 +1,148 @@
-/* Помощник: кнопка в углу и панель справа во всю высоту под шапкой; ширину тянут за левый край (--as-w).
-   Вопрос — голубой пузырь справа, ответ — текст без пузыря; пока помощник ищет — три точки.
-   Поле ввода — одна скруглённая плашка с круглой кнопкой-стрелкой внутри. На телефоне панель — лист снизу. */
+/* Помощник технолога. Два вида:
+   - .assistant.docked — панель в потоке окна: занимает всю высоту родителя (родитель задаёт размер), без рамки и тени;
+   - .assistant — панель поверх окна справа под шапкой, ширину тянут за левый край (--as-w); открывается кнопкой .as-open.
+   Вопрос — строка на фоне выбранного (--sel) справа, ответ — обычный текст; «Откуда данные» — запрос и строки таблицей.
+   Только переменные tokens.css; кегль и плотность — как у остального окна. */
 
-/* ---------- Кнопка в углу ---------- */
+/* ---------- Кнопка в углу (вид поверх окна) ---------- */
 .as-open {
-  position: fixed; right: 28px; bottom: 28px; z-index: 40;
-  display: inline-flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 24px 0 20px;
-  border: 0; border-radius: var(--radius-pill); cursor: pointer;
-  background: var(--color-accent-600); color: var(--color-bg);
-  font-family: var(--font-heading); font-weight: 600; font-size: 20px; line-height: 1;
-  box-shadow: var(--shadow-lg);
-  transition: background 0.2s var(--ease-out), scale 0.3s var(--ease-spring);
-  animation: as-pop 0.4s var(--ease-spring) backwards;
+  position: fixed; right: 16px; bottom: 16px; z-index: 40;
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--accent-fill); border-radius: var(--radius); background: var(--accent-fill); color: var(--on-accent);
+  font-size: var(--fs); font-weight: 500; line-height: 1; box-shadow: var(--shadow);
 }
-.as-open:hover { background: var(--color-accent-800); }
-.as-open:active { scale: 0.96; }
-.as-open .ico { width: 24px; height: 24px; }
+.as-open:hover { background: var(--accent-fill-2); border-color: var(--accent-fill-2); }
 
 /* ---------- Панель ---------- */
 .assistant {
-  --as-pad: 24px;
-  position: fixed; top: 96px; right: 0; bottom: 0; z-index: 40; width: min(var(--as-w, 460px), 100vw); box-sizing: border-box;
-  display: flex; flex-direction: column; background: var(--color-bg); color: var(--color-text);
-  border-left: 1px solid var(--color-divider); box-shadow: var(--shadow-lg);
-  animation: as-slide 0.32s var(--ease-out);
+  --as-pad: 12px;
+  position: fixed; top: var(--bar); right: 0; bottom: 0; z-index: 40; width: min(var(--as-w, 460px), 100vw);
+  display: flex; flex-direction: column; min-height: 0; background: var(--panel); color: var(--text);
+  border-left: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs);
+}
+.assistant.docked {
+  position: static; z-index: auto; width: auto; height: 100%; flex: 1 1 auto; min-width: 0; border: 0; box-shadow: none;
 }
 .assistant[data-dragging="on"] { user-select: none; }
 
-/* Ручка ширины: полоса 12px по левому краю, видна при наведении и фокусе */
-.as-grip {
-  position: absolute; left: -6px; top: 0; bottom: 0; width: 12px; cursor: ew-resize; touch-action: none; z-index: 1;
-}
-.as-grip::after {
-  content: ""; position: absolute; left: 4px; top: 50%; width: 4px; height: 56px; translate: 0 -50%;
-  border-radius: var(--radius-pill); background: var(--color-neutral-400); opacity: 0; transition: opacity 0.2s, background 0.2s;
-}
-.as-grip:hover::after, .as-grip:focus-visible::after, .assistant[data-dragging="on"] .as-grip::after { opacity: 1; background: var(--color-accent-600); }
+/* Ручка ширины: полоса по левому краю, видна при наведении и фокусе */
+.as-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: ew-resize; touch-action: none; z-index: 1; }
+.as-grip:hover, .as-grip:focus-visible, .assistant[data-dragging="on"] .as-grip { background: var(--accent-fill); }
 .as-grip:focus-visible { outline: none; }
 
-.as-head { display: flex; align-items: center; gap: 4px; padding: 18px calc(var(--as-pad) - 8px) 8px var(--as-pad); }
-.as-head h2 { margin: 0 auto 0 0; font-size: 28px; line-height: 1.1; letter-spacing: var(--track-number); }
-.as-icon {
-  display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%;
-  background: none; color: var(--color-neutral-700); cursor: pointer; transition: background 0.2s, color 0.2s;
+.as-head {
+  display: flex; align-items: center; gap: 2px; flex: none; min-height: 34px; padding: 0 4px 0 var(--as-pad);
+  background: var(--panel-2); border-bottom: 1px solid var(--line);
 }
-.as-icon:hover { background: var(--color-surface); color: var(--color-text); }
-.as-icon:disabled { opacity: 0.4; cursor: default; background: none; }
-.as-icon .ico { width: 22px; height: 22px; stroke-width: 2.25; }
+.as-head h2 { margin: 0 auto 0 0; font-size: 14px; font-weight: 600; line-height: 1.2; }
+.as-icon {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 1px solid transparent; border-radius: var(--radius);
+  background: none; color: var(--text-2);
+}
+.as-icon:hover { background: var(--hover); color: var(--text); }
+.as-icon:disabled { color: var(--text-3); cursor: default; background: none; }
+.as-icon[aria-pressed="true"] { background: var(--sel); border-color: var(--accent-fill); color: var(--text); }
 
 /* ---------- Диалог ---------- */
-.as-list { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 8px var(--as-pad) 16px; scroll-behavior: smooth; }
-.as-flow { display: flex; flex-direction: column; gap: 18px; }
+.as-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px var(--as-pad) 12px; }
+.as-flow { display: flex; flex-direction: column; gap: 12px; }
 
-.as-hello { margin: 8px 0 0; font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; }
-.as-empty { display: flex; flex-direction: column; gap: 16px; }
-.as-suggests { display: flex; flex-direction: column; gap: 8px; }
-/* Примеры вопросов: строки на мягкой подложке со стрелкой, появляются по очереди */
+.as-hello { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; }
+.as-empty { display: flex; flex-direction: column; gap: 8px; }
+/* Примеры вопросов: строки списка со стрелкой */
+.as-suggests { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); }
 .as-suggest {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
-  padding: 14px 16px; border: 0; border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text);
-  font: inherit; font-size: var(--t-note); line-height: 1.3; text-align: left; cursor: pointer;
-  transition: background 0.2s var(--ease-out), color 0.2s;
-  animation: as-rise 0.4s var(--ease-out) backwards; animation-delay: calc(0.08s + var(--i, 0) * 0.05s);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: var(--row);
+  padding: 4px 8px 4px 10px; border: 0; border-bottom: 1px solid var(--line-soft); background: none; color: var(--text);
+  font: inherit; line-height: 1.3; text-align: left;
 }
-.as-suggest .ico { width: 20px; height: 20px; color: var(--color-accent-600); transition: translate 0.2s var(--ease-out); }
-.as-suggest:hover { background: var(--color-accent-100); }
-.as-suggest:hover .ico { translate: 3px 0; }
+.as-suggest:last-child { border-bottom: 0; }
+.as-suggest .ico { color: var(--accent); }
+.as-suggest:hover { background: var(--hover); }
 
-/* Чат по другому прогону: обычный текст над диалогом, не мелкая подпись */
-.as-other { margin: 0; font-size: var(--t-note); line-height: 1.4; color: var(--color-neutral-800); }
+/* Чат по другому прогону: обычный текст над диалогом */
+.as-other { margin: 0; padding: 6px 10px; line-height: 1.35; background: var(--warn-bg); color: var(--text); border-radius: var(--radius); }
 
-/* ---------- История чатов: строки на подложке, как примеры вопросов; открытый чат — акцентом ---------- */
-.as-chats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.as-chats li { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-md); background: var(--color-surface); }
-.as-chats li.on { background: var(--color-accent-100); }
+/* ---------- История чатов: строки списка; открытый чат — фоном выбранного ---------- */
+.as-chats { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.as-chats li { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line-soft); }
+.as-chats li:last-child { border-bottom: 0; }
+.as-chats li:hover { background: var(--hover); }
+.as-chats li.on { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent-fill); }
 .as-chat {
-  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 14px 4px 14px 16px;
-  border: 0; background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer;
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 4px 6px 10px;
+  border: 0; background: none; color: var(--text); font: inherit; text-align: left;
 }
-.as-chat-t { font-size: var(--t-note); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.as-chat-m { font-size: var(--t-note); line-height: 1.3; color: var(--color-neutral-800); }
-.as-chats li:hover { background: var(--color-accent-100); }
-.as-chats .as-icon { flex: none; margin-right: 6px; }
+.as-chat-t { font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.as-chat-m { line-height: 1.3; color: var(--text-2); }
+.as-chats .as-icon { margin-right: 4px; }
 
-.as-turn { max-width: 100%; animation: as-rise 0.3s var(--ease-out) backwards; }
+.as-turn { max-width: 100%; }
 .as-turn.as-user {
-  align-self: flex-end; max-width: 82%; padding: 12px 16px; border-radius: 20px 20px 6px 20px;
-  background: var(--color-accent-600); color: var(--color-bg);
+  align-self: flex-end; max-width: 88%; padding: 6px 10px; border-radius: var(--radius); background: var(--sel); color: var(--text);
 }
 .as-turn.as-bot { align-self: stretch; }
-.as-text { margin: 0; font-size: var(--t-note); line-height: 1.5; overflow-wrap: anywhere; }
+.as-text { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .as-user .as-text { white-space: pre-wrap; }
 .as-text p { margin: 0; }
-.as-text p + p { margin-top: 6px; }
-.as-turn.bad .as-text { color: var(--color-danger); }
+.as-text p + p { margin-top: 4px; }
+.as-turn.bad .as-text { color: var(--bad); }
 
-.as-files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.as-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .as-file {
-  display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px 10px 12px; border-radius: var(--radius-md);
-  background: var(--color-accent-100); color: var(--color-accent-800); font-weight: 600; font-size: var(--t-note); text-decoration: none;
-  transition: background 0.2s;
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--panel); color: var(--accent); text-decoration: none;
 }
-.as-file .ico { width: 20px; height: 20px; }
-.as-file:hover { background: var(--color-accent-200); }
+.as-file:hover { background: var(--hover); text-decoration: none; }
 
-/* Печатает: три точки по очереди */
-.as-typing { display: flex; gap: 6px; align-items: center; height: 24px; padding: 0 2px; }
-.as-typing i { width: 9px; height: 9px; border-radius: 50%; background: var(--color-accent-600); animation: as-dot 1.1s ease-in-out infinite; }
+/* Помощник ищет ответ: три точки по очереди */
+.as-typing { display: flex; gap: 5px; align-items: center; height: 20px; padding: 0 2px; }
+.as-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-fill); animation: as-dot 1.1s ease-in-out infinite; }
 .as-typing i:nth-child(2) { animation-delay: 0.15s; }
 .as-typing i:nth-child(3) { animation-delay: 0.3s; }
 
 /* «Откуда данные»: запрос и строки результата, свёрнуто по умолчанию */
-.as-src { margin-top: 10px; font-size: var(--t-note); }
-.as-src summary { cursor: pointer; color: var(--color-neutral-700); list-style-position: inside; }
-.as-src summary:hover { color: var(--color-text); }
-.as-query { margin-top: 8px; }
+.as-src { margin-top: 6px; }
+.as-src summary { cursor: pointer; color: var(--accent); list-style-position: inside; }
+.as-src summary:hover { text-decoration: underline; }
+.as-query { margin-top: 6px; }
 .as-query code {
-  display: block; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-neutral-800);
-  font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: block; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--panel-2);
+  color: var(--text-2); font-family: var(--mono); font-size: var(--fs-s); white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.as-query table { margin-top: 6px; width: 100%; border-collapse: collapse; font-size: 14px; display: block; overflow-x: auto; }
-.as-query th, .as-query td { padding: 4px 8px; border-bottom: 1px solid var(--color-neutral-300); text-align: left; vertical-align: top; }
-.as-query th { color: var(--color-neutral-800); font-weight: 600; white-space: nowrap; }
-.as-none { margin: 4px 0 0; font-size: 14px; color: var(--color-neutral-700); }
+.as-query table {
+  display: block; overflow-x: auto; margin-top: 4px; width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: var(--fs-s);
+}
+.as-query th, .as-query td { padding: 3px 8px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; }
+.as-query th { background: var(--panel-2); color: var(--text-2); font-family: var(--font); font-weight: 500; white-space: nowrap; }
+.as-none { margin: 4px 0 0; color: var(--text-2); }
 
-/* ---------- Поле ввода ---------- */
+/* ---------- Поле ввода: как .field, растёт по тексту; рядом кнопка отправки ---------- */
 .as-form {
-  display: flex; align-items: flex-end; gap: 8px; margin: 4px var(--as-pad) calc(18px + env(safe-area-inset-bottom));
-  padding: 6px 6px 6px 18px; border-radius: 26px; background: var(--color-surface);
-  border: 1.5px solid transparent; transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
-}
-.as-form:focus-within {
-  border-color: var(--color-accent-600); background: var(--color-bg);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-500) 18%, transparent);
+  display: flex; align-items: flex-end; gap: 6px; flex: none; padding: 8px var(--as-pad) calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); background: var(--panel-2);
 }
 .as-input {
-  flex: 1 1 auto; min-width: 0; resize: none; box-sizing: border-box; margin: 0; padding: 10px 0; max-height: 168px;
-  border: 0; outline: none; background: none; color: var(--color-text);
-  font: inherit; font-size: var(--t-note); line-height: 1.4;
+  flex: 1 1 auto; min-width: 0; min-height: 28px; max-height: 168px; resize: none; margin: 0; padding: 4px 8px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text);
+  font: inherit; line-height: 1.35;
 }
-.as-input::placeholder { color: var(--color-neutral-600); }
-.as-input:disabled { cursor: not-allowed; }
+.as-input:hover { border-color: var(--text-3); }
+.as-input:focus { outline: 2px solid var(--accent-fill); outline-offset: -1px; }
+.as-input::placeholder { color: var(--text-3); }
+.as-input:disabled { background: var(--panel-2); border-color: var(--line); cursor: default; }
 .as-send {
-  flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; cursor: pointer;
-  background: var(--color-accent-600); color: var(--color-bg);
-  transition: background 0.2s, scale 0.25s var(--ease-spring), opacity 0.2s;
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--accent-fill);
+  border-radius: var(--radius); background: var(--accent-fill); color: var(--on-accent);
 }
-.as-send .ico { width: 22px; height: 22px; stroke-width: 2.5; }
-.as-send:hover:not(:disabled) { background: var(--color-accent-800); }
-.as-send:active:not(:disabled) { scale: 0.9; }
-.as-send:not(:disabled) { animation: as-pop 0.3s var(--ease-spring); }
-.as-send:disabled { background: var(--color-neutral-300); color: var(--color-neutral-600); cursor: not-allowed; }
+.as-send:hover:not(:disabled) { background: var(--accent-fill-2); border-color: var(--accent-fill-2); }
+.as-send:disabled { opacity: 0.55; cursor: default; }
 
-@keyframes as-slide { from { translate: 40px 0; opacity: 0; } }
-@keyframes as-rise { from { translate: 0 10px; opacity: 0; } }
-@keyframes as-pop { from { scale: 0.85; } }
-@keyframes as-dot { 0%, 60%, 100% { translate: 0 0; opacity: 0.35; } 30% { translate: 0 -6px; opacity: 1; } }
+@keyframes as-dot { 0%, 60%, 100% { opacity: 0.3; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .as-typing i { animation: none; } }
 
-/* Планшет: шапка в две строки (Header.css), панель начинается под ней */
-@media (min-width: 721px) and (max-width: 1100px) { .assistant { top: 124px; } }
-
-/* ---------- Телефон: кнопка — круг с иконкой, панель — лист снизу во всю ширину ---------- */
+/* Узкое окно: панель поверх окна — во всю ширину, ручки нет */
 @media (max-width: 720px) {
-  .as-open { right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); width: 60px; height: 60px; min-height: 0; padding: 0; justify-content: center; }
-  .as-open-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .assistant {
-    --as-pad: 16px;
-    top: auto; left: 0; width: 100%; height: min(88dvh, 100% - 56px); border-left: 0;
-    border-radius: 24px 24px 0 0; animation-name: as-sheet;
-  }
+  .assistant:not(.docked) { left: 0; width: 100%; border-left: 0; }
   .as-grip { display: none; }
-  .as-head { padding-top: 14px; }
-  .as-head h2 { font-size: 24px; }
-  .as-turn.as-user { max-width: 90%; }
-  /* 16px и крупнее: iOS не увеличивает страницу при фокусе в поле */
-  .as-input { font-size: 17px; }
 }
-@keyframes as-sheet { from { translate: 0 60px; opacity: 0; } }

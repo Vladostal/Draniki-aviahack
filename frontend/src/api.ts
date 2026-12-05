@@ -4,9 +4,10 @@
 // ?mock=empty — прогонов ещё нет; ?mock=replan — расчёт с синтетическим возвратом A4 → A3.
 
 import type {
-  ApiError, AssistantMessage, AssistantReply, Diff, Job, JobEvent, JobKind, JobStarted, Kit, KitTemplate, PartModel,
-  RerunRequest, RunListItem, RunRequest, RunSummary, UploadFile,
+  ApiError, AssistantMessage, AssistantReply, Diff, Engineering, Job, JobEvent, JobKind, JobStarted, Kit, KitTemplate,
+  PartModel, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry, UploadFile, VibroRecord, VibroResult,
 } from './types';
+import { MOCK_VIBRO_RECORD, mockVibro } from './mock/vibro';
 
 /** Ошибка запроса: текст из поля error ответа сервера и HTTP-код (0 — сеть недоступна). */
 export class HttpError extends Error {
@@ -70,6 +71,10 @@ export interface Api {
   getKits(): Promise<Kit[]>;
   getRuns(): Promise<RunListItem[]>;
   getRun(id: string): Promise<RunSummary>;
+  /** Инженерные данные прогона: элементы, требования, переходы с режимами, выполнимость, контроль, справочники. */
+  getEngineering(id: string): Promise<Engineering | null>;
+  /** Показания A08 и события A09 по станкам до момента прогноза. */
+  getTelemetry(id: string): Promise<Telemetry | null>;
   /** Diff прогонов: before — первый аргумент, after — второй. */
   compareRuns(before: string, after: string): Promise<Diff>;
   postRun(body: RunRequest): Promise<JobStarted>;
@@ -83,7 +88,16 @@ export interface Api {
   uploadKit(files: UploadFile[]): Promise<Kit>;
   /** Вопрос помощнику технолога по данным прогона. */
   ask(runId: string, messages: AssistantMessage[]): Promise<AssistantReply>;
+  /** Записи вибраций шпинделя (data/vibro): параметры по заголовку. */
+  getVibroRecords(): Promise<VibroRecord[]>;
+  /** Расчёт записи: виброскорость, СКЗ и пики по окнам, пик-фактор, зона. */
+  getVibro(id: string): Promise<VibroResult>;
+  /** Загрузка записи .dat осциллографа: сервер проверяет заголовок и шаг и кладёт её в data/vibro/загружено. */
+  uploadVibro(file: UploadFile): Promise<VibroRecord>;
 }
+
+/** Первый расчёт длинной записи (десятки МБ, БПФ по всей записи) — до десятков секунд, дальше из кэша. */
+export const VIBRO_TIMEOUT_MS = 120_000;
 
 /** Помощник: несколько запросов к базе и ответ модели — до минуты и больше. */
 export const ASSISTANT_TIMEOUT_MS = 120_000;
@@ -102,6 +116,8 @@ export const realApi: Api = {
   getKits: () => http<Kit[]>('GET', '/api/kits'),
   getRuns: () => http<RunListItem[]>('GET', '/api/runs'),
   getRun: (id) => http<RunSummary>('GET', `/api/runs/${enc(id)}`),
+  getEngineering: (id) => http<Engineering>('GET', `/api/runs/${enc(id)}/engineering`, undefined, 15_000),
+  getTelemetry: (id) => http<Telemetry>('GET', `/api/runs/${enc(id)}/telemetry?days=21`, undefined, 15_000),
   compareRuns: (before, after) => http<Diff>('GET', `/api/runs/${enc(before)}/compare/${enc(after)}`),
   // Запуск: сервер сразу отвечает 202, но проверка комплекта и запуск процесса — с запасом
   postRun: (body) => http<JobStarted>('POST', '/api/run', body, 10_000),
@@ -109,6 +125,9 @@ export const realApi: Api = {
   getJob: (id) => http<Job>('GET', `/api/jobs/${enc(id)}`),
   getModel: (scope, id) => http<PartModel>('GET', `/api/${scope}/${enc(id)}/model`, undefined, MODEL_TIMEOUT_MS),
   getTemplates: () => http<KitTemplate[]>('GET', '/api/templates'),
+  getVibroRecords: () => http<VibroRecord[]>('GET', '/api/vibro'),
+  getVibro: (id) => http<VibroResult>('GET', `/api/vibro/${enc(id)}`, undefined, VIBRO_TIMEOUT_MS),
+  uploadVibro: (file) => http<VibroRecord>('POST', '/api/vibro', file, VIBRO_TIMEOUT_MS),
   uploadKit: (files) => http<Kit>('POST', '/api/kits', { files }, UPLOAD_TIMEOUT_MS),
   ask: (runId, messages) => http<AssistantReply>('POST', '/api/assistant', { run: runId, messages }, ASSISTANT_TIMEOUT_MS),
 };
@@ -220,6 +239,13 @@ export function createMockApi(mode: string | null): Api {
       const { base, rerun, replan } = await samples();
       return structuredClone([rerun, replan, base].find((r) => r.id === id) ?? base);
     },
+    // Инженерные данные образца — базовый прогон NP-03 (у перезапуска образца своих нет)
+    async getEngineering() {
+      return structuredClone((await import('./mock/mock-engineering.json')).default as unknown as Engineering);
+    },
+    async getTelemetry() {
+      return structuredClone((await import('./mock/mock-telemetry.json')).default as unknown as Telemetry);
+    },
     async compareRuns(before, after) {
       const { rerun } = await samples();
       return { ...structuredClone(rerun.diff as Diff), before, after };
@@ -231,6 +257,16 @@ export function createMockApi(mode: string | null): Api {
     // Образцы без сервера: загружать некуда, шаблонов нет
     async getTemplates() {
       return [];
+    },
+    // SYNTHETIC: одна запись с синусом 53,3 Гц — для просмотра вкладки «Вибрации» без сервера
+    async getVibroRecords() {
+      return [MOCK_VIBRO_RECORD];
+    },
+    async getVibro() {
+      return mockVibro();
+    },
+    async uploadVibro() {
+      throw new HttpError('В режиме образцов загрузка записей недоступна: откройте интерфейс через сервер', 0);
     },
     async uploadKit() {
       throw new HttpError('В режиме образцов загрузка комплекта недоступна: откройте интерфейс через сервер', 0);

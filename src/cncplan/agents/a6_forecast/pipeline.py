@@ -323,4 +323,8 @@ def _forecast_machine(
     return MachineForecast(
         **base, risk=float(f"{min(max(risk, 1e-12), 1 - 1e-12):.12g}"), level=level_of(risk, levels), status="ok",
         top_factors=[Factor(feature=n, label_ru=RU[n], value=round(v, 6), contribution=round(c, 6)) for n, v, c in top],
+        # Все признаки станка в порядке модели: экран сравнивает станки по одним и тем же строкам,
+        # а не по своим трём главным. Дополнительное поле (MachineForecast допускает extra), контракт не меняется
+        factors=[{"feature": n, "label_ru": RU[n], "value": round(v, 6), "contribution": round(c, 6)}
+                 for n, v, c in contrib if np.isfinite(v)],
         data_flags=flags), q

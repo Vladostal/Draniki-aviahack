@@ -1,0 +1,72 @@
+/* «Вибрации» — вкладка центральной области рядом с «Моделью»: записи | итоги и графики.
+   Общие классы таблиц — styles/app.css. */
+
+.vibro-wrap { flex: 1 1 auto; min-height: 0; min-width: 0; container-type: inline-size; }
+
+.vibro-cols { grid-template-columns: minmax(200px, 0.35fr) minmax(0, 1fr); }
+/* Итоги по каналам помещаются без прокрутки вбок: заголовки с единицами в две строки, зона и оценка переносят текст */
+.vib-summary th { white-space: normal; line-height: 1.2; padding-top: 4px; padding-bottom: 4px; vertical-align: bottom; }
+.vib-summary th, .vib-summary td { padding-left: 6px; padding-right: 6px; }
+.vib-summary td.wrap .mark { align-items: flex-start; white-space: normal; }
+.vib-summary td.wrap .mark .ico { margin-top: 1px; }
+.vib-summary td.vib-rate { min-width: 132px; }
+.vib-summary td.vib-zone { min-width: 122px; }
+.vib-summary td.vib-zone .mark { gap: 5px; }
+.vib-summary td.vib-rate .mark { gap: 5px; }
+.vib-why { display: block; }
+/* Узкая область просмотра: список записей уже, в итогах остаются v СКЗ, пик-фактор, зона и оценка */
+@container (max-width: 700px) {
+  .vibro-cols { grid-template-columns: 168px minmax(0, 1fr); }
+  .vib-summary .vib-extra { display: none; }
+  .vib-summary td.vib-zone { min-width: 100px; }
+  /* Значок зоны в узкой таблице уступает место тексту: смысл несут буква зоны и цвет */
+  .vib-summary td.vib-zone .mark .ico { display: none; }
+  .vib-summary td.vib-rate { min-width: 124px; }
+}
+.vib-group td { background: var(--panel-2); color: var(--text-2); font-weight: 500; }
+.vibro-cols .grid td.vib-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; padding-top: 3px; padding-bottom: 3px; }
+.vib-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* Режим записи в шапке уступает место имени файла и обрезается многоточием, а не переносит шапку на вторую строку */
+.vib-mode { flex: 0 10 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vib-summary td.vib-axis { min-width: 84px; }
+.vib-body { padding-bottom: 10px; }
+
+/* Графики канала: два рядом (СКЗ и пик; пик-фактор), в узкой области — друг под другом */
+.vib-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 14px; padding: 8px 12px 4px; border-top: 1px solid var(--line-soft); }
+.vib-row.unreliable .vib-chart { opacity: 0.45; }
+.vib-cell { min-width: 0; }
+.vib-cap { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; font-size: var(--fs-s); color: var(--text-2); }
+.vib-cap b { color: var(--text); font-weight: 500; }
+.vib-cap .key { display: inline-flex; align-items: center; gap: 4px; }
+.vib-cap .key::before { content: ""; width: 14px; height: 2px; border-radius: 1px; }
+.vib-cap .key.rms::before { background: var(--accent); height: 3px; }
+.vib-cap .key.peak::before { background: var(--k-proc); }
+.vib-note { grid-column: 1 / -1; margin: 2px 0 6px; font-size: var(--fs-s); }
+/* Широкая центральная область: СКЗ и пик-фактор рядом */
+@container (min-width: 1400px) { .vib-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.vib-chart { display: block; width: 100%; height: auto; margin-top: 2px; }
+.vib-chart .grid-l { stroke: var(--line-soft); stroke-width: 1; }
+.vib-chart .tick { fill: var(--text-3); font-size: 11px; font-family: var(--font); }
+.vib-chart .zone-l { stroke: var(--warn); stroke-width: 1; stroke-dasharray: 5 4; opacity: 0.8; }
+.vib-chart .zone-t { fill: var(--warn); font-size: 10.5px; }
+.vib-chart .rms { stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.vib-chart .peak { stroke: var(--k-proc); stroke-width: 1.25; stroke-linejoin: round; opacity: 0.85; }
+.vib-chart .crest { stroke: var(--k-mach); stroke-width: 1.75; stroke-linejoin: round; }
+
+/* Формулы и источники: свёрнутая строка под графиками, по щелчку — короткий список */
+.vib-how { margin: 6px 12px 0; font-size: var(--fs-s); color: var(--text-2); line-height: 1.45; }
+.vib-how summary { cursor: pointer; width: fit-content; }
+.vib-how summary:hover { color: var(--text); }
+.vib-how ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* Вывод по записи словами — первым, над таблицей итогов */
+.vib-verdict { padding: 8px 12px 6px; display: grid; gap: 3px; }
+.vib-verdict p { margin: 0; font-size: var(--fs); line-height: 1.35; }
+.vib-verdict .mark { white-space: normal; }
+
+/* Загрузка записей: кнопка в шапке списка, файлы можно перетащить на список */
+.vib-drop.over { outline: 2px dashed var(--accent-fill); outline-offset: -3px; background: var(--rel); }
+.vib-upload-error { margin: 0; padding: 6px 10px; font-size: var(--fs-s); border-bottom: 1px solid var(--line-soft); }
+.vib-none { display: grid; justify-items: start; gap: 8px; }
+.vib-none p { margin: 0; }

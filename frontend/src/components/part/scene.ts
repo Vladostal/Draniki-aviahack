@@ -19,25 +19,27 @@ export interface Palette {
   blocked: string;
   tool: string;
   holder: string;
+  /** Оси системы баз: X, Y, Z. */
+  axes: [string, string, string];
 }
 
-/**
- * Цвета текущей темы из CSS-переменных страницы. Шкала нейтральных в тёмной теме перевёрнута
- * (800 — светлый), поэтому металл берётся с светлого конца шкалы, рёбра — с тёмного в обеих темах.
- */
+/** Цвета текущей темы из CSS-переменных страницы (styles/tokens.css). */
 export function readPalette(root: HTMLElement = document.documentElement): Palette {
   const css = getComputedStyle(root);
   const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
-  const dark = css.colorScheme.includes('dark');
   return {
-    metal: dark ? v('--color-neutral-800', '#d6cdc0') : v('--color-neutral-300', '#dcd3c4'),
-    edge: dark ? v('--color-neutral-400', '#524940') : v('--color-neutral-700', '#645c50'),
-    active: v('--color-accent-600', '#e08a52'),
-    blocked: v('--color-danger', '#ff8a7a'),
-    tool: v('--color-accent-2-700', '#b8c89e'),
-    holder: dark ? v('--color-neutral-500', '#6f665b') : v('--color-neutral-600', '#82796a'),
+    metal: v('--metal', '#c3c9d1'),
+    edge: v('--edge', '#353c45'),
+    active: v('--accent-fill', '#0b8fd6'),
+    blocked: v('--bad', '#c22525'),
+    tool: v('--tool', '#5b6672'),
+    holder: v('--holder', '#8a929d'),
+    axes: [v('--axis-x', '#c9302c'), v('--axis-y', '#2f8f3a'), v('--axis-z', '#2c62c9')],
   };
 }
+
+/** Стандартные виды: направление от центра детали к камере и «верх» камеры. */
+export type ViewName = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right';
 
 /** Как рисовать припуск заготовки (см. PartScene.setPose). */
 export type StockLook = 'solid' | 'ghost' | 'blocked';
@@ -45,6 +47,8 @@ export type StockLook = 'solid' | 'ghost' | 'blocked';
 /** Как показать состояние детали (см. PartScene.setPose). */
 export interface PoseLook {
   blocked?: ReadonlySet<string>;
+  /** Элементы, выбранные в окне: подсвечиваются акцентом, снятый объём показывается полупрозрачным. */
+  highlight?: ReadonlySet<string>;
   stock?: StockLook;
   halted?: boolean;
   offset?: [number, number, number];
@@ -57,6 +61,17 @@ const HOME_DIR = new THREE.Vector3(0.95, -1.45, 1.05).normalize();
 /** Поле вокруг описанной сферы заготовки: меньше 1 — плоская деталь крупнее; в худшем повороте край чуть подходит к рамке. */
 const FRAME_MARGIN = 0.92;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const VIEWS: Record<ViewName, { dir: [number, number, number]; up: [number, number, number] }> = {
+  iso: { dir: [HOME_DIR.x, HOME_DIR.y, HOME_DIR.z], up: [0, 0, 1] },
+  top: { dir: [0, 0, 1], up: [0, 1, 0] },
+  bottom: { dir: [0, 0, -1], up: [0, 1, 0] },
+  front: { dir: [0, -1, 0], up: [0, 0, 1] },
+  back: { dir: [0, 1, 0], up: [0, 0, 1] },
+  left: { dir: [-1, 0, 0], up: [0, 0, 1] },
+  right: { dir: [1, 0, 0], up: [0, 0, 1] },
+};
+/** Запас при выборе элемента щелчком, мм: точка на стенке или дне полости лежит на границе её габарита. */
+const PICK_EPS = 0.15;
 
 const EDGE_ANGLE = 28;
 
@@ -125,6 +140,11 @@ export class PartScene {
   private readonly onPointerDown = () => this.controls.handleResize();
   private autoRotate = false;
   private lastFrame = 0;
+  private readonly partMesh: THREE.Mesh;
+  private readonly axisLines: THREE.Line[] = [];
+  /** Плоскость выбранной базы (A, B или C): полупрозрачный прямоугольник по габариту детали. */
+  private readonly datumPlane: THREE.Mesh;
+  private readonly raycaster = new THREE.Raycaster();
 
   constructor(canvas: HTMLCanvasElement, model: PartModel, palette: Palette) {
     this.model = model;
@@ -178,7 +198,25 @@ export class PartScene {
     this.metal = solidMaterial(palette.metal);
     this.stock = solidMaterial(palette.metal);
     this.edges = new THREE.LineBasicMaterial({ color: palette.edge });
-    this.root.add(solid(geometryOf(model.part), this.metal, this.edges));
+    this.partMesh = solid(geometryOf(model.part), this.metal, this.edges);
+    this.root.add(this.partMesh);
+
+    // Оси системы баз из её нуля: X, Y, Z цветами темы; длина — доля наибольшего габарита
+    const axisLength = Math.max(bbox.x, bbox.y, bbox.z) * 0.32;
+    const ends: [number, number, number][] = [[axisLength, 0, 0], [0, axisLength, 0], [0, 0, axisLength]];
+    ends.forEach((end, i) => {
+      const geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...end)]);
+      const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: palette.axes[i], depthTest: false }));
+      line.renderOrder = 2;
+      this.axisLines.push(line);
+      this.root.add(line);
+    });
+    this.datumPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: palette.active, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    this.datumPlane.visible = false;
+    this.root.add(this.datumPlane);
 
     for (const f of model.features) {
       if (!f.mesh) continue;
@@ -247,9 +285,73 @@ export class PartScene {
     this.home();
   }
 
+  /** Стандартный вид: сверху, спереди, справа… или изометрия; деталь целиком в кадре. */
+  setView(name: ViewName): void {
+    const view = VIEWS[name];
+    const distance = this.fitDistance();
+    this.touched = true;
+    this.camera.up.set(...view.up);
+    this.camera.position.copy(this.center).addScaledVector(new THREE.Vector3(...view.dir).normalize(), distance);
+    this.controls.target.copy(this.center);
+    this.camera.lookAt(this.center);
+    this.controls.update();
+  }
+
+  /** Плоскость базы: ось и координата («z», 0) или null — скрыть. */
+  setDatum(plane: { axis: Axis; at: number } | null): void {
+    this.datumPlane.visible = Boolean(plane);
+    if (!plane) return;
+    const b = this.model.bbox;
+    const pad = 1.12;
+    this.datumPlane.rotation.set(0, 0, 0);
+    if (plane.axis === 'z') {
+      this.datumPlane.scale.set(b.x * pad, b.y * pad, 1);
+      this.datumPlane.position.set(b.x / 2, b.y / 2, plane.at);
+    } else if (plane.axis === 'x') {
+      this.datumPlane.rotation.y = Math.PI / 2;
+      this.datumPlane.scale.set(b.z * pad, b.y * pad, 1);
+      this.datumPlane.position.set(plane.at, b.y / 2, b.z / 2);
+    } else {
+      this.datumPlane.rotation.x = Math.PI / 2;
+      this.datumPlane.scale.set(b.x * pad, b.z * pad, 1);
+      this.datumPlane.position.set(b.x / 2, plane.at, b.z / 2);
+    }
+  }
+
+  /**
+   * Элемент под курсором: clientX/clientY — координаты щелчка в окне. Луч ищет точку на детали;
+   * выбран элемент, в габарите полости которого лежит эта точка (из вложенных — наименьший).
+   * Луч прошёл сквозь деталь, не задев её (сквозное отверстие) — ближайшая к камере полость на луче.
+   */
+  pick(clientX: number, clientY: number): string | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const point = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(point, this.camera);
+    const hit = this.raycaster.intersectObject(this.partMesh, false)[0]?.point ?? null;
+    let best: { fid: string; score: number } | null = null;
+    const entry = new THREE.Vector3();
+    for (const f of this.model.features) {
+      const box = new THREE.Box3(new THREE.Vector3(...f.bounds.lower), new THREE.Vector3(...f.bounds.upper)).expandByScalar(PICK_EPS);
+      let score: number;
+      if (hit) {
+        if (!box.containsPoint(hit)) continue;
+        const size = box.getSize(new THREE.Vector3());
+        score = size.x * size.y * size.z;
+      } else {
+        if (!this.raycaster.ray.intersectBox(box, entry)) continue;
+        score = entry.distanceTo(this.raycaster.ray.origin);
+      }
+      if (!best || score < best.score) best = { fid: f.fid, score };
+    }
+    return best?.fid ?? null;
+  }
+
   /** Новые цвета темы. */
   setPalette(palette: Palette): void {
     this.palette = palette;
+    this.axisLines.forEach((line, i) => (line.material as THREE.LineBasicMaterial).color.set(palette.axes[i]));
+    (this.datumPlane.material as THREE.MeshBasicMaterial).color.set(palette.active);
     this.metal.color.set(palette.metal);
     this.stock.color.set(palette.metal);
     this.edges.color.set(palette.edge);
@@ -265,8 +367,8 @@ export class PartScene {
    * offset — сдвиг всей детали (перемещение между рабочими местами).
    */
   setPose(pose: Pose, tool: ToolPose | null, look: PoseLook = {}): void {
-    const { blocked = new Set<string>(), stock = 'solid', halted = false, offset = [0, 0, 0] } = look;
-    const active = new Set(pose.active);
+    const { blocked = new Set<string>(), stock = 'solid', halted = false, offset = [0, 0, 0], highlight } = look;
+    const active = new Set(highlight ? [...pose.active, ...highlight] : pose.active);
     const accent = new THREE.Color(this.palette.active);
     const danger = new THREE.Color(this.palette.blocked);
     // Остановленный маршрут: металл всей детали подкрашен цветом ошибки
@@ -294,6 +396,27 @@ export class PartScene {
       body.mesh.children.forEach((child) => { child.visible = !ghost; });
       const color = blocked.has(fid) && !halted ? danger : active.has(fid) ? accent : base;
       body.material.color.copy(base).lerp(color, color === base ? 0 : ghost ? 1 : 0.75);
+      // Элемент, выбранный в навигаторе или таблице: весь его объём ярко поверх детали (без проверки глубины),
+      // чтобы отверстие или карман внутри металла было видно с любого ракурса
+      const picked = Boolean(highlight?.has(fid));
+      if (body.material.depthTest === picked) {
+        body.material.depthTest = !picked;
+        body.material.needsUpdate = true;
+      }
+      body.mesh.renderOrder = picked ? 5 : 0;
+      if (picked) {
+        body.mesh.visible = true;
+        body.mesh.scale.set(1, 1, 1);
+        body.mesh.position.set(0, 0, 0);
+        if (!body.material.transparent) {
+          body.material.transparent = true;
+          body.material.depthWrite = false;
+          body.material.needsUpdate = true;
+        }
+        body.material.opacity = 0.7;
+        body.material.color.copy(accent);
+        body.mesh.children.forEach((child) => { child.visible = false; });
+      }
     }
     const see = stock !== 'solid' && !halted;
     if (this.stock.transparent !== see) {
@@ -361,6 +484,10 @@ export class PartScene {
     this.controls.handleResize();
     // Пока вид не меняли — подгоняем кадр под новый размер холста
     if (!this.touched) this.home();
+    // Смена размера очищает холст, а наблюдатель размера срабатывает после кадра отрисовки:
+    // без рисования здесь модель пропадает на всё время, пока тянут рамку панели
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
   }
 
   render(): void {

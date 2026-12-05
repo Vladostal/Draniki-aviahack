@@ -10,4 +10,6 @@
 uv run python -m vibro.disco_dat "data/vibro/MAHO-500-(09-6)- средний износ.dat"
 ```
 
-Формат и первые числа по каждому файлу описаны в [docs/DISCO_DAT_format.md](../../docs/DISCO_DAT_format.md).
+Записи от эксперта 05.12 (фрезы Ø20 и Ø40, `03.dat`, `04.dat`) кладём в подпапку `2026-12-05_эксперт/`. Интерфейс (вкладка «Вибрации») и `python -m cncplan.vibro.analysis` видят все `.dat` в этой папке и вложенных.
+
+Формат, коды дискретизации и расчёт виброскорости по каждому файлу описаны в [docs/DISCO_DAT_format.md](../../docs/DISCO_DAT_format.md).

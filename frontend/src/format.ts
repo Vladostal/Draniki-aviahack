@@ -3,7 +3,7 @@
 // Перенесено из варианта clay (static/v/clay/app.js).
 
 import type {
-  AgentId, Candidate, Diff, DocItem, JobEvent, Kit, OpStatus, RiskLevel, RouteOp, RouteSummary, RunListItem, RunStatus,
+  AgentId, Candidate, Diff, DocItem, Kit, OpStatus, RiskLevel, RouteOp, RouteSummary, RunListItem, RunStatus,
   RunSummary, Severity, Verdict,
 } from './types';
 
@@ -18,25 +18,10 @@ export type PillTone = '' | 'sage' | 'clay' | 'ok' | 'bad' | 'warn' | 'synth' | 
 /** Подпись и оттенок пилюли. */
 export type Labeled = readonly [text: string, tone: PillTone];
 
-/** Агент на орбите: угол в градусах (0 — справа, по часовой), сторона подписи. */
-export interface AgentInfo {
-  id: AgentId;
-  name: string;
-  angle: number;
-  side: 'top' | 'bottom';
-}
-
-export const AGENTS: readonly AgentInfo[] = [
-  { id: 'A1', name: 'Нормативы', angle: -150, side: 'top' },
-  { id: 'A2', name: 'Геометрия', angle: -90, side: 'top' },
-  { id: 'A6', name: 'Риск ML', angle: -30, side: 'top' },
-  { id: 'A3', name: 'Маршрут', angle: 150, side: 'bottom' },
-  { id: 'A4', name: 'Переходы', angle: 90, side: 'bottom' },
-  { id: 'A5', name: 'Документы', angle: 30, side: 'bottom' },
-];
-
-/** Радиус орбиты агентов в единицах viewBox 600. */
-export const ORBIT_R = 216;
+/** Имена шести агентов по коду. */
+const AGENT_NAMES: Readonly<Record<AgentId, string>> = {
+  A1: 'Нормативы', A2: 'Геометрия', A6: 'Риск ML', A3: 'Маршрут', A4: 'Переходы', A5: 'Документы',
+};
 
 export const LEVEL_RU: Record<RiskLevel, string> = {
   low: 'низкий', medium: 'средний', high: 'высокий', unknown: 'нет оценки',
@@ -127,7 +112,7 @@ export function reasonRu(code: string | null | undefined): string | null {
 
 /** Имя агента по коду («A3» → «Маршрут»); неизвестный код — как есть. */
 export function agentName(id: string | null | undefined): string {
-  return AGENTS.find((a) => a.id === id)?.name ?? id ?? '';
+  return (id && AGENT_NAMES[id as AgentId]) || (id ?? '');
 }
 
 /** Подпись и оттенок по словарю; неизвестное значение — как есть с оттенком fallback. */
@@ -414,6 +399,12 @@ export function uniqueDocs(run: Pick<RunSummary, 'docs'>): DocItem[] {
   return (run.docs || []).filter((d) => (seen.has(d.url) ? false : (seen.add(d.url), true)));
 }
 
+/** HTML-копия комплекта: из неё окно берёт содержание карт (браузер не показывает .docx). */
+export const isHtmlDoc = (d: Pick<DocItem, 'name'>): boolean => /\.html?$/i.test(d.name);
+
+/** Документы для списков окна: файлы карт и сводок без служебной HTML-копии комплекта. */
+export const cardDocs = (run: Pick<RunSummary, 'docs'>): DocItem[] => uniqueDocs(run).filter((d) => !isHtmlDoc(d));
+
 /** Карта-заглушка заблокированной операции (docs_summary: kind «ОК-заглушка», файл «…_ЗАБЛОКИРОВАНО»). */
 export const isBlockedDoc = (d: Pick<DocItem, 'kind' | 'name'>): boolean =>
   d.kind === 'ОК-заглушка' || /ЗАБЛОКИРОВАН/i.test(d.name || '');
@@ -422,6 +413,8 @@ export const isBlockedDoc = (d: Pick<DocItem, 'kind' | 'name'>): boolean =>
 export function docLabel(d: DocItem): string {
   // Карта эскизов (КЭ) ссылается на свою ОК через card_id: подписываем её как «КЭ к ОК-070», а не дублем ОК
   if (d.kind === 'КЭ') return d.card_id ? `КЭ к ${d.card_id}` : 'Карта эскизов';
+  // Один HTML-файл со всеми картами — комплект ТД (вкладка и строка навигатора)
+  if (/\.html?$/i.test(d.name)) return 'Комплект ТД';
   if (d.card_id) return isBlockedDoc(d) ? `${d.card_id} заблокирована` : d.card_id;
   if (d.kind === 'A07_02') return 'Прогноз A07_02';
   return d.kind || d.name;
@@ -504,141 +497,8 @@ export function routeLanes(run: Pick<RunSummary, 'route' | 'machines' | 'diff'>)
   return lanes;
 }
 
-/* ---------- Агенты: состояния по событиям ---------- */
-
-/** Состояние агента на орбите. */
-export type AgentStatus = 'idle' | 'running' | 'done' | 'cached' | 'failed' | 'replan' | 'stopped';
-
-export interface AgentState {
-  st: AgentStatus;
-  /** Наибольшая итерация A3/A4 (0 — не было). */
-  iter: number;
-  /** Время старта и завершения по событиям, мс эпохи. */
-  t0?: number | null;
-  t1?: number | null;
-  /** Вид завершающего события (output, recomputed, external). */
-  kind?: string;
-  /** Длительность из карточки прогона, с. */
-  sec?: number | null;
-  /** Агент пересчитан без замера времени. */
-  recomputed?: boolean;
-}
-
-/** Состояния шести агентов и петля A3 ⇄ A4 (была ли переработка маршрута). */
-export interface AgentStates {
-  st: Record<AgentId, AgentState>;
-  loop: boolean;
-}
-
-/** Итерации A3/A4, запомненные по живому прогону. */
-export type Iterations = Partial<Record<'A3' | 'A4', number>>;
-
-const FINISHED = new Set(['output', 'recomputed', 'external']);
-
-/** Состояния агентов по событиям events.jsonl (живой прогресс /api/jobs). */
-export function statesFromEvents(events: readonly JobEvent[] | null | undefined): AgentStates {
-  const st = Object.fromEntries(
-    AGENTS.map((a) => [a.id, { st: 'idle', iter: 0, t0: null, t1: null } satisfies AgentState]),
-  ) as Record<AgentId, AgentState>;
-  let loop = false;
-  for (const e of events || []) {
-    const s = st[e.agent as AgentId];
-    if (!s) continue;
-    const ts = Date.parse(e.ts);
-    if (e.iteration) s.iter = Math.max(s.iter, e.iteration);
-    if (e.kind === 'started') { s.st = 'running'; s.t0 = ts; s.t1 = null; }
-    else if (FINISHED.has(e.kind)) { s.st = 'done'; s.t1 = ts; s.kind = e.kind; }
-    else if (e.kind === 'cache_hit') { s.st = 'cached'; s.t1 = ts; }
-    else if (e.kind === 'failed') { s.st = 'failed'; s.t1 = ts; }
-    else if (e.kind === 'replan') { s.st = 'replan'; loop = true; }
-  }
-  if (st.A3.iter > 1 || st.A4.iter > 1) loop = true;
-  return { st, loop };
-}
-
-/** Состояния агентов готового прогона (из run.agents); iterations — из живого прогона, если был. */
-export function statesFromRun(run: Pick<RunSummary, 'agents'>, iterations: Iterations = {}): AgentStates {
-  const st = {} as Record<AgentId, AgentState>;
-  for (const a of AGENTS) {
-    const row = (run.agents || []).find((x) => x.agent === a.id);
-    if (!row) { st[a.id] = { st: 'idle', iter: 0 }; continue; }
-    const cached = (row.mode || '').startsWith('из базового');
-    st[a.id] = {
-      st: cached ? 'cached' : 'done', iter: iterations[a.id as 'A3' | 'A4'] || 0, sec: row.seconds,
-      recomputed: row.mode === 'пересчёт' && row.seconds == null,
-    };
-  }
-  return { st, loop: (iterations.A3 || 0) > 1 || (iterations.A4 || 0) > 1 };
-}
-
-/** Короткое состояние агента для экранного диктора; null — не объявлять. */
-export function agentWord(s: AgentState): string | null {
-  if (s.st === 'running') return s.iter > 1 ? `итерация ${s.iter}` : 'считает';
-  const words: Partial<Record<AgentStatus, string>> = {
-    done: 'готово', cached: 'из кэша', failed: 'ошибка', replan: 'вернул в A3', stopped: 'остановлен',
-  };
-  return words[s.st] ?? null;
-}
-
-/** Подпись под именем агента на орбите: «ожидает», «считает», «0,21 с»… */
-export function agentSub(s: AgentState): string {
-  switch (s.st) {
-    case 'running': return s.iter > 1 ? `итерация ${s.iter}` : 'считает';
-    case 'stopped': return 'остановлен';
-    case 'cached': return 'из кэша';
-    case 'failed': return 'ошибка';
-    case 'replan': return 'вернул в A3';
-    case 'done': {
-      const sec = s.sec ?? (s.t0 && s.t1 ? (s.t1 - s.t0) / 1000 : null);
-      if (s.recomputed) return 'пересчитан';
-      return sec == null ? 'готово' : `${seconds(sec)} с`;
-    }
-    default: return 'ожидает';
-  }
-}
-
-/** Последние объявленные слова агентов (для aria-live). */
-export type AnnouncedWords = Partial<Record<AgentId, string | null>>;
-
-/**
- * Что объявить диктору: агенты, чьё слово изменилось с прошлого раза.
- * Возвращает текст (или null) и новые запомненные слова.
- */
-export function announceAgents(states: AgentStates, previous: AnnouncedWords): { text: string | null; words: AnnouncedWords } {
-  const said: string[] = [];
-  const words: AnnouncedWords = {};
-  for (const a of AGENTS) {
-    const word = agentWord(states.st[a.id]);
-    if (word && previous[a.id] !== word) said.push(`${a.id} ${a.name}: ${word}`);
-    words[a.id] = word;
-  }
-  return { text: said.length ? said.join('. ') : null, words };
-}
-
-/* ---------- Сцена: фреза и орбита ---------- */
-
-/** Состояние сцены (атрибут data-state секции .stage). */
+/** Состояние расчёта для сводки прогона (атрибут data-state секции #hero). */
 export type StageState = 'loading' | 'empty' | 'running' | 'done' | 'failed';
-
-/** Подпись под таймером в центре фрезы. */
-export function hubLabel(stage: StageState, isRerun: boolean): string {
-  if (stage === 'running') return 'идёт расчёт';
-  if (stage === 'failed') return 'ошибка';
-  if (stage === 'done' && isRerun) return 'перезапуск';
-  return 'прогон';
-}
-
-/** Точка на окружности радиуса r под углом deg (0 — справа, по часовой) вокруг (cx, cy). */
-export function polar(r: number, deg: number, cx = 300, cy = 300): [number, number] {
-  const a = (deg * Math.PI) / 180;
-  return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
-}
-
-/** Положение агента на орбите в процентах стороны квадрата 600×600 (для CSS --x/--y). */
-export function agentPosition(angle: number): { x: string; y: string } {
-  const [x, y] = polar(ORBIT_R, angle);
-  return { x: `${((x / 600) * 100).toFixed(2)}%`, y: `${((y / 600) * 100).toFixed(2)}%` };
-}
 
 /* ---------- Условия перезапуска: черновик изменений ---------- */
 

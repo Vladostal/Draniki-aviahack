@@ -109,7 +109,7 @@ export function UploadKit({ open, api, onClose, onUploaded }: UploadKitProps) {
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}
       >
         <p>Перетащите файлы сюда</p>
-        <button type="button" className="btn-mid up-pick" onClick={() => inputRef.current?.click()}>Выбрать файлы</button>
+        <button type="button" className="btn up-pick" onClick={() => inputRef.current?.click()}>Выбрать файлы</button>
         <input
           ref={inputRef} type="file" multiple hidden accept=".step,.stp,.csv,.docx" data-testid="upload-input"
           onChange={(e) => { if (e.target.files) void add(e.target.files); e.target.value = ''; }}
@@ -164,8 +164,8 @@ export function UploadKit({ open, api, onClose, onUploaded }: UploadKitProps) {
 
       <div className="up-foot">
         <p className={`up-status${ready ? ' ok' : ''}`} data-testid="upload-status">{status}</p>
-        <button type="button" className="up-cancel" onClick={onClose}>Отмена</button>
-        <button type="button" className="btn-mid" data-testid="upload-send" disabled={!ready} onClick={() => { void send(); }}>
+        <button type="button" className="btn up-cancel" onClick={onClose}>Отмена</button>
+        <button type="button" className="btn primary" data-testid="upload-send" disabled={!ready} onClick={() => { void send(); }}>
           <Icon name="play" />
           {sending ? 'Загрузка…' : 'Загрузить и рассчитать'}
         </button>

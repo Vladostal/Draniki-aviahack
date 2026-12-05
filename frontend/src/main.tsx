@@ -1,4 +1,4 @@
-// Точка входа: шрифты офлайн (@fontsource), токены Pitch Kit, тема Т1, общие стили и приложение.
+// Точка входа: шрифты офлайн (@fontsource), токены двух тем, стили окна и приложение.
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -6,16 +6,13 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource/golos-text/400.css';
 import '@fontsource/golos-text/500.css';
 import '@fontsource/golos-text/600.css';
-import '@fontsource/golos-text/700.css';
+import '@fontsource/ibm-plex-mono/cyrillic-400.css';
+import '@fontsource/ibm-plex-mono/cyrillic-500.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
 
-import './styles/pitchkit/colors.css';
-import './styles/pitchkit/palettes.css';
-import './styles/pitchkit/typography.css';
-import './styles/pitchkit/spacing.css';
-import './styles/pitchkit/motion.css';
-import './styles/pitchkit/bundle.css';
-import './styles/theme-t1.css';
-import './styles/global.css';
+import './styles/tokens.css';
+import './styles/app.css';
 
 import App from './App';
 

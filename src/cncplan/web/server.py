@@ -5,11 +5,16 @@
   GET  /v/<name>/…, /static/…      → файлы из static/ (без выхода за её пределы)
   GET  /api/kits, /api/runs, /api/runs/<id>, /api/runs/<id>/compare/<other>, /api/jobs/<job_id>
   GET  /api/kits/<id>/model, /api/runs/<id>/model → 3D-модель детали из STEP (model3d.py)
+  GET  /api/runs/<id>/engineering  → инженерные данные прогона: элементы, требования, переходы, режимы, источники (engineering.py)
+  GET  /api/runs/<id>/telemetry    → показания A08 и события A09 не позже момента прогноза; ?days=N — последние N суток
   POST /api/kits                   → 201 загруженный комплект (uploads.py): {"files": [{"name", "content" (base64)}]}
   GET  /api/templates, /api/templates/<имя> → шаблоны CSV для оператора (пример детали и справочники цеха)
+  GET  /api/vibro, /api/vibro/<id>  → записи вибраций data/vibro и их расчёт: виброскорость, СКЗ, пики, пик-фактор
+  POST /api/vibro                  → 201 загруженная запись .dat: {"name", "content" (base64)} → data/vibro/загружено
   POST /api/assistant              → ответ помощника технолога по данным прогона: {"run", "messages": [{role, content}]}
   POST /api/run, /api/rerun        → 202 {"job_id"}
   GET  /runs/<id>/out/…, diff.md, diff.json → документы прогона
+  GET  /runs/<id>/out/Комплект_ТД.docx → все карты прогона одним .docx (kit_docx.py, собирается по запросу)
 
 Защита от чужих страниц в браузере: заголовок Host — только localhost, IP-адрес или адрес,
 на котором поднят сервер (против DNS rebinding); POST — только с Content-Type: application/json
@@ -27,12 +32,15 @@ from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from cncplan.io.kit_loader import participant_path
 from cncplan.orchestrator.diff import diff_runs
 
+from .engineering import engineering, telemetry
 from .jobs import JobConflict, JobManager
+from .kit_docx import KIT_NAME
+from .kit_docx import build as build_kit_docx
 from .summary import KITS_SUBDIR, RUN_ID, list_kits, list_runs, run_summary
 from .uploads import REQUIRED, TITLES, UploadError, save_kit, templates
 
@@ -44,6 +52,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # Наибольший размер тела POST-запроса; у загрузки комплекта (файлы в base64) — больше.
 MAX_BODY = 64 * 1024
 MAX_UPLOAD_BODY = 60 * 1024 * 1024
+# Запись осциллографа — до ~70 МБ (04.dat — 62,5 МБ), в base64 на треть больше
+MAX_VIBRO_BODY = 120 * 1024 * 1024
 # Помощник технолога: число реплик диалога в запросе и длина одной реплики.
 MAX_ASSISTANT_MESSAGES = 20
 MAX_ASSISTANT_TEXT = 4000
@@ -160,7 +170,7 @@ class WebServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address: tuple[str, int], runs_root: Path, data_dir: Path | None = None,
-                 static_dir: Path = STATIC_DIR, repo_root: Path = REPO_ROOT) -> None:
+                 static_dir: Path = STATIC_DIR, repo_root: Path = REPO_ROOT, vibro_dir: Path | None = None) -> None:
         """runs_root — папка прогонов; data_dir — папка с комплектами участников."""
         self.runs_root = runs_root.resolve()
         self.runs_root.mkdir(parents=True, exist_ok=True)
@@ -170,6 +180,9 @@ class WebServer(ThreadingHTTPServer):
         self.bind_host = str(address[0]).strip("[]").lower()
         self.jobs = JobManager(self.runs_root, repo_root)
         self.uploads = self.runs_root / UPLOADS_SUBDIR
+        # Записи осциллографа (data/vibro, в git их нет) и кэш их расчёта рядом с прогонами
+        self.vibro_dir = (vibro_dir or repo_root / "data" / "vibro").resolve()
+        self.vibro_cache = self.runs_root / "vibro"
         super().__init__(address, Handler)
 
     def kits(self) -> list[dict]:
@@ -347,6 +360,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(run_summary(server.run_dir(parts[1])))
         elif len(parts) == 3 and parts[0] in {"kits", "runs"} and parts[2] == "model":
             self.send_model(parts[0], parts[1])
+        elif len(parts) == 3 and parts[0] == "runs" and parts[2] == "engineering":
+            self.send_json(engineering(server.run_dir(parts[1])))
+        elif len(parts) == 3 and parts[0] == "runs" and parts[2] == "telemetry":
+            self.send_json(telemetry(server.run_dir(parts[1]), self.query_days()))
         elif parts == ["templates"]:
             self.send_json([
                 {"name": name, "kind": kind, "title": TITLES[kind], "required": kind in REQUIRED}
@@ -360,6 +377,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(diff_runs(before, after))
             except (OSError, ValueError) as error:
                 raise ApiError(400, f"Сравнить прогоны не удалось: {error}") from None
+        elif parts == ["vibro"]:
+            from cncplan.vibro.analysis import list_records
+
+            self.send_json(list_records(server.vibro_dir))
+        elif len(parts) == 2 and parts[0] == "vibro":
+            self.send_vibro(parts[1])
         elif len(parts) == 2 and parts[0] == "jobs":
             status = server.jobs.status(parts[1])
             if status is None:
@@ -367,6 +390,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(status)
         else:
             raise ApiError(404, "Метод API не найден")
+
+    def query_days(self) -> float | None:
+        """Параметр ?days=N запроса телеметрии: положительное число суток или None (вся история)."""
+        raw = (parse_qs(urlsplit(self.path).query).get("days") or [""])[0]
+        if not raw:
+            return None
+        try:
+            days = float(raw)
+        except ValueError:
+            raise ApiError(400, f"days: ожидается число суток, получено {raw!r}") from None
+        if not 0 < days <= 3660:
+            raise ApiError(400, "days: число суток должно быть больше 0")
+        return days
 
     def send_model(self, scope: str, key: str) -> None:
         """3D-модель детали: по комплекту (до расчёта) или по прогону (с шагами маршрута)."""
@@ -378,6 +414,19 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError) as error:
             raise ApiError(400, f"3D-модель не построена: {error}") from None
         self.send_json(model)
+
+    def send_vibro(self, record: str) -> None:
+        """Расчёт вибрационной записи: виброскорость, СКЗ и пики по окнам, пик-фактор, зона (кэш на диске)."""
+        from cncplan.vibro.analysis import analyze_cached, find_record
+
+        try:
+            path = find_record(self.server.vibro_dir, record)
+        except KeyError:
+            raise ApiError(404, f"Запись {record} не найдена") from None
+        try:
+            self.send_json(analyze_cached(path, self.server.vibro_cache))
+        except (OSError, ValueError) as error:
+            raise ApiError(400, f"Запись не рассчитана: {error}") from None
 
     def send_template(self, name: str) -> None:
         """Шаблон CSV для оператора — файлом для сохранения."""
@@ -396,11 +445,11 @@ class Handler(BaseHTTPRequestHandler):
         run_dir = self.server.run_dir(run)
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages or len(messages) > MAX_ASSISTANT_MESSAGES:
-            raise ApiError(400, f"messages — список реплик (1…{MAX_ASSISTANT_MESSAGES})")
+            raise ApiError(400, f"messages: список реплик (1…{MAX_ASSISTANT_MESSAGES})")
         clean = []
         for item in messages:
             if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"} or not isinstance(item.get("content"), str):
-                raise ApiError(400, "Реплика — объект {role: user|assistant, content: текст}")
+                raise ApiError(400, "Реплика: объект {role: user|assistant, content: текст}")
             clean.append({"role": item["role"], "content": item["content"][:MAX_ASSISTANT_TEXT]})
         # Помощник и его зависимости (anthropic, python-docx, reportlab) грузятся при первом вопросе
         from cncplan.assistant.agent import answer
@@ -414,12 +463,12 @@ class Handler(BaseHTTPRequestHandler):
         """POST /api/kits: файлы в base64 → проверенная папка комплекта → запись для списка комплектов."""
         files = body.get("files")
         if not isinstance(files, list) or not files:
-            raise ApiError(400, "Пришлите файлы комплекта: files — список {name, content}")
+            raise ApiError(400, "Пришлите файлы комплекта: files: список {name, content}")
         decoded = []
         for item in files:
             name, content = (item.get("name"), item.get("content")) if isinstance(item, dict) else (None, None)
             if not isinstance(name, str) or not isinstance(content, str):
-                raise ApiError(400, "Каждый файл — объект {name, content} с содержимым в base64")
+                raise ApiError(400, "Каждый файл: объект {name, content} с содержимым в base64")
             try:
                 decoded.append((Path(name).name, base64.b64decode(content, validate=True)))
             except (binascii.Error, ValueError):
@@ -429,6 +478,24 @@ class Handler(BaseHTTPRequestHandler):
         except UploadError as error:
             raise ApiError(400, str(error)) from None
         return next(kit for kit in self.server.kits() if Path(kit["path"]) == folder.resolve())
+
+    def upload_vibro(self, body: dict) -> dict:
+        """POST /api/vibro: запись .dat в base64 → data/vibro/загружено → запись для списка вибраций."""
+        from cncplan.vibro.analysis import list_records, record_id, save_record
+
+        name, content = body.get("name"), body.get("content")
+        if not isinstance(name, str) or not isinstance(content, str):
+            raise ApiError(400, "Пришлите запись: {name, content} с содержимым файла в base64")
+        try:
+            data = base64.b64decode(content, validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError(400, f"{name}: содержимое не в base64") from None
+        try:
+            path = save_record(self.server.vibro_dir, name, data)
+        except (OSError, ValueError) as error:
+            raise ApiError(400, str(error)) from None
+        wanted = record_id(self.server.vibro_dir, path)
+        return next(r for r in list_records(self.server.vibro_dir) if r["id"] == wanted)
 
     def send_static(self, segments: list[str]) -> None:
         """Файл из static/; для каталога — его index.html."""
@@ -446,10 +513,50 @@ class Handler(BaseHTTPRequestHandler):
         allowed = (inner[0] == "out" and len(inner) > 1) or inner in (["diff.md"], ["diff.json"])
         if not allowed:
             raise ApiError(404, "Файл не найден")
+        if inner == ["out", KIT_NAME]:
+            self.send_kit_docx(run_dir)
+            return
+        # Комплект в другом формате собирается по запросу; файл, который в прогоне есть (HTML-копия), отдаётся как есть
+        if (len(inner) == 2 and inner[0] == "out" and Path(inner[1]).stem == Path(KIT_NAME).stem
+                and not (run_dir / "out" / inner[1]).is_file()):
+            self.send_kit_converted(run_dir, Path(inner[1]).suffix.lower().lstrip("."))
+            return
         target = contained(run_dir, inner)
         # Документы, переведённые помощником в другой формат (out/export/), — файлом для сохранения
         exported = inner[:2] == ["out", "export"]
         self.send_file(target, attachment=exported or target.suffix.lower() == ".docx")
+
+    def send_kit_docx(self, run_dir: Path) -> None:
+        """Комплект ТД одним .docx вложением: склейка карт out/*.docx в памяти, файлы прогона не меняются."""
+        try:
+            body = build_kit_docx(run_dir / "out")
+        except FileNotFoundError:
+            raise ApiError(404, "В прогоне нет карт .docx") from None
+        fallback = "Komplekt_TD.docx"
+        self.send_bytes(200, body, MIME[".docx"], {
+            "Cache-Control": "no-cache",
+            "Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(KIT_NAME)}",
+        })
+
+    def send_kit_converted(self, run_dir: Path, fmt: str) -> None:
+        """Комплект ТД в другом формате (pdf, md, txt, csv, json): склеенный .docx переводится как документы помощника."""
+        from cncplan.assistant.export import FORMATS, ExportError, convert
+
+        if fmt not in FORMATS or fmt == "docx":
+            raise ApiError(404, f"Формат {fmt} для комплекта не поддерживается (можно: {', '.join(FORMATS)})")
+        try:
+            body = build_kit_docx(run_dir / "out")
+        except FileNotFoundError:
+            raise ApiError(404, "В прогоне нет карт .docx") from None
+        out_dir = run_dir / "out" / "export"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        source = out_dir / KIT_NAME
+        source.write_bytes(body)
+        try:
+            target = convert(source, fmt, out_dir)
+        except ExportError as error:
+            raise ApiError(400, str(error)) from None
+        self.send_file(target, attachment=True)
 
     def read_body(self, limit: int = MAX_BODY) -> dict:
         """Тело POST-запроса как JSON-объект (не больше limit байт)."""
@@ -473,8 +580,12 @@ class Handler(BaseHTTPRequestHandler):
         self.check_host()
         self.check_post_origin()
         path = urlsplit(self.path).path.rstrip("/")
-        body = self.read_body(MAX_UPLOAD_BODY if path == "/api/kits" else MAX_BODY)
+        limits = {"/api/kits": MAX_UPLOAD_BODY, "/api/vibro": MAX_VIBRO_BODY}
+        body = self.read_body(limits.get(path, MAX_BODY))
         server = self.server
+        if path == "/api/vibro":
+            self.send_json(self.upload_vibro(body), HTTPStatus.CREATED)
+            return
         if path == "/api/kits":
             self.send_json(self.upload_kit(body), HTTPStatus.CREATED)
             return
@@ -513,6 +624,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(409, str(error)) from None
 
 
-def make_server(host: str, port: int, runs_root: Path, data_dir: Path | None = None) -> WebServer:
+def make_server(host: str, port: int, runs_root: Path, data_dir: Path | None = None,
+                vibro_dir: Path | None = None) -> WebServer:
     """Создаёт сервер (port=0 — свободный порт); запуск — serve_forever()."""
-    return WebServer((host, port), runs_root, data_dir)
+    return WebServer((host, port), runs_root, data_dir, vibro_dir=vibro_dir)

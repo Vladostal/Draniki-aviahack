@@ -11,6 +11,8 @@
    запросов этого ответа, в вопросе или в описании схемы. Нашлись лишние — модель один раз переписывает ответ;
    снова не сходится — ответ блокируется, оператор видит запросы и строки как есть.
 4. Нет ключа API, нет сети, ошибка API или отказ модели — ответ даёт offline.py по шаблонам.
+5. Модель: Claude (Messages API) или модель сервера МАИ (deepseek, qwen; Chat Completions с теми же инструментами
+   и той же проверкой) — CNCPLAN_ASSISTANT=claude | mai | auto | offline в .env.
 
 Модель — claude-opus-5-5 (CNCPLAN_ASSISTANT_MODEL меняет), effort low: это ответы на вопросы, а не долгие задачи.
 Серверный fallback при отказе по политике включён для моделей, которые его поддерживают (fallbacks="default").
@@ -21,6 +23,7 @@ import os
 import re
 from pathlib import Path
 
+import httpx
 from anthropic import APIConnectionError, APIError, Anthropic
 from dotenv import dotenv_values
 
@@ -125,14 +128,36 @@ VOCABULARY = fact_tokens(SYSTEM + " " + " ".join(tool["description"] for tool in
 LIST_MARKER = re.compile(r"(?m)^\s*(?:\d+[.)]|[-—•*])\s+")
 
 
+def assistant_mode() -> str:
+    """CNCPLAN_ASSISTANT из окружения или .env: auto, claude, mai (сервер МАИ, OpenAI-совместимый) или offline."""
+    local = dotenv_values(".env", interpolate=False)
+    return (os.environ.get("CNCPLAN_ASSISTANT") or local.get("CNCPLAN_ASSISTANT") or "auto").strip().lower()
+
+
 def settings() -> tuple[str | None, str]:
-    """Ключ API и модель помощника из окружения или .env; без ключа или при CNCPLAN_ASSISTANT=offline — шаблоны."""
+    """Ключ Claude и модель помощника; None — Claude не используется (нет ключа, offline или выбран сервер МАИ)."""
     env = read_llm_environment()
     local = dotenv_values(".env", interpolate=False)
     option = lambda name, default: (os.environ.get(name) or local.get(name) or default).strip()  # noqa: E731
     key = env.get("ANTHROPIC_API_KEY") or None
-    mode = option("CNCPLAN_ASSISTANT", "auto").lower()
-    return (None if mode == "offline" else key), option("CNCPLAN_ASSISTANT_MODEL", MODEL)
+    mode = assistant_mode()
+    return (None if mode in {"offline", "mai"} else key), option("CNCPLAN_ASSISTANT_MODEL", MODEL)
+
+
+def mai_settings() -> tuple[str, str, str] | None:
+    """Ключ, адрес и модель сервера МАИ (QWEN_API_KEY, QWEN_BASE_URL, QWEN_MODEL), если помощник работает через него.
+
+    mai — всегда через МАИ; auto — через МАИ, только если нет ключа Claude.
+    """
+    env = read_llm_environment()
+    mode = assistant_mode()
+    if not env.get("QWEN_API_KEY") or mode not in {"mai", "auto"}:
+        return None
+    if mode == "auto" and env.get("ANTHROPIC_API_KEY"):
+        return None
+    from cncplan.llm.provider import QWEN_BASE_URL, QWEN_MODEL
+
+    return env["QWEN_API_KEY"], env.get("QWEN_BASE_URL") or QWEN_BASE_URL, env.get("QWEN_MODEL") or QWEN_MODEL
 
 
 def unverified(text: str, evidence: str) -> list[str]:
@@ -223,6 +248,41 @@ def ask_claude(client: Anthropic, model: str, messages: list[dict], tools: Tools
     return None
 
 
+# Те же инструменты в формате Chat Completions (сервер МАИ: deepseek, qwen)
+MAI_TOOLS = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                 "parameters": t["input_schema"]}} for t in TOOLS]
+
+
+def ask_mai(cfg: tuple[str, str, str], messages: list[dict], tools: Tools) -> str | None:
+    """Цикл модели сервера МАИ с инструментами (Chat Completions); текст ответа или None."""
+    key, base_url, model = cfg
+    with httpx.Client(timeout=90.0, follow_redirects=False) as client:
+        for _ in range(MAX_STEPS):
+            response = client.post(
+                f"{base_url.rstrip('/')}/chat/completions", headers={"Authorization": f"Bearer {key}"},
+                json={"model": model, "max_tokens": 1500, "temperature": 0.1, "tools": MAI_TOOLS,
+                      "messages": [{"role": "system", "content": SYSTEM}, *messages],
+                      "chat_template_kwargs": {"enable_thinking": False}},
+            )
+            response.raise_for_status()
+            choice = response.json()["choices"][0]
+            message = choice["message"]
+            calls = message.get("tool_calls") or []
+            if calls:
+                messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
+                for call in calls:
+                    try:
+                        data = json.loads(call["function"].get("arguments") or "{}")
+                    except ValueError:
+                        data = {}
+                    text, _ = tools.run(call["function"]["name"], data if isinstance(data, dict) else {})
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": text})
+                continue
+            content = (message.get("content") or "").strip()
+            return content or None
+    return None
+
+
 def answer(run_dir: Path, messages: list[dict]) -> dict:
     """Ответ на последнюю реплику оператора по данным прогона run_dir."""
     db = build(run_dir)
@@ -230,30 +290,37 @@ def answer(run_dir: Path, messages: list[dict]) -> dict:
     if not history or history[-1]["role"] != "user":
         return offline.Answer(offline.HELP).as_dict()
     question = history[-1]["content"]
+    mai = mai_settings()
     key, model = settings()
-    if key is None:
+    if key is None and mai is None:
         return offline.answer(run_dir, db, question).as_dict()
 
     tools = Tools(run_dir, db)
     conversation = [*history]
+
+    def checked(ask) -> tuple[str, list[str]]:
+        """Ответ модели и значения, которых нет в данных; лишнее нашлось — одна попытка переписать."""
+        text = ask(conversation)
+        if text is None:
+            raise RuntimeError("нет ответа модели")
+        extra = unverified(text, " ".join([question, run_dir.name, *tools.evidence]))
+        if extra:
+            conversation.append({"role": "user", "content": (
+                "Проверка программы: в ответе есть значения, которых нет в результатах запросов: "
+                + ", ".join(extra) + ". Перепиши ответ, используя только значения из результатов запросов. "
+                "Если нужных данных нет — так и скажи."
+            )})
+            text = ask(conversation) or ""
+            extra = unverified(text, " ".join([question, run_dir.name, *tools.evidence]))
+        return text, extra
+
     try:
-        with Anthropic(api_key=key, timeout=60.0, max_retries=1) as client:
-            text = ask_claude(client, model, conversation, tools)
-            if text is None:
-                raise RuntimeError("нет ответа модели")
-            evidence = " ".join([question, run_dir.name, *tools.evidence])
-            extra = unverified(text, evidence)
-            if extra:
-                # Одна попытка переписать ответ только по данным запросов
-                conversation.append({"role": "user", "content": (
-                    "Проверка программы: в ответе есть значения, которых нет в результатах запросов: "
-                    + ", ".join(extra) + ". Перепиши ответ, используя только значения из результатов запросов. "
-                    "Если нужных данных нет — так и скажи."
-                )})
-                text = ask_claude(client, model, conversation, tools) or ""
-                evidence = " ".join([question, run_dir.name, *tools.evidence])
-                extra = unverified(text, evidence)
-    except (APIConnectionError, APIError, RuntimeError):
+        if mai is not None:
+            text, extra = checked(lambda conv: ask_mai(mai, conv, tools))
+        else:
+            with Anthropic(api_key=key, timeout=60.0, max_retries=1) as client:
+                text, extra = checked(lambda conv: ask_claude(client, model, conv, tools))
+    except (APIConnectionError, APIError, RuntimeError, httpx.HTTPError, KeyError, IndexError, ValueError):
         fallback = offline.answer(run_dir, db, question)
         return fallback.as_dict()
     if extra:

@@ -1,0 +1,43 @@
+/* Вкладка «Изменения»: условия пересчёта, что изменилось, история прогонов — по одному разделу. Общие классы — styles/app.css. */
+
+/* На экране один раздел во всю ширину (переключатель — kit PartSwitch). Вкладка — контейнер: в совсем узкой панели
+   второстепенные столбцы (.wide) скрыты */
+.chg-tab { height: 100%; min-height: 0; container-type: inline-size; }
+.chg-tab .dot.narrow { display: none; }
+@container (max-width: 560px) {
+  .chg-tab .wide { display: none; }
+  .chg-tab .dot.narrow { display: inline-block; }
+  .chg-form .form-row { grid-template-columns: 104px minmax(0, 1fr); }
+}
+/* Форма условий занимает всю ширину без пустого поля справа: слева станки, справа поля и «Пересчитать» */
+.chg-form { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); align-items: start; min-height: 100%; }
+.chg-form > .form { align-self: stretch; border-left: 1px solid var(--line); }
+@container (max-width: 560px) {
+  .chg-form { grid-template-columns: minmax(0, 1fr); }
+  .chg-form > .form { border-left: 0; }
+}
+/* Изменения прогона не сжимаются в ноль: при нехватке места таблица прокручивается */
+.chg-history th:nth-child(4) { min-width: 110px; }
+
+/* Форма условий: таблица станков и поля рядом, в узкой панели — друг под другом */
+.chg-form .grid { border-bottom: 1px solid var(--line); }
+.chg-form .form-row { grid-template-columns: 124px minmax(0, 1fr); }
+.chg-form .field.n { text-align: left; }
+/* Станок, состояние которого отличается от прогона: янтарная отметка слева и фон */
+.chg-form .grid tr.chg-edited td { background: var(--warn-bg); }
+.chg-form .grid tr.chg-edited td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.chg-form .check input:disabled { cursor: default; }
+
+/* Сводка сравнения и части diff с собственными заголовками */
+.chg-summary { grid-template-columns: 150px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.chg-delta { margin-left: 12px; font-family: var(--mono); font-size: 0.94em; }
+.chg-title {
+  margin: 0; padding: 6px 10px 5px; font-size: var(--fs-s); font-weight: 600; color: var(--text-2);
+  background: var(--panel-2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line-soft);
+}
+.chg-block:first-child .chg-title { border-top: 0; }
+/* В части diff шапка таблицы не липнет: частей несколько в одной прокрутке */
+.chg-block .grid th { position: static; }
+
+.chg-from { color: var(--text-2); }
+.chg-cols .link:disabled { color: var(--text-3); cursor: default; text-decoration: none; }
