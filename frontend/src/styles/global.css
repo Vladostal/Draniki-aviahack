@@ -130,3 +130,25 @@ main[data-screen] .screen > .block:not([hidden]) + .block:not([hidden]) { paddin
 main[data-screen] .stage.screen { align-content: center; padding-block: 24px 40px; }
 /* «Изменения»: результат сверху, условия следующего пересчёта сразу под ним, история внизу */
 main[data-screen="changes"] #diff-block:not([hidden]) + #cond-block { padding-top: 8px; }
+
+/* ---------- Телефон: поля уже, крупные числа и заголовки мельче, экраны без растяжки на всю высоту ---------- */
+@media (max-width: 720px) {
+  :root {
+    --gutter: 16px;
+    --orbit: calc(100vw - 32px);
+    --t-display: 48px;
+    --t-title: 32px;
+    --t-number: 26px;
+    --t-body: 17px;
+    --t-note: 16px;
+  }
+  body { font-size: 16px; }
+  html { scroll-padding-top: 120px; }
+  .screen { min-height: 0; }
+  main[data-screen] .block { padding-top: 24px; padding-bottom: 32px; scroll-margin-top: 120px; }
+  main[data-screen] .stage.screen { padding-block: 16px 32px; }
+  .stage { gap: 32px; }
+  .btn-big { min-height: 56px; font-size: 20px; padding: 0 26px 0 22px; }
+  .btn-mid { min-height: 48px; font-size: 18px; padding: 0 18px 0 16px; white-space: nowrap; }
+  .foot { padding-top: 48px; }
+}

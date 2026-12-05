@@ -41,7 +41,13 @@ main[data-screen="route"] #route-block:has(.part-stage) {
 /* Узкое окно: модель над карточкой, экран прокручивается */
 @media (max-width: 860px) {
   main[data-screen="route"] #route-block:has(.part-stage) { height: auto; min-height: 0; }
-  .part-stage { grid-template-columns: 1fr; height: auto; }
+  /* Блок по высоте содержимого: модель сверху, карточка операции под ней, без наложения */
+  #route-block:has(.part-stage) .route-work { flex: none; display: block; min-height: 0; }
+  .part-stage { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; }
   .part-view { height: 380px; }
   .part-play { margin-top: 24px; }
+}
+@media (max-width: 720px) {
+  .part-view { height: 300px; }
+  .part-home { padding: 6px 10px; font-size: 15px; }
 }

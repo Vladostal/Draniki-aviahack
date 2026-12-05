@@ -2,9 +2,17 @@
 // Помощник отвечает только по данным прогона (запросы к его базе на сервере, cncplan/assistant); под каждым
 // ответом — «Откуда данные»: запросы и полученные строки. Документы в другом формате приходят файлами.
 // Диалог свой у каждого прогона: при смене прогона начинается заново.
+// Ширину панели оператор тянет за левый край (мышью или стрелками с клавиатуры), она запоминается в браузере.
+// На телефоне панель — лист снизу во всю ширину.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import type { Api } from '../api';
+import { prefersReducedMotion } from '../agentflow';
+import { ruText } from '../format';
+import { Icon } from '../icons';
 import type { AssistantMessage, AssistantReply, RunSummary } from '../types';
 import './Assistant.css';
 
@@ -25,30 +33,160 @@ interface Turn {
 /** Примеры вопросов в пустом диалоге: щелчок отправляет вопрос. */
 export const SUGGESTIONS = [
   'Почему чистовая операция на этом станке?',
-  'Какие режимы при развёртывании?',
-  'Что заблокировано и что уточнить?',
   'Какой риск отказа у станков?',
+  'Что заблокировано и что уточнить?',
   'Дай маршрутную карту в PDF',
-  'Весь комплект документов в Markdown',
 ];
 
+/** Ширина панели, px: по умолчанию, пределы и шаг стрелками. */
+export const PANEL_W = { initial: 460, min: 360, max: 960, step: 40 } as const;
+const WIDTH_KEY = 'cncplan-assistant-width';
+/** Поле ввода растёт до стольких пикселей, дальше прокручивается. */
+const INPUT_MAX = 168;
+
+/** ResizeObserver, если он есть (в jsdom тестов его нет): иначе пустышка. */
+class ResizeObserverSafe {
+  private ro: ResizeObserver | null;
+  constructor(cb: () => void) { this.ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(cb); }
+  observe(el: Element) { this.ro?.observe(el); }
+  disconnect() { this.ro?.disconnect(); }
+}
+
 const cell = (value: unknown) => (value === null || value === undefined ? '–' : String(value));
+
+/** Ширина в пределах: не уже min и не шире окна без полосы слева. */
+function clampWidth(w: number): number {
+  const room = typeof window === 'undefined' ? PANEL_W.max : Math.max(PANEL_W.min, window.innerWidth - 120);
+  return Math.round(Math.min(Math.max(w, PANEL_W.min), Math.min(PANEL_W.max, room)));
+}
+
+function savedWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(WIDTH_KEY));
+    if (Number.isFinite(v) && v > 0) return clampWidth(v);
+  } catch { /* приватный режим */ }
+  return PANEL_W.initial;
+}
+
+/**
+ * Ответ строками для показа: числа, уровни и даты по-русски (ruText), маркеры списка в начале строки убраны —
+ * строка и так стоит отдельно.
+ */
+export function answerLines(text: string): string[] {
+  return ruText(text)
+    // Момент ISO «2026-11-28T09:00:00+03:00» → «28.11.2026 09:00»
+    .replace(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:[+-]\d{2}:\d{2}|Z)?/g, '$3.$2.$1 $4:$5')
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-–—•*]|\d+[.)])\s+/, '').trim())
+    .filter(Boolean);
+}
+
+/**
+ * Появление ответа по словам: доля показанного текста растёт ~0,6 с. Возвращает, сколько слов видно.
+ * Без движения (prefers-reduced-motion) или для старых реплик — сразу весь текст.
+ */
+function useReveal(words: number, animate: boolean): number {
+  const [shown, setShown] = useState(animate ? 0 : words);
+  useEffect(() => {
+    if (!animate || prefersReducedMotion()) { setShown(words); return; }
+    setShown(0);
+    const step = Math.max(1, Math.ceil(words / 24));
+    const timer = setInterval(() => {
+      setShown((n) => {
+        const next = Math.min(words, n + step);
+        if (next >= words) clearInterval(timer);
+        return next;
+      });
+    }, 26);
+    return () => clearInterval(timer);
+  }, [words, animate]);
+  return shown;
+}
+
+/** Текст ответа помощника: строки, появляются по словам; полный текст — для диктора и поиска. */
+function BotText({ text, animate }: { text: string; animate: boolean }) {
+  const lines = answerLines(text);
+  const words = lines.map((l) => l.split(/(\s+)/));
+  const total = words.reduce((sum, w) => sum + w.length, 0);
+  const shown = useReveal(total, animate);
+  let left = shown;
+  return (
+    <div className="as-text">
+      <span className="sr">{lines.join('\n')}</span>
+      <div aria-hidden="true">
+        {words.map((parts, i) => {
+          const take = Math.max(0, Math.min(parts.length, left));
+          left -= parts.length;
+          return take > 0 ? <p key={i}>{parts.slice(0, take).join('')}</p> : null;
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function Assistant({ api, run }: AssistantProps) {
   const [open, setOpen] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [width, setWidth] = useState(savedWidth);
+  const [dragging, setDragging] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const runId = run?.id ?? '';
 
   // Новый прогон — новый диалог: ответы прошлого прогона к нему не относятся
   useEffect(() => { setTurns([]); }, [runId]);
-  // Новая реплика — видна внизу списка
+  // Новая реплика — видна внизу списка (и пока ответ появляется по словам)
   useEffect(() => {
     const list = listRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
+    if (!list) return;
+    list.scrollTop = list.scrollHeight;
+    const grow = new ResizeObserverSafe(() => { list.scrollTop = list.scrollHeight; });
+    const inner = list.lastElementChild;
+    if (inner) grow.observe(inner);
+    return () => grow.disconnect();
   }, [turns, busy]);
+  // Поле ввода растёт по тексту до INPUT_MAX
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, INPUT_MAX)}px`;
+  }, [draft, open]);
+  // Открыли панель — курсор сразу в поле
+  useEffect(() => { if (open && runId) inputRef.current?.focus(); }, [open, runId]);
+
+  const saveWidth = useCallback((w: number) => {
+    const v = clampWidth(w);
+    setWidth(v);
+    try { localStorage.setItem(WIDTH_KEY, String(v)); } catch { /* приватный режим */ }
+  }, []);
+
+  /** Тянем левый край: ширина = от курсора до правого края окна. */
+  const onGripDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    setDragging(true);
+    const move = (ev: PointerEvent) => setWidth(clampWidth(window.innerWidth - ev.clientX));
+    const up = (ev: PointerEvent) => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      setDragging(false);
+      saveWidth(window.innerWidth - ev.clientX);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  };
+  const onGripKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.key === 'ArrowLeft') { e.preventDefault(); saveWidth(width + PANEL_W.step); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); saveWidth(width - PANEL_W.step); }
+    if (e.key === 'Home') { e.preventDefault(); saveWidth(PANEL_W.initial); }
+  };
 
   const send = async (text: string) => {
     const question = text.trim();
@@ -72,83 +210,122 @@ export function Assistant({ api, run }: AssistantProps) {
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter — отправить, Shift+Enter — новая строка; клавиши экранов (1–4) в поле не перехватываются
+    // Enter — отправить, Shift+Enter — новая строка, Esc — закрыть; клавиши экранов (1–4) в поле не перехватываются
     e.stopPropagation();
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void send(draft);
     }
+    if (e.key === 'Escape') setOpen(false);
   };
 
   if (!open) {
     return (
-      <button type="button" className="btn-mid as-open" data-testid="assistant-open" onClick={() => setOpen(true)}>
-        Помощник
+      <button type="button" className="as-open" data-testid="assistant-open" aria-label="Помощник" onClick={() => setOpen(true)}>
+        <Icon name="chat" />
+        <span className="as-open-l">Помощник</span>
       </button>
     );
   }
 
+  const lastBot = turns.length - 1;
+
   return (
-    <aside className="assistant" data-testid="assistant" aria-label="Помощник технолога">
+    <aside
+      className="assistant" data-testid="assistant" aria-label="Помощник технолога" data-dragging={dragging ? 'on' : 'off'}
+      style={{ '--as-w': `${width}px` } as CSSProperties}
+    >
+      <div
+        className="as-grip" role="separator" aria-orientation="vertical" aria-label="Ширина помощника" tabIndex={0}
+        aria-valuemin={PANEL_W.min} aria-valuemax={PANEL_W.max} aria-valuenow={width}
+        onPointerDown={onGripDown} onKeyDown={onGripKey} onDoubleClick={() => saveWidth(PANEL_W.initial)}
+      />
       <div className="as-head">
         <h2>Помощник</h2>
-        <button type="button" className="as-x" aria-label="Закрыть помощника" onClick={() => setOpen(false)}>×</button>
-      </div>
-
-      <div className="as-list" ref={listRef} aria-live="polite">
-        {!runId && <p className="as-note">Сначала рассчитайте деталь: помощник отвечает по данным прогона.</p>}
-        {runId && turns.length === 0 && (
-          <div className="as-empty">
-            <p className="as-note">Отвечаю только по данным этого прогона. Например:</p>
-            {SUGGESTIONS.map((s) => (
-              <button type="button" key={s} className="as-suggest" onClick={() => { void send(s); }}>{s}</button>
-            ))}
-          </div>
+        {turns.length > 0 && (
+          <button type="button" className="as-icon" aria-label="Новый диалог" title="Новый диалог" disabled={busy}
+            onClick={() => { setTurns([]); inputRef.current?.focus(); }}>
+            <Icon name="fresh" />
+          </button>
         )}
-        {turns.map((t, i) => (
-          // Класс реплики — as-user / as-bot: голое «assistant» совпало бы с классом самой панели (.assistant, position: fixed)
-          <div key={i} className={`as-turn ${t.role === 'user' ? 'as-user' : 'as-bot'}${t.error || t.reply?.blocked ? ' bad' : ''}`}
-            data-testid={`assistant-${t.role}`}>
-            <p className="as-text">{t.text}</p>
-            {t.reply?.files.map((f) => (
-              <a key={f.url} className="as-file" href={f.url} download={f.name}>{f.name}</a>
-            ))}
-            {t.reply && t.reply.queries.length > 0 && (
-              <details className="as-src">
-                <summary>Откуда данные</summary>
-                {t.reply.queries.map((q, j) => (
-                  <div key={j} className="as-query">
-                    <code>{q.sql}</code>
-                    {q.rows.length > 0 ? (
-                      <table>
-                        <thead><tr>{q.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
-                        <tbody>
-                          {q.rows.slice(0, 8).map((row, k) => (
-                            <tr key={k}>{row.map((v, m) => <td key={m}>{cell(v)}</td>)}</tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : <p className="as-none">Строк нет</p>}
-                    {q.rows.length > 8 && <p className="as-none">Ещё строк: {q.rows.length - 8}</p>}
-                  </div>
-                ))}
-              </details>
-            )}
-          </div>
-        ))}
-        {busy && <p className="as-note as-wait">Ищу в данных прогона…</p>}
-      </div>
-
-      <div className="as-form">
-        <textarea
-          className="as-input" data-testid="assistant-input" rows={2} value={draft} disabled={!runId}
-          placeholder="Вопрос по техпроцессу или «дай МК в PDF»" onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey}
-        />
-        <button type="button" className="btn-mid as-send" data-testid="assistant-send" disabled={busy || !draft.trim() || !runId}
-          onClick={() => { void send(draft); }}>
-          Спросить
+        <button type="button" className="as-icon" aria-label="Закрыть помощника" title="Закрыть" onClick={() => setOpen(false)}>
+          <Icon name="close" />
         </button>
       </div>
+
+      <div className="as-list" ref={listRef}>
+        <div className="as-flow">
+          {!runId && <p className="as-hello">Сначала рассчитайте деталь: помощник отвечает по данным прогона.</p>}
+          {runId && turns.length === 0 && (
+            <div className="as-empty">
+              <p className="as-hello">Спросите про этот техпроцесс</p>
+              <div className="as-suggests">
+                {SUGGESTIONS.map((s, i) => (
+                  <button type="button" key={s} className="as-suggest" style={{ '--i': i } as CSSProperties}
+                    onClick={() => { void send(s); }}>
+                    <span>{s}</span><Icon name="arrow" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {turns.map((t, i) => (
+            // Класс реплики — as-user / as-bot: голое «assistant» совпало бы с классом самой панели (.assistant, position: fixed)
+            <div key={i} className={`as-turn ${t.role === 'user' ? 'as-user' : 'as-bot'}${t.error || t.reply?.blocked ? ' bad' : ''}`}
+              data-testid={`assistant-${t.role}`}>
+              {t.role === 'user' ? <p className="as-text">{t.text}</p> : <BotText text={t.text} animate={i === lastBot} />}
+              {t.reply && t.reply.files.length > 0 && (
+                <div className="as-files">
+                  {t.reply.files.map((f) => (
+                    <a key={f.url} className="as-file" href={f.url} download={f.name}><Icon name="file" />{f.name}</a>
+                  ))}
+                </div>
+              )}
+              {t.reply && t.reply.queries.length > 0 && (
+                <details className="as-src">
+                  <summary>Откуда данные</summary>
+                  {t.reply.queries.map((q, j) => (
+                    <div key={j} className="as-query">
+                      <code>{q.sql}</code>
+                      {q.rows.length > 0 ? (
+                        <table>
+                          <thead><tr>{q.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                          <tbody>
+                            {q.rows.slice(0, 8).map((row, k) => (
+                              <tr key={k}>{row.map((v, m) => <td key={m}>{cell(v)}</td>)}</tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      ) : <p className="as-none">Строк нет</p>}
+                      {q.rows.length > 8 && <p className="as-none">Ещё строк: {q.rows.length - 8}</p>}
+                    </div>
+                  ))}
+                </details>
+              )}
+            </div>
+          ))}
+          {busy && (
+            <div className="as-typing" data-testid="assistant-typing" aria-label="Помощник ищет ответ">
+              <i /><i /><i />
+            </div>
+          )}
+        </div>
+      </div>
+      <p className="sr" role="status" aria-live="polite">
+        {busy ? 'Помощник ищет ответ' : turns.length && turns[lastBot].role === 'assistant' ? answerLines(turns[lastBot].text).join(' ') : ''}
+      </p>
+
+      <form className="as-form" onSubmit={(e) => { e.preventDefault(); void send(draft); }}>
+        <textarea
+          ref={inputRef} className="as-input" data-testid="assistant-input" rows={1} value={draft} disabled={!runId}
+          aria-label="Вопрос помощнику" placeholder="Спросите про техпроцесс"
+          onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey}
+        />
+        <button type="submit" className="as-send" data-testid="assistant-send" aria-label="Спросить"
+          disabled={busy || !draft.trim() || !runId}>
+          <Icon name="send" />
+        </button>
+      </form>
     </aside>
   );
 }

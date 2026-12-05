@@ -26,10 +26,10 @@ export interface HeaderProps {
   onUpload?: () => void;
 }
 
-/** Подпись комплекта в списке: деталь («NP-03»); без детали — имя папки; загруженный — «NP-05 · свой». */
+/** Подпись комплекта в списке: деталь («NP-03»); без детали — имя папки; загруженный — «NP-05 (свой)». */
 function kitOptionLabel(kit: Kit): string {
   const name = kit.part || kit.label;
-  return kit.uploaded ? `${name} · свой` : name;
+  return kit.uploaded ? `${name} (свой)` : name;
 }
 
 export function Header({ kits, kitId, onKitChange, busy, onRun, tabs = [], screen, onScreen, onUpload }: HeaderProps) {

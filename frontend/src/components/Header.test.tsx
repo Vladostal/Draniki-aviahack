@@ -33,7 +33,7 @@ describe('Header', () => {
     const kits: Kit[] = [...KITS, { id: 'NP-05_x', label: 'NP-05_x', path: '/up/NP-05_x', part: 'NP-05', uploaded: true }];
     render(<Header kits={kits} kitId="Команда_3" onKitChange={onKitChange} busy={false} onRun={() => {}} onUpload={onUpload} />);
     const select = screen.getByTestId('kit-select') as HTMLSelectElement;
-    expect([...select.options].map((o) => o.textContent)).toEqual(['NP-03', 'Новая', 'NP-05 · свой']);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['NP-03', 'Новая', 'NP-05 (свой)']);
     fireEvent.click(screen.getByTestId('kit-upload'));
     expect(onUpload).toHaveBeenCalledTimes(1);
     expect(onKitChange).not.toHaveBeenCalled();

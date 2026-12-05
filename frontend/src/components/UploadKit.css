@@ -52,3 +52,16 @@
 .up-cancel:hover { color: var(--color-text); }
 .up-foot .btn-mid svg { fill: currentColor; stroke: none; width: 18px; height: 18px; }
 .up-foot .btn-mid:disabled { background: var(--color-neutral-300); color: var(--color-neutral-700); cursor: not-allowed; }
+
+/* Телефон: окно во весь экран; строка файла — вид и ссылка сверху, имя файла под ними */
+@media (max-width: 720px) {
+  .upload { width: calc(100vw - 16px); max-width: none; max-height: calc(100dvh - 16px); padding: 20px 16px 18px; }
+  .up-drop { flex-direction: column; align-items: stretch; text-align: center; padding: 16px; }
+  .up-pick { width: 100%; }
+  .up-list li { grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px 10px; font-size: var(--t-note); }
+  .up-list li .up-kind { grid-column: 2; grid-row: 1; }
+  .up-list li .up-file { grid-column: 2; grid-row: 2; font-size: 15px; }
+  .up-list li > :last-child { grid-column: 3; grid-row: 1; }
+  .up-foot { flex-wrap: wrap; gap: 12px 18px; }
+  .up-status { flex: 1 0 100%; }
+}

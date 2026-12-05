@@ -39,3 +39,16 @@
   .h-row { grid-template-columns: 56px 1fr auto; }
   .h-row .h-what, .h-row .h-dur { display: none; }
 }
+
+/* Телефон: строка в два ряда — время над деталью, кружок выбора слева, «Открыть» справа */
+@media (max-width: 720px) {
+  .history { gap: 8px; }
+  .h-row {
+    grid-template-columns: 40px minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px 10px 10px;
+    border-radius: var(--radius-lg);
+  }
+  .h-pick { width: 36px; height: 36px; border-width: 2.5px; grid-row: 1 / span 2; }
+  .h-time { grid-column: 2; grid-row: 1; font-size: 16px; }
+  .h-part { grid-column: 2; grid-row: 2; font-size: 15px; }
+  .h-open { grid-column: 3; grid-row: 1 / span 2; min-height: 40px; padding: 0 14px; }
+}

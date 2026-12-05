@@ -69,3 +69,32 @@
 .kit-add { margin-left: -4px; }
 .kit-add:disabled { opacity: 0.5; cursor: not-allowed; }
 .kit-add svg { stroke-width: 2.5; }
+
+/* ---------- Планшет и телефон: строка управления и строка вкладок ----------
+   До 1100px вкладки не помещаются рядом со списком и кнопками: они уходят второй строкой во всю ширину
+   (если не влезут — листаются пальцем). На телефоне первая строка ещё плотнее: логотип без названия,
+   круглая кнопка расчёта (подпись остаётся для диктора). */
+@media (max-width: 1100px) {
+  .top-row { flex-wrap: wrap; min-height: 0; gap: 10px; padding-top: 12px; }
+  .brand { margin-right: auto; }
+  .screens {
+    order: 10; flex: 1 0 100%; margin: 0; gap: 4px; justify-content: flex-start;
+    overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--color-divider);
+  }
+  .screens::-webkit-scrollbar { display: none; }
+  .screen-tab { font-size: 17px; padding: 12px 10px 14px; text-underline-offset: 8px; }
+}
+@media (max-width: 720px) {
+  .top-row { gap: 8px; padding-top: 10px; }
+  .brand { font-size: 0; gap: 0; }
+  .brand-logo { width: 36px; height: 36px; }
+  .top .kit-select { font-size: 16px; min-height: 44px; max-width: 132px; padding: 0 38px 0 16px; }
+  .top .kit-chev { right: 12px; width: 20px; height: 20px; }
+  .theme-toggle { width: 44px; height: 44px; }
+  .kit-add { margin-left: 0; }
+  .top .btn-big { width: 44px; min-height: 44px; padding: 0; border-radius: 50%; }
+  .top .btn-big span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .top .btn-big svg { width: 20px; height: 20px; }
+  .screens { gap: 0; justify-content: space-between; }
+  .screen-tab { font-size: 15px; padding: 12px 3px 14px; }
+}
