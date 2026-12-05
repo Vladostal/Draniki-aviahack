@@ -3,7 +3,6 @@
 
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { REPLAY_MS } from '../../../agentflow';
 import baseSample from '../../../mock/mock-base.json';
 import replanSample from '../../../mock/mock-replan.json';
 import rerunSample from '../../../mock/mock-rerun.json';
@@ -95,18 +94,6 @@ describe('GraphStage', () => {
     expect(st('A5')).toBe('done');
     expect(shows.at(0)).toBe(true);
     expect(shows.at(-1)).toBe(false);
-  });
-
-  it('повтор: сцена с нуля, к концу — снова всё подписано', () => {
-    vi.useFakeTimers();
-    let replay: (() => void) | null = null;
-    const { container } = render(<GraphStage {...props(replan, { onReplayReady: (r) => { replay = r; } })} />);
-    act(() => { replay?.(); });
-    expect(labels(container)).toHaveLength(0);
-    expect(st('A1')).toBe('idle');
-    act(() => { vi.advanceTimersByTime(REPLAY_MS + 1000); });
-    expect(labels(container)).toHaveLength(7);
-    expect(screen.getByTestId('stage-graph').dataset.motion).toBe('on');
   });
 
   it('ошибка: считающий агент остановлен; без журнала — по таблице агентов', () => {

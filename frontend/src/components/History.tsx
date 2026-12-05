@@ -1,12 +1,13 @@
 // История прогонов: выбор двух для сравнения (кружки 1 и 2, 1 — раньше), открыть прогон, «Сравнить два».
-// У перезапуска — от какого прогона он сделан; у прогона с блокировками — слово «есть блокировки».
+// У перезапуска — из какого прогона он сделан; у прогона с блокировками — «Есть блокировки». Изменения — отдельными
+// элементами строки (зазор задаёт .h-what), без склейки через запятую.
 // Группа C (port:change). Источник: clay: index.html 137–146; app.js renderHistory (831–855), compareRuns (857–868).
 // Выбор двух прогонов хранится здесь; сам запрос сравнения и показ diff делает App (onCompare).
 // data-testid: history-list, history-<id>, compare-button.
 
 import { useState } from 'react';
 import type { RunListItem } from '../types';
-import { runTime, seconds } from '../format';
+import { cap, runTime, seconds } from '../format';
 import { Icon } from '../icons';
 import { changeRu } from './ui';
 import './History.css';
@@ -70,7 +71,7 @@ export function History({ runs, currentId, busy, onOpen, onCompare }: HistoryPro
           const picked = picks.includes(r.id);
           const current = currentId === r.id;
           const changes = r.changes || [];
-          const what = changes.length ? changes.map(changeRu).join(', ') : 'базовый прогон';
+          const what = changes.length ? changes.map((c) => cap(changeRu(c))) : ['Базовый прогон'];
           const from = baseTime(r, runs);
           const time = runTime(r);
           return (
@@ -84,17 +85,17 @@ export function History({ runs, currentId, busy, onOpen, onCompare }: HistoryPro
               </button>
               <span className="h-time">{time}</span>
               <span className="h-part">{r.part || '—'}</span>
-              <span className="h-what" title={changes.join('; ') || r.id}>
-                <span className={`h-ch ${changes.length ? '' : 'base'}`}>{what}</span>
-                {from && <span className="h-from">от {from}</span>}
-                {r.status === 'blocked' && <span className="h-flag tx-bad">есть блокировки</span>}
+              <span className="h-what" title={changes.join('\n') || r.id}>
+                {what.map((w) => <span key={w} className={`h-ch ${changes.length ? '' : 'base'}`}>{w}</span>)}
+                {from && <span className="h-from">Из прогона {from}</span>}
+                {r.status === 'blocked' && <span className="h-flag tx-bad">Есть блокировки</span>}
               </span>
               <span className="h-dur">{r.duration_s != null ? `${seconds(r.duration_s)} с` : '—'}</span>
               <button
                 type="button" className="h-open" disabled={current || busy}
                 onClick={() => { if (!busy && !current) onOpen(r.id); }}
               >
-                {current ? 'открыт' : 'Открыть'}
+                {current ? 'Открыт' : 'Открыть'}
               </button>
             </li>
           );

@@ -73,14 +73,24 @@ describe('App в режиме образцов', () => {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
     expect(stage(container)).toBe('done');
-    // Журнал прогона пришёл в карточке: повтор доступен
-    expect(screen.getByTestId('replay-button')).toBeTruthy();
-    // Экраны: виден один; вкладка «Маршрут» показывает маршрут и прячет расчёт
-    expect((container.querySelector('#route-block') as HTMLElement).hidden).toBe(true);
+    // Четыре вкладки вместо шести: прогноз лежит на «Маршруте», история на «Изменениях»
+    const tabIds = [...screen.getByTestId('screen-tabs').querySelectorAll('button')].map((b) => b.dataset.testid);
+    expect(tabIds).toEqual(['tab-run', 'tab-route', 'tab-changes', 'tab-docs']);
+    const screenOf = (sel: string) => container.querySelector(sel)?.closest('.screen') as HTMLElement;
+    // Экраны: виден один; вкладка «Маршрут» показывает маршрут с прогнозом и прячет расчёт
+    expect(screenOf('#route-block').hidden).toBe(true);
     fireEvent.click(screen.getByTestId('tab-route'));
-    expect((container.querySelector('#route-block') as HTMLElement).hidden).toBe(false);
+    expect(screenOf('#route-block').hidden).toBe(false);
+    expect(screenOf('#forecast-block')).toBe(screenOf('#route-block'));
+    expect((container.querySelector('#forecast-block') as HTMLElement).hidden).toBe(false);
     expect((container.querySelector('#hero') as HTMLElement).hidden).toBe(true);
     expect(container.querySelector('main #hero')).toBeTruthy();
+    // «Изменения»: результат, условия и история на одном экране, результат первым
+    fireEvent.click(screen.getByTestId('tab-changes'));
+    const changes = screenOf('#diff-block');
+    expect(changes.hidden).toBe(false);
+    expect([...changes.children].map((el) => el.id)).toEqual(['diff-block', 'cond-block', 'history-block']);
+    expect(screenOf('#history-block')).toBe(changes);
   });
 
   it('?mock=fail: расчёт падает на A4, сцена остановлена, кнопка снова активна', async () => {
@@ -200,6 +210,32 @@ describe('App на поддельном сервере', () => {
     fireEvent.keyDown(window, { key: '1' });
     expect(container.querySelector('main')?.dataset.screen).toBe('run');
     expect(location.hash).toContain('screen=run');
+    // Вкладок четыре: клавиша 4 ведёт на «Документы», 5 ничего не меняет
+    fireEvent.keyDown(window, { key: '4' });
+    expect(container.querySelector('main')?.dataset.screen).toBe('docs');
+    fireEvent.keyDown(window, { key: '5' });
+    expect(container.querySelector('main')?.dataset.screen).toBe('docs');
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(container.querySelector('main')?.dataset.screen).toBe('changes');
+  });
+
+  it('старые адреса screen=forecast и screen=history ведут на «Маршрут» и «Изменения»', async () => {
+    window.history.replaceState(null, '', `/v/app/#run=${encodeURIComponent(base.id)}&screen=forecast`);
+    server((path) => {
+      if (path === '/api/runs') return json([listItem(base)]);
+      if (path === `/api/runs/${base.id}`) return json(base);
+      return undefined;
+    });
+    const { container } = render(<App />);
+    await waitFor(() => expect(stage(container)).toBe('done'));
+    expect(container.querySelector('main')?.dataset.screen).toBe('route');
+    expect(location.hash).toContain('screen=route');
+    act(() => {
+      window.history.replaceState(null, '', `/v/app/#run=${encodeURIComponent(base.id)}&screen=history`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(container.querySelector('main')?.dataset.screen).toBe('changes');
+    expect(location.hash).toContain('screen=changes');
   });
 
   it('неверный прогон в адресе: открывается последний, экран не пустой', async () => {
@@ -235,11 +271,14 @@ describe('App на поддельном сервере', () => {
     const { container } = render(<App />);
     await waitFor(() => expect(stage(container)).toBe('done'));
     expect((container.querySelector('#diff-block') as HTMLElement).hidden).toBe(true);
-    fireEvent.click(screen.getByTestId('tab-history'));
+    // История лежит внизу «Изменений»
+    fireEvent.click(screen.getByTestId('tab-changes'));
     for (const btn of screen.getAllByRole('button', { name: /Выбрать для сравнения/ })) fireEvent.click(btn);
     fireEvent.click(screen.getByTestId('compare-button'));
     await waitFor(() => expect(container.querySelector('main')?.dataset.screen).toBe('changes'));
     expect((container.querySelector('#diff-block') as HTMLElement).hidden).toBe(false);
+    // Результат сравнения стоит над историей: экран прокручивается к нему
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
   it('после размонтирования опрос задачи прекращается', async () => {

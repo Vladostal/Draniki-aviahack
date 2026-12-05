@@ -35,21 +35,21 @@ describe('History', () => {
     expect(row.querySelector('.h-time')?.textContent).toBe('05.12 08:15:39');
     expect(row.querySelector('.h-ch')?.textContent).toBe('M02 выключен');
     // Перезапуск подписан временем базового прогона (тот же день — только часы)
-    expect(row.querySelector('.h-from')?.textContent).toBe('от 08:08:06');
+    expect(row.querySelector('.h-from')?.textContent).toBe('Из прогона 08:08:06');
     expect(row.querySelector('.h-flag')).toBeNull();
     expect(row.querySelector('.h-part')?.textContent).toBe('NP-03');
     expect(row.querySelector('.h-dur')?.textContent).toBe('4,21 с');
     expect((row.querySelector('.h-open') as HTMLButtonElement).disabled).toBe(true);
-    expect(row.querySelector('.h-open')?.textContent).toBe('открыт');
-    expect(screen.getByTestId(`history-${runs[1].id}`).querySelector('.h-what')?.textContent).toBe('базовый прогон');
+    expect(row.querySelector('.h-open')?.textContent).toBe('Открыт');
+    expect(screen.getByTestId(`history-${runs[1].id}`).querySelector('.h-what')?.textContent).toBe('Базовый прогон');
     expect(screen.getByTestId(`history-${runs[1].id}`).querySelector('.h-from')).toBeNull();
     expect(screen.getByTestId(`history-${runs[2].id}`).querySelector('.h-dur')?.textContent).toBe('—');
   });
 
-  it('у прогона с блокировками — слово «есть блокировки»', () => {
+  it('у прогона с блокировками — «Есть блокировки» отдельным элементом', () => {
     render(<History runs={[blockedRun, ...runs]} currentId={null} busy={false} onOpen={() => {}} onCompare={() => {}} />);
     const row = screen.getByTestId(`history-${blockedRun.id}`);
-    expect(row.querySelector('.h-flag')?.textContent).toBe('есть блокировки');
+    expect(row.querySelector('.h-flag')?.textContent).toBe('Есть блокировки');
     expect(row.querySelector('.h-flag')?.className).toContain('tx-bad');
   });
 

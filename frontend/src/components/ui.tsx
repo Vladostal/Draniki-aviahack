@@ -1,9 +1,10 @@
-// Мелкие общие элементы: подпись «было → стало» со стрелкой, риск со степенью,
-// цвет статуса в тексте и изменение условий по-русски. Стили — в styles/global.css (.ico-in, .tx-*).
-// Пилюль-статусов нет: статус и контекст пишутся словами в строке или видны по состоянию объекта.
+// Мелкие общие элементы: подпись «было → стало» со стрелкой, риск со степенью, цвет статуса в тексте,
+// изменение условий по-русски и строка отдельных коротких фактов (Facts) вместо склейки через «,», «;», «—».
+// Стили — в styles/global.css (.ico-in, .tx-*, .facts). Пилюль-статусов нет: статус и контекст
+// пишутся словами или видны по состоянию объекта.
 
-import { Fragment, type CSSProperties } from 'react';
-import { arrowParts, moment, riskParts, ruText, type PillTone } from '../format';
+import { Fragment, type CSSProperties, type ReactNode } from 'react';
+import { arrowParts, moment, num, riskParts, ruText, textLines, type PillTone } from '../format';
 import { Icon } from '../icons';
 
 /** Пользовательские свойства CSS (--i, --w …) для атрибута style. */
@@ -11,6 +12,44 @@ export type CssVars = Record<`--${string}`, string | number>;
 
 /** style с пользовательскими свойствами CSS: React-тип CSSProperties их не знает. */
 export const cssVars = (vars: CssVars): CSSProperties => vars as CSSProperties;
+
+/**
+ * Раскладка строки фактов: элементы с зазором, перенос целыми элементами. Задана здесь, чтобы строка
+ * не склеивалась в «M02 выключенданные образца», даже если в CSS нет правила .facts.
+ */
+const FACTS_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: '1.1em', rowGap: '0.25em' };
+
+export interface FactsProps {
+  /** Короткие элементы строки; пустые (false, null, '') пропускаются. */
+  items: readonly ReactNode[];
+  className?: string;
+  id?: string;
+  testId?: string;
+  /** Тег обёртки: p — отдельная строка блока, span — внутри строки. */
+  as?: 'p' | 'span' | 'div';
+  /** Живая область для экранного диктора (aria-live="polite"). */
+  live?: boolean;
+}
+
+/** Строка фактов: «8 операций», «3 рабочих места», «Партия 50 шт» — отдельными элементами, без знаков-разделителей. */
+export function Facts({ items, className, id, testId, as = 'p', live = false }: FactsProps) {
+  const shown = items.filter((x) => x !== null && x !== undefined && x !== false && x !== '');
+  // Пустая строка фактов не рисуется: у пустого <p> остались бы отступы
+  if (!shown.length) return null;
+  const Tag = as;
+  return (
+    <Tag className={className ? `facts ${className}` : 'facts'} id={id} data-testid={testId} style={FACTS_STYLE}
+      aria-live={live ? 'polite' : undefined}
+    >
+      {shown.map((x, i) => <span className="fact" key={i}>{x}</span>)}
+    </Tag>
+  );
+}
+
+/** Текст бэкенда отдельными строками (format.textLines): каждая — свой абзац с классом className. */
+export function Lines({ text, className }: { text: string | null | undefined; className?: string }) {
+  return <>{textLines(text).map((line, i) => <p className={className} key={i}>{line}</p>)}</>;
+}
 
 /** Класс цвета слова-статуса в тексте (tx-ok, tx-bad, tx-warn, tx-sage); обычный текст — ''. */
 export function toneClass(tone: PillTone): string {
@@ -54,7 +93,7 @@ export function changeRu(text: string): string {
     const [, field, value] = order;
     // Бэкенд пишет партию как «50 шт.»: число без точки сокращения
     const n = /^(\d+)\s*(?:шт\.?)?$/.exec(value)?.[1];
-    if (field === 'batch_size') return `партия ${n ? `${n} шт` : value}`;
+    if (field === 'batch_size') return `партия ${n ? `${num(Number(n), 0)} шт` : value}`;
     if (field === 'as_of') return `прогноз на ${/^\d{4}-/.test(value) ? moment(value) : value}`;
     return `${field} ${ruText(value)}`;
   }

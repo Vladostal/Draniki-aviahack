@@ -24,7 +24,7 @@ describe('Questions', () => {
     const { container, rerender } = render(<Questions questions={run.questions} />);
     expect(container.querySelector('h2')?.textContent).toBe('Вопросов технологу нет');
     expect(container.querySelectorAll('.questions .q')).toHaveLength(0);
-    expect(screen.getByTestId('questions-info').querySelector('summary')?.textContent).toBe('Принятые допущения (2)');
+    expect(screen.getByTestId('questions-info').querySelector('summary')?.textContent).toBe('2 принятых допущения');
     rerender(<Questions questions={[]} />);
     expect(container.querySelector('h2')?.textContent).toBe('Вопросов технологу нет');
     expect(screen.queryByTestId('questions-info')).toBeNull();
@@ -34,13 +34,23 @@ describe('Questions', () => {
     const { container } = render(<Questions questions={[blocker, ...run.questions]} />);
     expect(container.querySelector('h2')?.textContent).toBe('1 вопрос технологу');
     const q = screen.getByTestId('question-A3-unsupported:F005');
-    expect(q.querySelector('.q-meta')?.textContent).toBe('Блокирует, Маршрут, операция 060');
+    // Метка — отдельными элементами, без запятых
+    expect([...q.querySelectorAll('.q-meta .fact')].map((f) => f.textContent)).toEqual(['Блокирует', 'Маршрут', 'Операция 060']);
     expect(q.querySelector('.q-meta .tx-bad')?.textContent).toBe('Блокирует');
-    expect(q.querySelector('.q-text')?.textContent).toBe('Элемент H04 (сквозное отверстие, +Z/-Z): нет строки справочника');
-    expect(q.querySelector('.q-ask')?.textContent).toContain('нет оснастки T05');
+    // Суть и что уточнить — короткими строками, разрезаны по «: »
+    expect([...q.querySelectorAll('.q-text')].map((p) => p.textContent))
+      .toEqual(['Элемент H04 (сквозное отверстие, +Z/-Z)', 'Нет строки справочника']);
+    expect([...q.querySelectorAll('.q-ask')].map((p) => p.textContent))
+      .toEqual(['Вернуть строки справочников или указать замену', 'В A06_01 нет оснастки T05 (переход P60A, OP60)']);
     const more = q.querySelector('details') as HTMLElement;
     expect(more.querySelector('summary')?.textContent).toBe('Подробнее');
-    expect(more.textContent).toContain('Причина: в A06_01 нет оснастки T05');
+    const lines = [...more.querySelectorAll('p')].map((p) => p.textContent);
+    expect(lines).toContain('В A06_01 нет оснастки T05');
+    expect(lines).toContain('По умолчанию');
+    // Фразы — отдельными строками; «;» остаётся только внутри интервала «[10; 10,015]»
+    expect(lines).toContain('Требуется Ø10 [10; 10,015]');
+    expect(lines).toContain('RQ-25 Диаметр 10,0');
+    expect(more.textContent?.replace(/\[[^\]]*\]/g, '')).not.toMatch(/;/);
     expect(more.textContent).toContain('10,015');
     expect(more.textContent).not.toMatch(/\d\.\d/);
   });

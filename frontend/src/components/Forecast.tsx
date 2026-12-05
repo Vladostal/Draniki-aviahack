@@ -1,10 +1,12 @@
 // Прогноз отказов: карточки станков — крупно уровень риска, ниже оценка A6 и главные факторы с единицами.
 // Выключенный в расчёте станок помечен словом; метрики модели — одной понятной оператору фразой (без пилюль).
+// Строка над карточками — отдельными фактами, подпись фактора «вибрация, максимум за 24 ч» — двумя строками без запятой.
 // Источник: clay: index.html 84–89; app.js renderForecast (577–609).
 
+import { Fragment, type ReactNode } from 'react';
 import type { ForecastFactor, ForecastMachine, ForecastSummary, Machine, RiskLevel } from '../types';
-import { factorValue, levelRu, moment, num, showKey } from '../format';
-import { Risk, cssVars } from './ui';
+import { cap, factorValue, levelRu, moment, num, showKey } from '../format';
+import { Facts, Risk, cssVars } from './ui';
 import './Forecast.css';
 
 export interface ForecastProps {
@@ -28,9 +30,14 @@ function levelWord(m: ForecastMachine, failure: boolean, off: boolean): string {
   return `${word.charAt(0).toUpperCase()}${word.slice(1)} риск`;
 }
 
-/** Подпись признака A6 по-русски: коды состояний A08 (RUN, IDLE) — словами; короткое последнее слово («ч», «ТО») не отрывается. */
-function factorLabel(f: Factor): string {
-  return (f.label_ru ?? '').replace(/\bRUN\b/, 'работы').replace(/\bIDLE\b/, 'простоя').replace(/ (\S{1,3})$/, '\u00a0$1');
+/**
+ * Подпись признака A6 по-русски: коды состояний A08 (RUN, IDLE) — словами; короткое последнее слово («ч», «ТО») не отрывается.
+ * Части через запятую («вибрация, максимум за 24 ч») — отдельными строками: «Вибрация» и «максимум за 24 ч».
+ */
+function factorLabel(f: Factor): ReactNode {
+  const text = (f.label_ru ?? '').replace(/\bRUN\b/, 'работы').replace(/\bIDLE\b/, 'простоя').replace(/ (\S{1,3})$/, '\u00a0$1');
+  const parts = text.split(/,\s+/);
+  return parts.map((part, i) => <Fragment key={i}>{i > 0 && <br />}{i === 0 ? cap(part) : part}</Fragment>);
 }
 
 /**
@@ -74,14 +81,17 @@ export function Forecast({ forecast, machines: runMachines = [] }: ForecastProps
     <>
       <div className="block-head">
         <h2>Прогноз отказов</h2>
-        <p className="block-line" id="forecast-line">
-          {`Риск отказа за 24 ч от ${moment(forecast.as_of)}`}
-          {commonEnd && ` до ${moment(commonEnd)}`}
-          {/* Пометка синтетических данных (правило 7): по-русски и исходным словом */}
-          {forecast.data_type && (
-            <>, данные <b className="fc-data">{forecast.data_type === 'SYNTHETIC' ? 'синтетические (SYNTHETIC)' : forecast.data_type}</b></>
-          )}
-        </p>
+        {/* Пометка синтетических данных (правило 7): по-русски и исходным словом */}
+        <Facts
+          className="block-line" id="forecast-line"
+          items={[
+            'Риск отказа за 24 ч',
+            commonEnd ? `С ${moment(forecast.as_of)} до ${moment(commonEnd)}` : `От ${moment(forecast.as_of)}`,
+            forecast.data_type && (forecast.data_type === 'SYNTHETIC'
+              ? <>Синтетические данные <b className="fc-data">SYNTHETIC</b></>
+              : <>Данные <b className="fc-data">{forecast.data_type}</b></>),
+          ]}
+        />
       </div>
       <div className="forecast" id="forecast" data-testid="forecast" key={showKey(forecast)}>
         {machines.map((m, i) => {
@@ -96,12 +106,17 @@ export function Forecast({ forecast, machines: runMachines = [] }: ForecastProps
             >
               <p className="fc-id">{m.machine_id}</p>
               <p className="fc-risk">{levelWord(m, failure, off)}</p>
-              <p className="fc-sub">
-                {off
-                  ? 'в этом расчёте не участвует'
-                  : m.risk != null && <>риск <Risk value={m.risk} /></>}
-                {!off && !commonEnd && m.horizon_end && ` до ${moment(m.horizon_end)}`}
-              </p>
+              {off
+                ? <p className="fc-sub">Не участвует в расчёте</p>
+                : (
+                  <Facts
+                    className="fc-sub"
+                    items={[
+                      m.risk != null && <>Риск <Risk value={m.risk} /></>,
+                      !commonEnd && m.horizon_end && `До ${moment(m.horizon_end)}`,
+                    ]}
+                  />
+                )}
               {factors.map((f, j) => (
                 <div className="factor" key={j}>
                   <div className="factor-row"><span>{factorLabel(f)}</span><b>{factorText(f)}</b></div>

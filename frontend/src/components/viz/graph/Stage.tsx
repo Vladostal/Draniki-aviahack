@@ -9,7 +9,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { agentName, buildTimeline, FLOW_AGENTS, prefersReducedMotion, useAgentPlayback, type FlowStep, type StepKind } from '../../../agentflow';
 import type { AgentId, RunSummary } from '../../../types';
 import { StageClock } from '../StageClock';
-import { useReplayReady, type StageProps } from '../StageProps';
+import type { StageProps } from '../StageProps';
 import { edgeLabel, labelText, refusalLabel, type EdgeLabel } from './labels';
 import { EDGES, LABEL_LINE, NODE_R, NODES, VIEW_H, VIEW_W, type EdgeGeom } from './layout';
 import './GraphStage.css';
@@ -116,7 +116,7 @@ function Parcel({ pathId, tone }: { pathId: string; tone: 'fresh' | 'cached' | '
   );
 }
 
-/** Подпись ребра: строки, числа — шрифтом заголовков (крупнее текста подписи, но мельче номеров агентов). */
+/** Подпись ребра: строки, числа — шрифтом заголовков (крупнее текста подписи, но мельче номеров агентов); новый факт — с отступом. */
 function Label({ edge, label, cached, fresh }: { edge: EdgeGeom; label: EdgeLabel; cached: boolean; fresh: boolean }) {
   const { x, y, anchor } = edge.label;
   return (
@@ -126,42 +126,35 @@ function Label({ edge, label, cached, fresh }: { edge: EdgeGeom; label: EdgeLabe
     >
       {label.map((line, i) => (
         <tspan key={i} x={x} dy={i === 0 ? 0 : LABEL_LINE}>
-          {line.map((p, j) => <tspan key={j} className={p.num ? 'g-num' : undefined}>{p.text}</tspan>)}
+          {line.map((p, j) => <tspan key={j} className={p.num ? 'g-num' : undefined} dx={p.gap ? '0.6em' : undefined}>{p.text}</tspan>)}
         </tspan>
       ))}
     </text>
   );
 }
 
-export function GraphStage({ stage, events, run, timerStart, timerSeconds, onReplayReady, onShowChange }: StageProps) {
+export function GraphStage({ stage, events, run, timerStart, timerSeconds, onShowChange }: StageProps) {
   const live = stage === 'running';
   const playback = useAgentPlayback({ events, live, minStepMs: live ? LIVE_STEP_MS : DRAIN_STEP_MS });
-  useReplayReady(onReplayReady, playback.replay);
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
 
   // Старый сервер без журнала: конечное состояние по таблице агентов прогона
   const steps = events.length ? playback.steps : stage === 'done' ? stepsFromRun(run) : [];
 
-  // Сеанс показа: какие результаты уже были на сцене без анимации (прогон из истории) и номер повтора
+  // Сеанс показа: какие результаты уже были на сцене без анимации (прогон из истории)
   const runKey = events[0]?.ts ?? '';
-  const session = useRef({ run: '\u0000', gen: 0, quiet: new Set<string>(), motion: false, wasReplaying: false });
+  const session = useRef({ run: '\u0000', quiet: new Set<string>(), motion: false });
   const s = session.current;
   if (s.run !== runKey) {
     s.run = runKey;
     s.motion = live && !prefersReducedMotion();
     s.quiet = s.motion ? new Set() : new Set(steps.map((x) => x.key));
   }
-  if (playback.replaying && !s.wasReplaying) {
-    s.gen += 1;
-    s.quiet = new Set();
-    s.motion = !prefersReducedMotion();
-  }
-  s.wasReplaying = playback.replaying;
   const fresh = (step: FlowStep) => s.motion && !s.quiet.has(step.key);
 
   // Показ живого расчёта: расчёт идёт или очередь доигрывает его журнал после конца. Прогон из истории
-  // (сцена без движения) и повтор кнопкой показом расчёта не считаются
-  const showing = live || (stage === 'done' && s.motion && playback.pending && !playback.replaying);
+  // (сцена без движения) показом расчёта не считается
+  const showing = live || (stage === 'done' && s.motion && playback.pending);
   useEffect(() => { onShowChange?.(showing); }, [onShowChange, showing]);
 
   const nodes = Object.fromEntries(
@@ -215,7 +208,7 @@ export function GraphStage({ stage, events, run, timerStart, timerSeconds, onRep
             />
             {step && (
               <path
-                key={`${s.gen}|${step.key}`} className="g-flow" d={edge.d} pathLength={1}
+                key={step.key} className="g-flow" d={edge.d} pathLength={1}
                 data-cached={cached ? 'on' : 'off'} data-fresh={fresh(step) ? 'on' : 'off'}
               />
             )}
@@ -226,14 +219,14 @@ export function GraphStage({ stage, events, run, timerStart, timerSeconds, onRep
         <g className="g-parcels">
           {edges.map(({ edge, step, cached }) => step && fresh(step) && (
             <Parcel
-              key={`${s.gen}|${step.key}|${edge.id}`} pathId={pathId(edge)}
+              key={`${step.key}|${edge.id}`} pathId={pathId(edge)}
               tone={edge.back ? 'back' : cached ? 'cached' : 'fresh'}
             />
           ))}
         </g>
 
         {edges.map(({ edge, step, label, cached }) => step && label && (
-          <Label key={`${s.gen}|${step.key}|${edge.id}`} edge={edge} label={label} cached={cached} fresh={fresh(step)} />
+          <Label key={`${step.key}|${edge.id}`} edge={edge} label={label} cached={cached} fresh={fresh(step)} />
         ))}
 
         {FLOW_AGENTS.map((a) => {
@@ -267,10 +260,10 @@ export function GraphStage({ stage, events, run, timerStart, timerSeconds, onRep
         {/* Итог A5: сколько файлов легло в папку прогона — под именем «Документы» */}
         {a5 && a5Label && !nodes.A5.sub && (
           <text
-            key={`${s.gen}|${a5.key}`} className="g-label g-out" x={NODES.A5.x + NODE_R + 18} y={NODES.A5.y + 26}
+            key={a5.key} className="g-label g-out" x={NODES.A5.x + NODE_R + 18} y={NODES.A5.y + 26}
             data-fresh={fresh(a5) ? 'on' : 'off'} data-pipe="off" data-cached="off"
           >
-            {a5Label[0].map((p, j) => <tspan key={j} className={p.num ? 'g-num' : undefined}>{p.text}</tspan>)}
+            {a5Label[0].map((p, j) => <tspan key={j} className={p.num ? 'g-num' : undefined} dx={p.gap ? '0.6em' : undefined}>{p.text}</tspan>)}
           </text>
         )}
       </svg>

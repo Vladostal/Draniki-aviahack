@@ -8,31 +8,32 @@
 .h-row.current { background: var(--color-accent-2-200); }
 .h-pick {
   width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--color-neutral-700); background: var(--color-bg);
-  cursor: pointer; display: grid; place-items: center; font-weight: 700; font-size: 18px; color: var(--color-bg);
+  cursor: pointer; display: grid; place-items: center; font-weight: 700; font-size: var(--t-note); color: var(--color-bg);
 }
 .h-pick[aria-pressed="true"] { background: var(--color-accent-700); border-color: var(--color-accent-700); }
 .h-time {
-  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 22px; line-height: 1.1;
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: var(--t-body); line-height: 1.1;
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.h-part { font-size: 20px; font-weight: 700; color: var(--color-accent-700); }
+.h-part { font-size: var(--t-body); font-weight: 700; color: var(--color-accent-700); }
 /* Изменения обрезаются многоточием, «от …» и «есть блокировки» всегда видны */
-.h-what { display: flex; align-items: baseline; gap: 14px; min-width: 0; font-size: 20px; white-space: nowrap; }
+.h-what { display: flex; align-items: baseline; gap: 14px; min-width: 0; font-size: var(--t-body); white-space: nowrap; }
 .h-ch { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .h-ch.base { color: var(--color-neutral-700); }
-.h-from { flex: none; color: var(--color-neutral-700); font-variant-numeric: tabular-nums; }
+.h-from { flex: none; color: var(--color-neutral-700); }
 .h-flag { flex: none; font-weight: 700; }
-.h-dur { font-size: 20px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+/* Время, длительность прогона — столбцы списка: табличные цифры держат разряды */
+.h-dur { font-size: var(--t-body); font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 .h-open {
   min-height: 44px; padding: 0 20px; border: 0; border-radius: var(--radius-pill); cursor: pointer;
-  background: var(--color-bg); font-weight: 700; font-size: 18px; color: var(--color-accent-700);
+  background: var(--color-bg); font-weight: 700; font-size: var(--t-note); color: var(--color-accent-700);
 }
 .h-open:hover { background: var(--color-accent-100); }
 .h-row.current .h-open { background: transparent; color: var(--color-accent-2-800); cursor: default; }
 /* Во время расчёта история и поля условий заблокированы */
 .h-pick:disabled, .h-open:disabled { cursor: not-allowed; }
 .h-row:not(.current) .h-open:disabled { background: transparent; color: var(--color-neutral-700); }
-.h-empty { font-size: 20px; color: var(--color-neutral-700); }
+.h-empty { font-size: var(--t-body); color: var(--color-neutral-700); }
 
 @media (max-width: 1180px) {
   .h-row { grid-template-columns: 56px 1fr auto; }

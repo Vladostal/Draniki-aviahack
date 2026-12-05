@@ -1,6 +1,6 @@
 // Каркас страницы: состояние, запуск расчёта с живым прогрессом, открытие прогонов и сравнение.
 // Компоненты блоков в сеть не ходят: данные и колбэки приходят отсюда.
-// Порядок секций — как в варианте clay (static/v/clay/index.html).
+// Четыре экрана-вкладки (screens.ts). На каждом сверху самое важное, ниже то, что к нему относится.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createApi, HttpError } from './api';
@@ -106,7 +106,7 @@ export default function App() {
   const started = useRef(false);
   /** Номер последнего запроса openRun: ответ на устаревший запрос (или запрошенный до расчёта) отбрасывается. */
   const openSeq = useRef(0);
-  /** Прокрутить к «Что изменилось» после того, как React покажет секцию (сравнение двух прогонов). */
+  /** После сравнения прогонов открыть «Изменения» и прокрутить к результату, когда React покажет секцию. */
   const scrollPending = useRef(false);
   /** Компонент смонтирован: цикл опроса после размонтирования останавливается. */
   const alive = useRef(true);
@@ -143,11 +143,13 @@ export default function App() {
   /** Граф ещё доигрывает живой расчёт: Hero держит «Идёт расчёт» и не показывает числа. */
   const [showing, setShowing] = useState(false);
 
-  // Экран «Изменения» с результатом сравнения — после commit, когда секция уже не hidden
+  // Сравнение запускают из истории внизу «Изменений»: после commit секция уже видна, прокручиваем к ней.
+  // Результат стоит первым на экране, поэтому прокрутка ведёт наверх, под шапку.
   useEffect(() => {
     if (!scrollPending.current || !shownDiff) return;
     scrollPending.current = false;
     setScreen('changes');
+    document.getElementById('diff-block')?.scrollIntoView?.({ block: 'start' });
   }, [shownDiff, setScreen]);
 
   /** Показывает прогон: сцена, маршрут, условия, diff; адрес #run=<id>. */
@@ -404,7 +406,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, [openRun, setScreen]);
 
-  // Клавиши 1–6 и ←/→ переключают экраны (кроме ввода в полях) — удобно на защите
+  // Клавиши 1–4 и ←/→ переключают экраны, кроме ввода в полях. Удобно на защите
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -415,7 +417,7 @@ export default function App() {
       const order = SCREENS.map((x) => x.id);
       const idx = order.indexOf(screenRef.current);
       let next: ScreenId | undefined;
-      if (/^[1-6]$/.test(e.key)) next = order[Number(e.key) - 1];
+      if (/^[1-9]$/.test(e.key)) next = order[Number(e.key) - 1];
       if (e.key === 'ArrowRight') next = order[Math.min(idx + 1, order.length - 1)];
       if (e.key === 'ArrowLeft') next = order[Math.max(idx - 1, 0)];
       if (!next || next === screenRef.current) return;
@@ -436,14 +438,14 @@ export default function App() {
   const ops = run?.route?.ops || [];
   const op = ops.find((o) => opKey(o) === selectedOp) ?? null;
 
+  const hasForecast = Boolean(run?.forecast?.machines.length);
   const tabs: ScreenTab[] = SCREENS.map((t) => ({
     ...t,
-    disabled: (t.id === 'history' && !runs.length)
-      || (t.id === 'forecast' && !run?.forecast?.machines.length)
-      || (t.id !== 'run' && t.id !== 'history' && !run),
+    // «Изменения» нужны и без открытого прогона, если есть история; остальным экранам нужен прогон
+    disabled: t.id === 'changes' ? !run && !runs.length : t.id !== 'run' && !run,
   }));
   const on = (id: ScreenId) => screen === id;
-  /** Текущая вкладка недоступна (нет прогона, нет прогноза) — после загрузки уходим на «Расчёт», а не на пустой экран. */
+  /** Текущая вкладка недоступна (нет прогона): после загрузки уходим на «Расчёт», а не на пустой экран. */
   const screenDisabled = Boolean(tabs.find((t) => t.id === screen)?.disabled);
   useEffect(() => {
     if (screenDisabled && stage !== 'loading') setScreen('run');
@@ -476,29 +478,39 @@ export default function App() {
           />
         </section>
 
-        <section className="wrap block result screen" id="route-block" hidden={!on('route') || !run}>
-          {run && (
-            <>
-              <RouteMap run={run} selectedOp={selectedOp} onSelectOp={onSelectOp} />
-              <OpDetail op={op} questions={run.questions} />
-            </>
-          )}
-        </section>
+        {/* Маршрут: карта операций и выбранная операция, ниже риск станков, по которому выбирали станок */}
+        <div className="screen" id="route-screen" hidden={!on('route') || !run}>
+          <section className="wrap block result" id="route-block">
+            {run && (
+              <>
+                <RouteMap run={run} selectedOp={selectedOp} onSelectOp={onSelectOp} />
+                <OpDetail op={op} questions={run.questions} />
+              </>
+            )}
+          </section>
+          <section className="wrap block result" id="forecast-block" hidden={!hasForecast}>
+            {run?.forecast && hasForecast && <Forecast forecast={run.forecast} machines={run.machines} />}
+          </section>
+        </div>
 
-        <section className="wrap block result screen" id="forecast-block" hidden={!on('forecast') || !run?.forecast?.machines.length}>
-          {run?.forecast && run.forecast.machines.length > 0 && <Forecast forecast={run.forecast} machines={run.machines} />}
-        </section>
-
-        {/* Изменения: сверху — что изменилось (после перезапуска или сравнения), ниже — условия для следующего пересчёта */}
-        <div className="screen" hidden={!on('changes')}>
+        {/* Изменения: сверху что изменилось, ниже условия следующего пересчёта, внизу история прогонов */}
+        <div className="screen" id="changes-screen" hidden={!on('changes')}>
           <section className="wrap block" id="diff-block" hidden={!shownDiff}>
             {shownDiff && <DiffView {...shownDiff} />}
           </section>
           <section className="wrap block result" id="cond-block" hidden={!run}>
             {run && <Conditions run={run} pending={pending} onPendingChange={setPending} busy={busy} onRerun={onRerun} />}
           </section>
+          <section className="wrap block" id="history-block" hidden={!runs.length}>
+            <History
+              runs={runs} currentId={run?.id ?? null} busy={busy}
+              onOpen={(id) => { void openRun(id, true); }}
+              onCompare={(before, after) => { void onCompare(before, after); }}
+            />
+          </section>
         </div>
 
+        {/* Документы: вопросы технологу и карты */}
         <section className="wrap block result two screen" id="qd-block" hidden={!on('docs') || !run}>
           {run && (
             <>
@@ -506,14 +518,6 @@ export default function App() {
               <Docs docs={run.docs} ops={run.route?.ops} />
             </>
           )}
-        </section>
-
-        <section className="wrap block screen" id="history-block" hidden={!on('history') || !runs.length}>
-          <History
-            runs={runs} currentId={run?.id ?? null} busy={busy}
-            onOpen={(id) => { void openRun(id, true); }}
-            onCompare={(before, after) => { void onCompare(before, after); }}
-          />
         </section>
       </main>
     </>

@@ -8,6 +8,10 @@ import { Forecast } from './Forecast';
 
 const run = rerunSample as unknown as RunSummary;
 
+/** Тексты отдельных элементов строки фактов (ui.Facts), пробелы нормализованы. */
+const facts = (el: Element | null | undefined) => [...(el?.querySelectorAll(':scope > .fact') ?? [])]
+  .map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
+
 describe('Forecast', () => {
   afterEach(cleanup);
 
@@ -15,19 +19,22 @@ describe('Forecast', () => {
     const { container } = render(<Forecast forecast={run.forecast!} machines={[]} />);
     const m01 = screen.getByTestId('forecast-M01');
     expect(m01.querySelector('.fc-risk')?.textContent).toBe('Низкий риск');
-    expect(m01.querySelector('.fc-sub')?.textContent?.replace(/\s/g, ' ')).toBe('риск 3,0 × 10−7');
+    expect(m01.querySelector('.fc-sub')?.textContent?.replace(/\s/g, ' ')).toBe('Риск 3,0 × 10−7');
     expect(m01.querySelector('.fc-sub sup')?.textContent).toBe('−7');
     expect(screen.getByTestId('forecast-M02').className).toContain('lv-low');
-    // Горизонт у всех станков общий — один раз в строке над карточками; синтетика — по-русски и исходным словом
-    expect(container.querySelector('#forecast-line')?.textContent)
-      .toBe('Риск отказа за 24 ч от 28.11.2026 09:00 до 29.11.2026 09:00, данные синтетические (SYNTHETIC)');
+    // Горизонт у всех станков общий — один раз в строке над карточками; синтетика — по-русски и исходным словом.
+    // Строка — отдельными фактами, без запятых и скобок
+    expect(facts(container.querySelector('#forecast-line')))
+      .toEqual(['Риск отказа за 24 ч', 'С 28.11.2026 09:00 до 29.11.2026 09:00', 'Синтетические данные SYNTHETIC']);
+    expect(container.querySelector('#forecast-line .fc-data')?.textContent).toBe('SYNTHETIC');
     expect(container.textContent?.match(/29\.11\.2026/g)).toHaveLength(1);
+    // Подпись фактора: части через запятую — строками через <br>, без самой запятой
     const rows = [...m01.querySelectorAll('.factor-row')]
-      .map((r) => [r.querySelector('span')?.textContent?.replace(/\u00a0/g, ' '), r.querySelector('b')?.textContent]);
+      .map((r) => [r.querySelector('span')?.innerHTML.replace(/&nbsp;|\u00a0/g, ' '), r.querySelector('b')?.textContent?.replace(/\u00a0/g, ' ')]);
     expect(rows).toEqual([
-      ['доля работы за 24 ч', '63 %'],
-      ['вибрация, максимум за 24 ч', '2,98 мм/с'],
-      ['часов с последнего планового ТО', '336 ч'],
+      ['Доля работы за 24 ч', '63 %'],
+      ['Вибрация<br>максимум за 24 ч', '2,98 мм/с'],
+      ['Часов с последнего планового ТО', '336 ч'],
     ]);
     expect(container.querySelector('.model-metrics')?.textContent)
       .toBe('На проверке модель заранее отметила высоким риском 4 из 4 отказов');
@@ -41,7 +48,7 @@ describe('Forecast', () => {
     expect(run.machines.find((m) => m.id === 'M02')?.available).toBe(false);
     expect(m02.className).toContain('off');
     expect(m02.querySelector('.fc-risk')?.textContent).toBe('Выключен');
-    expect(m02.querySelector('.fc-sub')?.textContent).toBe('в этом расчёте не участвует');
+    expect(m02.querySelector('.fc-sub')?.textContent).toBe('Не участвует в расчёте');
     expect(m02.querySelectorAll('.factor')).toHaveLength(0);
     expect(screen.getByTestId('forecast-M01').className).not.toContain('off');
   });

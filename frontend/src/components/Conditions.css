@@ -12,11 +12,11 @@
 .drop:nth-child(3n) { border-radius: 52% 48% 60% 40% / 42% 58% 44% 56%; }
 .drop:hover { scale: 1.03; }
 .drop:active { scale: 0.97; }
-.drop-in { margin: auto; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
-.drop-id { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 46px; line-height: 1; }
-.drop-type { font-size: 18px; line-height: 1.25; color: var(--color-neutral-800); max-width: 12em; }
+.drop-in { margin: auto; display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--label-gap); }
+.drop-id { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: var(--t-number); line-height: 1; letter-spacing: var(--track-number); }
+.drop-type { font-size: var(--t-note); line-height: 1.25; color: var(--color-neutral-800); max-width: 12em; }
 /* Состояние тумблера — точкой и словом, без подложки-пилюли */
-.drop-sw { margin-top: 14px; display: inline-flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; }
+.drop-sw { margin-top: 14px; display: inline-flex; align-items: center; gap: 8px; font-size: var(--t-note); font-weight: 700; }
 .drop-sw i { width: 18px; height: 18px; border-radius: 50%; background: var(--color-success); }
 .drop[aria-pressed="false"] { background: var(--color-neutral-200); color: var(--color-neutral-700); }
 .drop[aria-pressed="false"] .drop-type { color: var(--color-neutral-700); }
@@ -32,9 +32,9 @@
   margin-top: 40px; padding: 30px 34px; border-radius: var(--radius-xl); background: var(--color-surface);
 }
 .fld { display: flex; flex-direction: column; gap: 8px; }
-.fld > span { font-size: 18px; font-weight: 700; color: var(--color-neutral-800); }
+.fld > span { font-size: var(--t-note); font-weight: 700; color: var(--color-neutral-800); }
 .inp {
-  font: inherit; font-size: 22px; min-height: 60px; padding: 0 22px; border: 2px solid transparent;
+  font: inherit; font-size: var(--t-body); min-height: 60px; padding: 0 22px; border: 2px solid transparent;
   border-radius: var(--radius-pill); background: var(--color-bg); color: var(--color-text); width: 100%;
 }
 .inp:hover { border-color: var(--color-neutral-400); }
@@ -44,9 +44,9 @@
 .inp[aria-invalid="true"] { border-color: var(--color-danger); }
 .inp::placeholder { color: var(--color-neutral-700); }
 .cond-go { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
-.cond-pending { margin: 0; font-size: 20px; font-weight: 600; color: var(--color-neutral-700); }
+.cond-pending { margin: 0; font-size: var(--t-body); font-weight: 600; color: var(--color-neutral-700); }
 .cond-pending.has { color: var(--color-accent-700); font-weight: 700; }
-.fld-error { grid-column: 1 / -1; margin: 0; font-size: 17px; font-weight: 600; color: var(--color-danger); }
+.fld-error { grid-column: 1 / -1; margin: 0; font-size: var(--t-note); font-weight: 600; color: var(--color-danger); }
 
 @media (max-width: 1180px) {
   .cond-form { grid-template-columns: 1fr 1fr; }

@@ -1,7 +1,6 @@
-// Общий контракт визуализаций хода агентов (graph, conveyor, orbit): пропсы сцены и регистрация повтора.
-// Каждая сцена сама ведёт проигрыватель useAgentPlayback по events и отдаёт его replay наружу.
+// Общий контракт визуализаций хода агентов: пропсы сцены.
+// Каждая сцена сама ведёт проигрыватель useAgentPlayback по events.
 
-import { useEffect } from 'react';
 import type { StageState } from '../../format';
 import type { JobEvent, RunSummary } from '../../types';
 
@@ -18,16 +17,7 @@ export interface StageProps {
   timerStart: number | null;
   /** Секунды на таймере вне расчёта: длительность прогона или время до остановки; null — «—». */
   timerSeconds: number | null;
-  /** Сцена сообщает функцию повтора; AgentStage вызывает её кнопкой «Показать ещё раз». */
-  onReplayReady?: (replay: () => void) => void;
   /** Сцена сообщает, идёт ли показ живого расчёта: true — расчёт идёт или очередь событий ещё доигрывается
-   *  после его конца; false — сцена показала всё. Повтор кнопкой показом расчёта не считается. */
+   *  после его конца; false — сцена показала всё. */
   onShowChange?: (showing: boolean) => void;
-}
-
-/** Передаёт replay проигрывателя наверх (AgentStage) при монтировании и смене функции. */
-export function useReplayReady(onReplayReady: StageProps['onReplayReady'], replay: (speed?: number) => void): void {
-  useEffect(() => {
-    onReplayReady?.(() => replay());
-  }, [onReplayReady, replay]);
 }

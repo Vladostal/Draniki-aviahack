@@ -20,11 +20,11 @@
 .kit-chev { position: absolute; right: 22px; top: 50%; translate: 0 -50%; pointer-events: none; color: var(--color-text); }
 .kit-select:hover { background: var(--color-neutral-300); }
 
-/* Экраны: слова в строку, текущий — цвет акцента и подчёркивание */
-.screens { display: flex; gap: 0; margin: 0 auto; }
+/* Экраны: четыре слова в строку, у текущего цвет акцента и подчёркивание */
+.screens { display: flex; gap: 8px; margin: 0 auto; }
 .screen-tab {
   font: inherit; font-size: 20px; font-weight: 600; color: var(--color-neutral-800); background: none; border: 0;
-  padding: 10px 10px; cursor: pointer; border-radius: var(--radius-sm, 8px); white-space: nowrap;
+  padding: 10px 14px; cursor: pointer; border-radius: var(--radius-sm, 8px); white-space: nowrap;
   text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 3px; text-underline-offset: 10px;
   transition: color 0.15s, text-decoration-color 0.15s;
 }
@@ -42,15 +42,16 @@
 .top .btn-big { min-height: 48px; padding-inline: 22px; font-size: 18px; white-space: nowrap; }
 
 /* Узкие экраны: медиа-запросы стоят последними, чтобы перебивать базовые правила выше */
-@media (max-width: 1500px) { .screen-tab { font-size: 18px; padding: 10px 8px; } .brand { font-size: 26px; } }
+@media (max-width: 1500px) { .screen-tab { font-size: 18px; padding: 10px 12px; } .brand { font-size: 26px; } }
 @media (max-width: 1366px) {
-  .screen-tab { font-size: 17px; padding: 8px 7px; }
+  .screens { gap: 4px; }
+  .screen-tab { font-size: 18px; padding: 8px 10px; }
   .brand { font-size: 24px; }
   .top .kit-select { max-width: 150px; padding: 0 44px 0 18px; }
   .top .kit-chev { right: 16px; }
   .top .btn-big { padding-inline: 18px; font-size: 17px; }
 }
-@media (max-width: 1280px) { .screen-tab { font-size: 16px; padding: 8px 6px; } }
+@media (max-width: 1280px) { .screen-tab { font-size: 17px; padding: 8px 8px; } }
 
 /* Переключатель темы: круглая кнопка с иконкой Lucide */
 .theme-toggle {
