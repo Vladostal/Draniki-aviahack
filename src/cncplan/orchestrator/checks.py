@@ -1,12 +1,18 @@
 """Проверки комплекта, результатов агентов и согласованности маршрута."""
 
 from datetime import datetime
+from hashlib import sha256
+from math import isfinite
+from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from cncplan.agents.a4_process.tables import limits
+from cncplan.contracts.common import Question
 from cncplan.contracts.forecast import ForecastReport
 from cncplan.contracts.geometry import GeometryReport
-from cncplan.contracts.route import ProcessPlan, RoutePlan
+from cncplan.contracts.route import DocsReport, ProcessPlan, RoutePlan
 from cncplan.io.kit_loader import Kit
 
 
@@ -16,6 +22,129 @@ class Check(BaseModel):
     check_id: str
     ok: bool
     details: list[str]
+
+
+class ReadinessFinding(BaseModel):
+    """Машиночитаемая причина, по которой комплект требует проверки или заблокирован."""
+
+    code: str
+    details: list[str]
+
+
+class Readiness(BaseModel):
+    """Оценка готовности расчёта к передаче технологу для исполнения."""
+
+    status: Literal["ready", "review_required", "blocked", "not_evaluated"]
+    reasons: list[ReadinessFinding] = Field(default_factory=list)
+
+
+def assess_readiness(
+    kit: Kit, route: RoutePlan, process: ProcessPlan | None, questions: list[Question],
+    checks: list[Check], *, docs_generated: bool,
+) -> Readiness:
+    """Выводит готовность из проверок, фактических назначений и вопросов технологу."""
+    cards = [*process.op_cards, process.inspection_card] if process is not None else []
+    blocked = {op.seq for op in route.ops if op.status == "blocked"}
+    blocked.update(str(card.get("seq")) for card in cards if card.get("status") == "blocked")
+    failures = [ReadinessFinding(code=check.check_id, details=check.details) for check in checks if not check.ok]
+    if blocked:
+        failures.append(ReadinessFinding(code="blocked_operations", details=sorted(blocked)))
+    if process is not None and process.infeasible:
+        failures.append(ReadinessFinding(
+            code="unresolved_feasibility", details=[f"{item.op_code}@{item.machine_id}: {item.reason_code}"
+                                                   for item in process.infeasible],
+        ))
+    blockers = [question.qid for question in questions if question.severity == "blocker"]
+    if blockers:
+        failures.append(ReadinessFinding(code="blocking_questions", details=blockers))
+    if failures:
+        return Readiness(status="blocked", reasons=failures)
+    if not docs_generated:
+        return Readiness(status="not_evaluated", reasons=[
+            ReadinessFinding(code="documents_not_generated", details=["Полный комплект A5 не выпущен."]),
+        ])
+
+    conditional = {op.seq for op in route.ops if op.status == "conditional"}
+    conditional.update(str(card.get("seq")) for card in cards if card.get("status") == "conditional")
+    reasons = []
+    if conditional:
+        reasons.append(ReadinessFinding(code="conditional_operations", details=sorted(conditional)))
+    if process is not None and (unverified := unverified_measurements(kit, process)):
+        reasons.append(ReadinessFinding(code="unverified_measurements", details=unverified))
+    warnings = [question.qid for question in questions if question.severity == "warn"]
+    if warnings:
+        reasons.append(ReadinessFinding(code="technologist_review", details=warnings))
+    return Readiness(status="review_required" if reasons else "ready", reasons=reasons)
+
+
+def unverified_measurements(kit: Kit, process: ProcessPlan) -> list[str]:
+    """Проверяет статус СИ, пределы и происхождение числовых строк ОК ТК независимо от вопросов A4."""
+    measurements = []
+    for line in process.inspection_card.get("lines") or []:
+        requirement = line["requirement_id"]
+        row = kit.requirements[requirement]
+        expected = limits(row)
+        if not expected.numeric:
+            continue
+        bounds = [line.get(k) for k in ("lower", "upper") if line.get(k) is not None]
+        sources = line.get("sources") or []
+        instrument = row.get("measurement_id")
+        trace = {(source.get("sha256"), source.get("row_key")) for source in sources if isinstance(source, dict)}
+        if (
+            line.get("instrument_ok") is not True or not instrument or instrument not in kit.resources
+            or line.get("instrument_id") != instrument
+            or not line.get("criterion_text") or not bounds
+            or (line.get("lower"), line.get("upper")) != (expected.lower, expected.upper)
+            or any(type(value) not in {int, float} or not isfinite(value) for value in bounds)
+            or (len(bounds) == 2 and bounds[0] > bounds[1])
+            or (kit.files["A02"].sha256, requirement) not in trace
+            or (kit.files["A06_01"].sha256, instrument) not in trace
+        ):
+            measurements.append(requirement)
+    return measurements
+
+
+def check_inspection_coverage(kit: Kit, process: ProcessPlan) -> Check:
+    """Каждой строке A02 соответствует ровно одна строка ОК ТК, в том числе при блокировке контроля."""
+    seen = set()
+    details = []
+    for line in process.inspection_card.get("lines") or []:
+        requirement = line.get("requirement_id") if isinstance(line, dict) else None
+        if not isinstance(requirement, str) or requirement not in kit.requirements or requirement in seen:
+            details.append(f"ОК ТК: неизвестное или повторное требование {requirement}.")
+        else:
+            seen.add(requirement)
+    details.extend(f"ОК ТК: нет строки для {requirement}." for requirement in sorted(kit.requirements.keys() - seen))
+    return Check(check_id="inspection_covers_requirements", ok=not details, details=details)
+
+
+def check_documents(run_dir: Path, docs: DocsReport) -> Check:
+    """Проверяет ссылки МК, обязательные документы и файлы, заявленные адаптером A5."""
+    details = [] if docs.links_ok is True else ["A5 не подтвердил ссылки МК на карты."]
+    required = {"МК", "ОК ТК", "A07_02", "Сводка исходных данных", "Вопросы технологу"}
+    seen = set()
+    out = (run_dir / "out").resolve()
+    for item in docs.files:
+        name = item.get("path")
+        if not isinstance(name, str) or not name:
+            details.append("A5: в перечне есть документ без пути.")
+            continue
+        path = (run_dir / name).resolve()
+        if Path(name).anchor or not path.is_relative_to(out) or path in seen:
+            details.append(f"A5: недопустимый или повторный путь {name}.")
+            continue
+        seen.add(path)
+        if not path.is_file():
+            details.append(f"A5: нет заявленного файла {name}.")
+            continue
+        if sha256(path.read_bytes()).hexdigest() != item.get("sha256"):
+            details.append(f"A5: SHA-256 файла {name} не совпадает с отчётом.")
+            continue
+        kind = item.get("kind")
+        if isinstance(kind, str):
+            required.discard(kind)
+    details.extend(f"A5: отсутствует обязательный документ {kind}." for kind in sorted(required))
+    return Check(check_id="documents_verified", ok=not details, details=details)
 
 
 def check_kit(kit: Kit) -> list[str]:

@@ -8,7 +8,7 @@ from pathlib import Path
 from cncplan.contracts.common import Envelope, SourceRef
 from cncplan.contracts.forecast import ForecastReport, format_risk
 
-AGENT_VERSION = "a6-0.2.0"
+AGENT_VERSION = "a6-0.2.2"
 LEVEL_RU = {"low": "низкий", "medium": "средний", "high": "высокий", "unknown": "не определён"}
 
 
@@ -62,9 +62,8 @@ def metrics_markdown(rep: ForecastReport) -> str:
     n_pos_train = rep.model.n_pos_train if rep.model else "—"
     n_ev_train = rep.model.n_events_train if rep.model else "—"
     L += ["", "## Разбиение", "",
-          f"- граница: {rep.split.isoformat() if rep.split else '—'}; train: t+24ч ≤ split → {m['n_train']} точек, "
-          f"{n_pos_train} положительных, {n_ev_train} отдельных отказов; строгий вариант t+24ч < split → "
-          f"{m['n_train_strict_lt_split']} точек, {m['n_pos_train_strict_lt_split']} положительных",
+          f"- граница: {rep.split.isoformat() if rep.split else '—'}; train: t+24ч < split → {m['n_train']} точек, "
+          f"{n_pos_train} положительных, {n_ev_train} отдельных отказов",
           f"- проверка: t ≥ split и t+24ч ≤ конец покрытия A09 ({rep.inputs['labels_until']}) → {m['n_val']} точек, "
           f"{m['n_val_pos']} положительных, {m['events_val']} отдельных отказов", ""]
     if rep.model:

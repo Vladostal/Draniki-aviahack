@@ -1,6 +1,6 @@
 """Поля, которые агенты передают провайдеру для подготовки пояснений."""
 
-from cncplan.contracts.forecast import format_risk
+from cncplan.contracts.forecast import ForecastReport, format_risk
 from cncplan.contracts.norms import NormsReport
 from cncplan.contracts.route import RoutePlan
 
@@ -46,3 +46,22 @@ def route_facts(plan: RoutePlan) -> dict:
             for question in plan.questions
         ],
     }
+
+
+def forecast_facts(report: ForecastReport) -> dict:
+    """Готовые оценки и факторы A6 для пояснения."""
+    return {"forecasts": [
+        {
+            "machine_id": forecast.machine_id,
+            "as_of": forecast.as_of.isoformat(),
+            "horizon_h": forecast.horizon_h,
+            "risk": format_risk(forecast.risk) if forecast.risk is not None else None,
+            "level": forecast.level,
+            "status": forecast.status,
+            "factors": [
+                {"label": factor.label_ru, "value": f"{factor.value:g}", "contribution": f"{factor.contribution:+.2f}"}
+                for factor in forecast.top_factors
+            ],
+        }
+        for forecast in report.forecasts
+    ]}

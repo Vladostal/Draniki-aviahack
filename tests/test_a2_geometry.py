@@ -98,10 +98,10 @@ def chamfer_on_precise_hole(solid, base):
     return cut(solid, BRepPrimAPI_MakeCone(axis, radius, radius + 2, 2).Shape())
 
 
-def hole_in_pocket(solid, base):
-    """Сквозное отверстие Ø4 из дна кармана P01 вниз."""
+def hole_in_pocket(solid, base, diameter=4):
+    """Сквозное отверстие из дна кармана P01 вниз."""
     pocket = linked_features(base)["P01"]
-    return cut(solid, cylinder(pocket.position["x"], pocket.position["y"], -1, 2, base.bbox.z + 2))
+    return cut(solid, cylinder(pocket.position["x"], pocket.position["y"], -1, diameter / 2, base.bbox.z + 2))
 
 
 def bottom_step(solid, base):
@@ -360,40 +360,54 @@ def test_synthetic_chamfer_rows_link_to_chamfer_and_hole_stays(tmp_path, team):
     assert not output.questions
 
 
-def test_synthetic_hole_in_pocket_links_and_routes(tmp_path, capsys):
-    """Отверстие в дне кармана: P01 и новое H05 связаны, маршрут содержит OP30 и OP40."""
+@pytest.mark.parametrize(("diameter", "expected"), [(6.6, "ready"), (4, "blocked")])
+def test_synthetic_hole_in_pocket_links_and_routes(tmp_path, capsys, diameter, expected):
+    """SYNTHETIC: новое отверстие доходит до ОК ТК, в маршрут попадает при наличии совместимого инструмента."""
     kit = load_kit(KITS / "Команда_3")
     x, y = (kit.requirements[key]["nominal_or_limit"] for key in ("RQ-12", "RQ-13"))
     common = {
         "element_id": "H05", "feature_type": "Сквозное отверстие", "locator": "В дне кармана",
         "x_mm": x, "y_mm": y, "unit": "mm",
+        "lower_deviation": "-0.15", "upper_deviation": "0.15",
+        "measurement_id": kit.requirements["RQ-16"]["measurement_id"],
     }
     rows = [
-        common | {"requirement_id": "RQ-SYN-1", "parameter": "Диаметр", "nominal_or_limit": "4"},
+        common | {"requirement_id": "RQ-SYN-1", "parameter": "Диаметр", "nominal_or_limit": str(diameter)},
         common | {"requirement_id": "RQ-SYN-2", "parameter": "X_оси", "nominal_or_limit": x},
         common | {"requirement_id": "RQ-SYN-3", "parameter": "Y_оси", "nominal_or_limit": y},
     ]
-    folder, synthetic, base = synthetic_kit(tmp_path, 3, hole_in_pocket, rows)
+    folder, synthetic, base = synthetic_kit(tmp_path, 3, lambda solid, base: hole_in_pocket(solid, base, diameter), rows)
     output = analyze_kit(synthetic)
     features = linked_features(output.payload)
     assert BASE_ELEMENTS | {"H05"} == set(features)
     pocket_depth = linked_features(base)["P01"].dims["depth"]
-    assert features["H05"].dims == pytest.approx({"dia": 4, "depth": base.bbox.z - pocket_depth})
+    assert features["H05"].dims == pytest.approx({"dia": diameter, "depth": base.bbox.z - pocket_depth})
     assert not output.questions
 
     status = main([
         "run", "--kit", str(folder), "--common", str(COMMON),
-        "--output", str(tmp_path / "runs"), "--llm", "none",
+        "--output", str(tmp_path / "runs"), "--llm", "none", "--require-ready",
     ])
     console = capsys.readouterr()
-    assert status == 0, console.err
-    run = Path(json.loads(console.out)["run_dir"])
+    result = json.loads(console.out)
+    assert result["readiness"]["status"] == expected, console.err
+    assert status == (0 if expected == "ready" else 3), console.err
+    run = Path(result["run_dir"])
     route = json.loads((run / "03_route.json").read_text(encoding="utf-8"))
     operations = {op["op_code"]: op for op in route["payload"]["ops"] if op["op_code"]}
     assert "RQ-09" in operations["OP30"]["requirement_ids"]
-    # Технологию для нового отверстия выбирает A3; A2 отвечает за то, что элемент дошёл до маршрута.
     new_hole = next(link.fid for link in output.payload.links if link.element_id == "H05")
-    assert any(new_hole in op["features"] for op in route["payload"]["ops"])
+    operation = next(op for op in route["payload"]["ops"] if new_hole in op["features"])
+    process = json.loads((run / "04_process.json").read_text(encoding="utf-8"))["payload"]
+    control = [line for line in process["inspection_card"]["lines"] if line["requirement_id"].startswith("RQ-SYN")]
+    assert len(control) == 3 and all(line["instrument_ok"] for line in control)
+    if expected == "ready":
+        assert operation["op_code"] == "OP40" and operation["status"] == "planned"
+        assert any("RQ-SYN-1" in tr["requirement_refs"]
+                   for card in process["op_cards"] if card["op_code"] == "OP40"
+                   for tr in card["transitions"])
+    else:
+        assert operation["status"] == "blocked" and operation["reason_code"] == "NO_TOOL_FOR_DIA"
 
 
 def test_synthetic_unmatched_requirement_question_names_rows(tmp_path):

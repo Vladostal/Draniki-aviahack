@@ -13,6 +13,9 @@ from pathlib import Path
 
 from docx import Document
 from docx.document import Document as DocxDocument
+from docx.opc.constants import RELATIONSHIP_TYPE
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
@@ -22,6 +25,24 @@ SOURCE_COLOR = RGBColor(0x59, 0x59, 0x59)
 
 # Ячейка: основной текст и (необязательно) строка «откуда число» мелким шрифтом.
 CellValue = tuple[str, str | None] | str
+
+
+def add_file_link(doc: DocxDocument, title: str, filename: str) -> None:
+    """Добавляет ссылку Word на соседний файл комплекта."""
+    paragraph = doc.add_paragraph()
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), paragraph.part.relate_to(filename, RELATIONSHIP_TYPE.HYPERLINK, is_external=True))
+    run = OxmlElement("w:r")
+    style = OxmlElement("w:rPr")
+    underline = OxmlElement("w:u")
+    underline.set(qn("w:val"), "single")
+    style.append(underline)
+    run.append(style)
+    text = OxmlElement("w:t")
+    text.text = title
+    run.append(text)
+    link.append(run)
+    paragraph._p.append(link)
 
 
 def section_document(template: Path, title: str) -> DocxDocument:
