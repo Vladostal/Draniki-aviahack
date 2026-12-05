@@ -8,7 +8,7 @@ from pathlib import Path
 from cncplan.contracts.common import Envelope, SourceRef
 from cncplan.contracts.forecast import ForecastReport, format_risk
 
-AGENT_VERSION = "a6-0.2.2"
+AGENT_VERSION = "a6-0.2.3"
 LEVEL_RU = {"low": "низкий", "medium": "средний", "high": "высокий", "unknown": "не определён"}
 
 
@@ -24,8 +24,10 @@ def a07_02_rows(rep: ForecastReport, explain: dict[str, str] | None = None) -> l
     rows = []
     bounds = rep.levels.get("summary") or "не определены"
     dq = rep.data_quality
-    dq_txt = (f"сбросов наработки: {len(dq['operating_hours_resets'])}; разрывов каденции: {len(dq['time_gaps'])}; "
-              f"дублей: {len(dq['duplicates'])}")
+    dq_txt = dq.get("forecast_unavailable") or (
+        f"сбросов наработки: {len(dq.get('operating_hours_resets', []))}; "
+        f"разрывов каденции: {len(dq.get('time_gaps', []))}; дублей: {len(dq.get('duplicates', []))}"
+    )
     for f in rep.forecasts:
         if f.risk is None:
             risk_txt = f"нет оценки ({f.status})"
@@ -51,7 +53,9 @@ def metrics_markdown(rep: ForecastReport) -> str:
     """Отчёт для жюри: разбиение, метрики, пороги, прогнозы, качество данных, допущения, вопросы."""
     m, b, f = rep.metrics, rep.baselines, _num
     L = [f"# Отчёт А6 · as_of = {rep.as_of.isoformat() if rep.as_of else '—'}", "",
-         f"result_id: `{rep.inputs['result_id']}`  ", f"Тип данных: {rep.data_type or 'не указан'}  "]
+         f"Тип данных: {rep.data_type or 'не указан'}  "]
+    if result_id := rep.inputs.get("result_id"):
+        L.append(f"result_id: `{result_id}`  ")
     if rep.model:
         L.append(f"Модель (валидация): `{rep.model.model_hash}` · C={rep.model.C} · признаков "
                  f"{len(rep.model.features)} ({rep.model.feature_set_version})  ")
@@ -61,11 +65,12 @@ def metrics_markdown(rep: ForecastReport) -> str:
         L += ["", f"**Модель не проверена:** {m['not_validated']}. Риск не выдаётся."]
     n_pos_train = rep.model.n_pos_train if rep.model else "—"
     n_ev_train = rep.model.n_events_train if rep.model else "—"
-    L += ["", "## Разбиение", "",
-          f"- граница: {rep.split.isoformat() if rep.split else '—'}; train: t+24ч < split → {m['n_train']} точек, "
-          f"{n_pos_train} положительных, {n_ev_train} отдельных отказов",
-          f"- проверка: t ≥ split и t+24ч ≤ конец покрытия A09 ({rep.inputs['labels_until']}) → {m['n_val']} точек, "
-          f"{m['n_val_pos']} положительных, {m['events_val']} отдельных отказов", ""]
+    if "n_train" in m:
+        L += ["", "## Разбиение", "",
+              f"- граница: {rep.split.isoformat() if rep.split else '—'}; train: t+24ч < split → {m['n_train']} точек, "
+              f"{n_pos_train} положительных, {n_ev_train} отдельных отказов",
+              f"- проверка: t ≥ split и t+24ч ≤ конец покрытия A09 ({rep.inputs['labels_until']}) → {m['n_val']} точек, "
+              f"{m['n_val_pos']} положительных, {m['events_val']} отдельных отказов", ""]
     if rep.model:
         wr, vr, pr = b.get("warning_rule", {}), b.get("vibration_rule", {}), b.get("prior", {})
         L += ["## Метрики позднего периода (валидационная модель)", "",
@@ -97,11 +102,16 @@ def metrics_markdown(rep: ForecastReport) -> str:
         L.append(f"| {x.machine_id} | {format_risk(x.risk)} | {x.level} | {x.status} | "
                  + "; ".join(f"{t.label_ru} ({t.contribution:+.2f})" for t in x.top_factors) + " |")
     dq = rep.data_quality
-    L += ["", "## Качество данных", "",
-          f"- отсечено после as_of: {dq['dropped_after_as_of']}", f"- сбросы наработки: {len(dq['operating_hours_resets'])}",
-          f"- разрывы каденции: {len(dq['time_gaps'])}; дубли: {len(dq['duplicates'])}",
-          f"- станки с телеметрией, но вне списка прогноза: {', '.join(dq['machines_without_forecast']) or 'нет'}",
-          "", "## Допущения", ""]
+    L += ["", "## Качество данных", ""]
+    if reason := dq.get("forecast_unavailable"):
+        L.append(f"- прогноз недоступен: {reason}")
+        L.extend(f"- {key}: {error}" for key, error in dq.get("input_errors", {}).items())
+    else:
+        L += [f"- отсечено после as_of: {dq['dropped_after_as_of']}",
+              f"- сбросы наработки: {len(dq['operating_hours_resets'])}",
+              f"- разрывы каденции: {len(dq['time_gaps'])}; дубли: {len(dq['duplicates'])}",
+              f"- станки с телеметрией, но вне списка прогноза: {', '.join(dq['machines_without_forecast']) or 'нет'}"]
+    L += ["", "## Допущения", ""]
     L += [f"- {a}" for a in rep.assumptions]
     if rep.questions:
         L += ["", "## Вопросы технологу", ""] + [f"- [{q.qid}] {q.text} Уточнить: {q.what_to_clarify} "

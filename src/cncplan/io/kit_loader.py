@@ -19,6 +19,7 @@ COMMON_FILES = {
     "A06_01": ".csv", "A06_02": ".csv", "A07_01": ".docx", "A07_02": ".docx",
     "A08": ".csv", "A09": ".csv",
 }
+FORECAST_FILES = {"A08", "A09"}
 # Каталоги, в которых не ищем файлы комплекта: служебные папки и результаты прогонов.
 SKIPPED_DIRECTORIES = {"runs", ".git", ".venv", "__pycache__", "inputs", "out"}
 MOSCOW = timezone(timedelta(hours=3))
@@ -309,10 +310,9 @@ def find_inputs(
     common_files = files_under(common)
     hint = f" Укажите --common <папка {COMMON_DIRECTORY}>."
     for code, suffix in COMMON_FILES.items():
-        paths[code] = single_file(
-            [p for p in common_files if p.name.lstrip("!").startswith(code) and p.suffix.lower() == suffix],
-            code, [common], hint,
-        )
+        matches = [p for p in common_files if p.name.lstrip("!").startswith(code) and p.suffix.lower() == suffix]
+        if matches or code not in FORECAST_FILES:
+            paths[code] = single_file(matches, code, [common], hint)
     if telemetry is not None:
         paths["telemetry"] = participant_path(telemetry)
     return folder, common, paths
