@@ -32,6 +32,9 @@ def write_mk(d: c.DocInput, out: Path) -> Path:
     fill_rows(doc.tables[0], c.mk_rows(d))
     for note in c.mk_notes(d):
         add_text(doc, note, size=9)
+    if scheme := d.scheme_links.get("OP15"):
+        seq, name = scheme
+        add_file_link(doc, f"Операция {seq} · Схема перемещения (PDF)", name)
     return save(doc, out / "МК.docx", f"МК {d.kit.order.part_id}", d.as_of)
 
 
@@ -55,6 +58,9 @@ def write_tk(d: c.DocInput, card: InspectionCard, out: Path) -> Path:
     fill_rows(doc.tables[0], c.tk_rows(card))
     for note in c.tk_notes(d, card):
         add_text(doc, note, size=9)
+    if scheme := d.scheme_links.get("OP80"):
+        _, name = scheme
+        add_file_link(doc, "Эскиз технического контроля (PDF)", name)
     return save(doc, out / file_name(card.card_id, card.op_code), f"{card.card_id} {d.kit.order.part_id}", d.as_of)
 
 

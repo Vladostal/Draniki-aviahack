@@ -144,6 +144,7 @@ class DocInput:
     run_dir: Path
     manifest: dict = field(default_factory=dict)
     forecast_version: str | None = None
+    scheme_links: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     @property
     def part(self) -> str:

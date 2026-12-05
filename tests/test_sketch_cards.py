@@ -124,20 +124,19 @@ def test_face_order_and_ambiguity(auto_run):
 
 
 def test_refusals_do_not_link_to_nonexistent_sketch(auto_run, tmp_path):
-    """Нет файла и ссылок для служебной, отсутствующей или заблокированной операции."""
+    """Нет файла и ссылок для отсутствующей или заблокированной операции."""
     base, _ = auto_run
-    for op, message in (("010", "не поддерживается"), ("999", "нет однозначной")):
-        code, result, err = cli("sketch", "--base", base, "--op", op, "--output", tmp_path)
-        assert code == 2 and message in err
-        out = Path(result["run_dir"]) / "out"
-        assert not list(out.glob("KE-*.pdf"))
-        assert 'href="KE-' not in (out / "Комплект_ТД.html").read_text(encoding="utf-8")
+    code, result, err = cli("sketch", "--base", base, "--op", "999", "--output", tmp_path)
+    assert code == 2 and "нет однозначной" in err
+    out = Path(result["run_dir"]) / "out"
+    assert not list(out.glob("KE-*.pdf"))
+    assert 'href="KE-' not in (out / "Комплект_ТД.html").read_text(encoding="utf-8")
     d = load_docs(base)
     op = next(op for op in d.route.ops if op.op_code == "OP30")
     op.status, op.reason_code = "blocked", "SYNTHETIC"
     with pytest.raises(SketchUnavailable, match="заблокирована"):
         eligible(d, op.seq, None)
-    d.route.ops = [operation for operation in d.route.ops if operation.op_code == "OP10"]
+    d.route.ops = [operation for operation in d.route.ops if operation.op_code in {"OP15", "OP80"}]
     with pytest.raises(SketchUnavailable, match="нет операций"):
         eligible(d, "auto", None)
 
