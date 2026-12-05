@@ -283,6 +283,8 @@ def test_cli_with_kit(tmp_path, capsys, monkeypatch):
     """CLI берёт момент из Задания и использует Anthropic с ключом из .env по умолчанию."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("QWEN_API_KEY", raising=False)
+    monkeypatch.delenv("CNCPLAN_LLM_PROVIDER", raising=False)
     monkeypatch.delenv("A6_LLM_MODEL", raising=False)
     (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=a6-test-key\nA6_LLM_MODEL=test-model\n", encoding="utf-8")
     fake = _FakeClient("Оценка риска рассчитана.")
@@ -298,6 +300,34 @@ def test_cli_with_kit(tmp_path, capsys, monkeypatch):
     assert "M01" in capsys.readouterr().out
     assert fake.calls and all(call["model"] == "test-model" for call in fake.calls)
     assert "[LLM] Оценка риска рассчитана." in (tmp_path / "a07_02_rows.csv").read_text(encoding="utf-8-sig")
+
+
+def test_cli_qwen_explanations(tmp_path, monkeypatch, np03_env):
+    """Записывает пояснение Qwen по станку и использует локальный текст при сбое API."""
+    from cncplan.agents.a6_forecast import __main__ as cli
+    from cncplan.llm.provider import LLMResult
+
+    monkeypatch.setenv("CNCPLAN_LLM_PROVIDER", "qwen")
+    monkeypatch.setenv("QWEN_API_KEY", "test-qwen-key")
+    monkeypatch.setenv("QWEN_MODEL", "test-qwen-model")
+    monkeypatch.setenv("QWEN_BASE_URL", "https://qwen.test/v1")
+    monkeypatch.setattr(cli, "forecast_kit", lambda kit, as_of: np03_env)
+    machines = []
+
+    def explain(model, task, facts, *, api_key, base_url):
+        assert (model, api_key, base_url) == ("test-qwen-model", "test-qwen-key", "https://qwen.test/v1")
+        machine = facts["machine_id"]
+        machines.append(machine)
+        answer = {"status": "ok", "text": "Оценка выполнена."} if machine == "M01" else {
+            "status": "fallback", "reason": "HTTP_503",
+        }
+        return LLMResult(provider="qwen", model=model, prompt_sha256="test", **answer)
+
+    monkeypatch.setattr(cli, "explain_qwen", explain)
+    assert a6_main(["--kit", str(KITS / "Команда_3"), "--out", str(tmp_path)]) == 0
+    assert "M01" in machines and len(machines) > 1
+    report = (tmp_path / "a07_02_rows.csv").read_text(encoding="utf-8-sig")
+    assert report.count("[LLM] Оценка выполнена.") == 1
 
 
 def test_cli_requires_as_of_without_kit():

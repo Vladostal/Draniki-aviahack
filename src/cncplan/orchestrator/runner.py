@@ -23,7 +23,9 @@ from cncplan.contracts.route import DocsReport, Infeasibility, ProcessPlan, Rout
 from cncplan.io.change_applier import AppliedChange
 from cncplan.io.kit_loader import Kit, build_kit, participant_path, source_ref
 from cncplan.llm.facts import forecast_facts, local_forecast_explanation, norms_facts, route_facts
-from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, explanation_prompt, read_llm_environment
+from cncplan.llm.provider import (
+    API_KEYS, API_PROVIDERS, LLMResult, LLMSettings, explain, explain_qwen, explanation_prompt, read_llm_environment,
+)
 
 from .checks import (
     Readiness, assess_readiness, check_documents, check_forecast, check_geometry,
@@ -302,6 +304,7 @@ def execute(
     timing: RunTiming | None = None,
     refresh_forecast_explanation: bool = False,
     sketch: str | None = None,
+    qwen_api_key: str | None = None,
 ) -> tuple[Path, Manifest]:
     """Сохраняет самостоятельный прогон с валидированными результатами.
 
@@ -310,9 +313,11 @@ def execute(
     """
     timing = timing or RunTiming()
     llm = llm or LLMSettings()
-    if api_key is None:
-        api_key = read_llm_environment()["ANTHROPIC_API_KEY"]
-    active_provider = llm.effective_provider(api_key)
+    env = read_llm_environment() if api_key is None or qwen_api_key is None else {}
+    keys = {provider: env[API_KEYS[provider]] if key is None else key
+            for provider, key in (("anthropic", api_key), ("qwen", qwen_api_key))}
+    active_provider = llm.effective_provider(keys["anthropic"], keys["qwen"])
+    forecast_provider = llm.forecast_provider or ("qwen" if active_provider == "qwen" else "anthropic")
     if reports.keys() & plugins.keys():
         raise ValueError("Для каждой роли укажите JSON-результат или адаптер")
     if "A5" in plugins and "A4" not in plugins:
@@ -369,16 +374,17 @@ def execute(
         event(agent, kind, file=FILES[agent], sha256=digest)
 
     def get_explanation(agent: str, task: str, facts: dict, provider: str,
-                        reuse: bool = False) -> tuple[ClaudeResult | None, bool, float, float | None]:
+                        reuse: bool = False) -> tuple[LLMResult | None, bool, float, float | None]:
         """Получает пояснение из API, заглушки или совпадающего базового прогона."""
         started = perf_counter_ns()
-        filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
-        model = llm.model_for(agent)
+        model = llm.model_for(agent, provider)
         result = None
-        if provider == "anthropic" and reuse and base is not None:
+        if (provider in API_PROVIDERS and reuse and previous is not None
+                and (provider != "qwen" or previous.llm.qwen_base_url == llm.qwen_base_url)):
+            filename = Path(FILES[agent]).with_suffix(f".{provider}.json").name
             previous_file = participant_path(base / filename)
             try:
-                cached = ClaudeResult.model_validate_json(previous_file.read_text(encoding="utf-8"))
+                cached = LLMResult.model_validate_json(previous_file.read_text(encoding="utf-8"))
             except (OSError, ValidationError, UnicodeError):
                 cached = None
             if cached and cached.provider == provider and cached.status == "ok" and cached.model == model and cached.text:
@@ -386,25 +392,29 @@ def execute(
                 if cached.prompt_sha256 == prompt_hash:
                     result = cached
         reused = result is not None
-        requested = provider == "anthropic" and not reused
-        if requested and not api_key:
+        requested = provider in API_PROVIDERS and not reused
+        key = keys.get(provider)
+        if requested and not key:
             return None, False, milliseconds(started, perf_counter_ns()), None
         api_started = perf_counter_ns()
         if result is None:
-            result = explain(model, task, facts, api_key=api_key if requested else None)
+            result = (explain_qwen(model, task, facts, api_key=key, base_url=llm.qwen_base_url)
+                      if provider == "qwen" else explain(model, task, facts, api_key=key))
         finished = perf_counter_ns()
         return result, reused, milliseconds(started, finished), milliseconds(api_started, finished) if requested else None
 
-    def record_explanation(agent: str, result: ClaudeResult | None, reused: bool,
+    def record_explanation(agent: str, result: LLMResult | None, reused: bool,
                            duration_ms: float, api_ms: float | None) -> None:
         """Сохраняет пояснение и длительность его получения в общем журнале."""
         if result is None:
             manifest.llm_status[agent] = "missing_api_key"
             event(agent, "llm", status="missing_api_key", api_requested=False, model=llm.model_for(agent))
             return
-        filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
+        suffix = ".qwen.json" if result.provider == "qwen" else ".anthropic.json"
+        filename = Path(FILES[agent]).with_suffix(suffix).name
         save(run_dir / filename, result)
-        manifest.outputs[f"{agent}_claude"] = filename
+        label = "qwen" if result.provider == "qwen" else "claude"
+        manifest.outputs[f"{agent}_{label}"] = filename
         manifest.llm_status[agent] = result.status
         event(
             agent, "llm_cache_hit" if reused else "llm", provider=result.provider,
@@ -532,7 +542,8 @@ def execute(
             timing.mark("verified_route")
 
         if active_provider != "none" and manifest.status != "invalid":
-            with ThreadPoolExecutor(max_workers=2) as pool:
+            # Параллельные запросы с одним ключом Qwen могут вызвать HTTP 429 на сервере МАИ.
+            with ThreadPoolExecutor(max_workers=1 if active_provider == "qwen" else 2) as pool:
                 a1_text = pool.submit(
                     get_explanation, "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
                     norms_facts(results["A1"].payload), active_provider, reuse=same_norms(base, results["A1"]),
@@ -547,7 +558,7 @@ def execute(
             note, reused, duration_ms, api_ms = get_explanation(
                 "A6", "Кратко опиши готовые оценки риска и ключевые факторы. Если оценки нет, укажи статус. "
                 "Не называй причины отказа и не рекомендуй выбор станка.",
-                forecast_facts(forecast), "anthropic", reuse=not refresh_forecast_explanation,
+                forecast_facts(forecast), forecast_provider, reuse=not refresh_forecast_explanation,
             )
             if note is not None and note.status == "fallback":
                 note = note.model_copy(update={"text": local_forecast_explanation(forecast)})

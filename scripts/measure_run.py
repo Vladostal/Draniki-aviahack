@@ -20,6 +20,7 @@ from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import XMLSyntaxError
 
 from cncplan.io.kit_loader import participant_path
+from cncplan.llm.provider import API_PROVIDERS
 from cncplan.orchestrator.runner import AGENT_NAMES, FILES
 
 # USD за миллион токенов: вход, выход, чтение кэша, запись 5 мин и запись 1 ч.
@@ -78,7 +79,7 @@ def price(event: dict, overrides: dict) -> float | None:
 def api_metrics(events: list[dict], overrides: dict, review: bool | None = None) -> dict:
     calls = [
         event for event in events
-        if event["kind"] == "llm" and event.get("api_requested", event.get("provider") == "anthropic")
+        if event["kind"] == "llm" and event.get("api_requested", event.get("provider") in API_PROVIDERS)
     ]
     priced = [price(event, overrides) for event in calls]
     accepted = sum(event.get("status") == "ok" for event in calls)
@@ -506,7 +507,7 @@ def write_cost_report(destination: Path, rows: list[dict], grouped: dict[str, li
                 for name in sorted(AGENT_NAMES)
             },
         }
-    report = {"currency": "USD", "cost_type": "anthropic_api_estimate", "average_per_run": averages, "runs": runs}
+    report = {"currency": "USD", "cost_type": "llm_api_estimate", "average_per_run": averages, "runs": runs}
     (destination / "costs.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

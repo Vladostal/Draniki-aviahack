@@ -75,6 +75,50 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def test_qwen_run_and_rerun(tmp_path, capsys, monkeypatch):
+    """Запрашивает Qwen по Chat Completions, записывает токены и переиспользует пояснения."""
+    monkeypatch.setenv("QWEN_API_KEY", "qwen-test-key")
+    monkeypatch.setenv("QWEN_BASE_URL", "https://qwen.test/v1")
+    monkeypatch.setenv("QWEN_MODEL", "qwen-test-model")
+    requests = []
+
+    def respond(request):
+        assert str(request.url) == "https://qwen.test/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer qwen-test-key"
+        body = json.loads(request.content)
+        assert body["model"] == "qwen-test-model"
+        assert body["response_format"] == {"type": "json_object"}
+        requests.append(body)
+        return httpx.Response(200, json={
+            "id": "test-qwen",
+            "model": body["model"],
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"text":"Расчёт выполнен."}'}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 4, "prompt_tokens_details": {"cached_tokens": 3}},
+        })
+
+    client = httpx.Client
+    monkeypatch.setattr(provider.httpx, "Client", lambda **kwargs: client(
+        transport=httpx.MockTransport(respond), **kwargs,
+    ))
+    result = cli_run(tmp_path, capsys, "--llm", "qwen")
+    assert result["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
+    assert len(requests) == 3
+    base = Path(result["run_dir"])
+    forecast = read_json(base / "06_forecast.qwen.json")
+    assert forecast["usage"] == {"input_tokens": 7, "output_tokens": 4, "cache_read_input_tokens": 3}
+    assert "qwen-test-key" not in (base / "manifest.json").read_text(encoding="utf-8")
+    assert main(["rerun", "--base", str(base), "--set", "A05_01.M01.available=no"]) == 0
+    updated = Path(json.loads(capsys.readouterr().out)["run_dir"])
+    assert len(requests) == 4
+    assert read_json(updated / "06_forecast.qwen.json") == forecast
+    events = [json.loads(line) for line in (updated / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {event["agent"] for event in events if event["kind"] == "llm_cache_hit"} == {"A1", "A6"}
+    monkeypatch.setenv("CNCPLAN_LLM_PROVIDER", "none")
+    forecast_only = cli_run(tmp_path, capsys, "--forecast-provider", "qwen")
+    assert forecast_only["llm_status"] == {"A6": "ok"}
+    assert len(requests) == 5
+
+
 def operation_map(run):
     """Операции итогового маршрута по ключу."""
     return {op["key"]: op for op in read_json(run / "03_route.json")["payload"]["ops"]}
@@ -312,7 +356,8 @@ def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
 def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     """Режим auto: без ключа — заглушка, с ключом из .env — вызов Claude."""
     monkeypatch.chdir(tmp_path)
-    for name in ("ANTHROPIC_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL"):
+    for name in ("ANTHROPIC_API_KEY", "QWEN_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL",
+                 "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL"):
         monkeypatch.delenv(name, raising=False)
     env = tmp_path / ".env"
     config = "CNCPLAN_LLM_PROVIDER=auto\nCNCPLAN_NORMS_MODEL=test-haiku\n"
