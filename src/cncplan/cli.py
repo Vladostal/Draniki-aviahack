@@ -25,11 +25,24 @@ from .llm.provider import LLM_PROVIDERS, LLMSettings, read_llm_environment  # no
 from .orchestrator.checks import check_kit  # noqa: E402
 from .orchestrator.diff import diff_runs, render_markdown, summary_lines  # noqa: E402
 from .orchestrator.runner import (  # noqa: E402
-    DEFAULT_PLUGINS, MODELS, Manifest, chain_summary, code_hash, execute, new_run_dir, read_manifest, save,
+    DEFAULT_PLUGINS, MODELS, Manifest, chain_summary, code_hash, execute, new_run_dir, read_manifest, release_documents, save,
 )
+from .orchestrator.timing import RunTiming  # noqa: E402
 
 CONTROL_HELP = "Разрешить комплект контрольной детали и файлы изменения, выданные жюри на защите"
 READY_HELP = "Вернуть код 3, если комплект требует решения технолога или не выпущен полностью"
+
+
+def operation_number(value: str) -> str:
+    """Приводит номер операции к формату маршрута."""
+    if not value.isascii() or not value.isdecimal() or not value.lstrip("0"):
+        raise argparse.ArgumentTypeError("Укажите положительный фактический номер операции")
+    return value.lstrip("0").zfill(3)
+
+
+def sketch_mode(value: str) -> str:
+    """Принимает автоматический выбор, отключение либо фактический номер."""
+    return value if value in ("auto", "none") else operation_number(value)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -53,7 +66,9 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим из .env")
     run.add_argument("--norms-model")
     run.add_argument("--route-model")
+    run.add_argument("--forecast-model", help="Модель Claude для пояснения A6; по умолчанию A6_LLM_MODEL или Sonnet")
     run.add_argument("--output", type=Path, default=Path("runs"))
+    run.add_argument("--sketch", type=sketch_mode, metavar="auto|НОМЕР|none", help="Выбор операции для КЭ")
     run.add_argument("--require-ready", action="store_true", help=READY_HELP)
 
     rerun = commands.add_parser("rerun", help="Повторить расчёт после изменения условий")
@@ -72,13 +87,22 @@ def parser() -> argparse.ArgumentParser:
     rerun_mode.add_argument("--dry-run", action="store_true")
     rerun_mode.add_argument("--require-ready", action="store_true", help=READY_HELP)
     rerun.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим базового прогона")
+    rerun.add_argument("--forecast-model", help="Замена модели Claude для A6 из базового прогона")
+    rerun.add_argument("--refresh-forecast-explanation", action="store_true",
+                       help="Запросить новое пояснение A6, даже если сохранённое ещё подходит")
     rerun.add_argument("--output", type=Path)
+    rerun.add_argument("--sketch", type=sketch_mode, metavar="auto|НОМЕР|none", help="По умолчанию выбор из базы")
     rerun.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
 
     diff = commands.add_parser("diff", help="Сравнить два сохранённых прогона")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     diff.add_argument("--out", type=Path, help="Папка для diff.json и diff.md")
+    sketch = commands.add_parser("sketch", help="Выпустить КЭ и документы по готовому прогону")
+    sketch.add_argument("--base", required=True, type=Path)
+    sketch.add_argument("--op", required=True, type=operation_number)
+    sketch.add_argument("--output", type=Path, help="По умолчанию соседняя папка sketches")
+    sketch.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
     return cli
 
 
@@ -103,6 +127,12 @@ def output(value: dict | list) -> None:
 def report(lines: list[str]) -> None:
     """Печатает человекочитаемую сводку в stderr (stdout остаётся JSON)."""
     print("\n".join(lines), file=sys.stderr)
+
+
+def report_sketch(result: dict | None) -> None:
+    """Печатает путь к эскизу или причину, по которой его нельзя выпустить."""
+    if result:
+        report([f"Карта эскизов: {result.get('path') or result['reason']}"])
 
 
 def parse_as_of(value: str | None):
@@ -148,11 +178,12 @@ def base_inputs(base: Path, manifest: Manifest) -> dict[str, Path]:
 
 def rerun(args: argparse.Namespace) -> int:
     """Пересчёт базового прогона с изменёнными условиями; результат — новый прогон и diff."""
+    timing = RunTiming()
     base = participant_path(args.base)
     previous = read_manifest(base)
     allowed = args.allow_control_kit or previous.control_kit_allowed
     allow_control_kit(allowed)
-    if previous.status in {"failed", "invalid", "running"}:
+    if previous.status in {"failed", "invalid", "running"} or previous.documents_from:
         raise ValueError("Для повторного расчёта нужен завершённый базовый прогон")
     if previous.code_sha256 != code_hash():
         raise ValueError("Код изменился. Выполните новый базовый прогон этой версией.")
@@ -195,31 +226,46 @@ def rerun(args: argparse.Namespace) -> int:
 
     run_dir = new_run_dir(args.output or base.parent)
     try:
-        kit = build_kit(previous.kit, previous.common, editor.materialize(run_dir / "inputs"), override)
+        with timing.stage("load_kit"):
+            kit = build_kit(previous.kit, previous.common, editor.materialize(run_dir / "inputs"), override)
     except Exception:
         shutil.rmtree(run_dir)
         raise
+    llm = previous.llm
+    if args.llm:
+        llm = llm.model_copy(update={"provider": args.llm, "forecast_enabled": args.llm in {"auto", "anthropic"}})
+    if args.forecast_model:
+        llm = llm.model_copy(update={"forecast_model": args.forecast_model})
     path, manifest = execute(
         kit, kit.order.as_of, run_dir.parent, plugins=previous.plugins, reports={}, changes=all_changes,
         base=base, run_dir=run_dir, source_inputs=previous.source_inputs, source_paths=source_paths,
         as_of_source="cli" if override else "order", control_kit_allowed=allowed,
-        llm=previous.llm.model_copy(update={"provider": args.llm or previous.llm.provider}),
+        llm=llm,
+        timing=timing,
+        refresh_forecast_explanation=args.refresh_forecast_explanation,
+        sketch=args.sketch,
     )
-    diff = diff_runs(base, path)
-    diff_json, diff_md = write_diff(diff, path)
+    with timing.stage("diff"):
+        diff = diff_runs(base, path)
+        diff_json, diff_md = write_diff(diff, path)
+    save(path / "timing.json", timing.snapshot())
     report(chain_summary(path, manifest) + ["", "Сравнение с базовым прогоном:"] + summary_lines(diff))
+    report_sketch(manifest.sketch_result)
     output({
         "run_dir": str(path), "status": manifest.status, "diff": str(diff_json), "diff_md": str(diff_md),
         "readiness": manifest.readiness.model_dump() if manifest.readiness is not None else None,
         "llm_status": manifest.llm_status,
+        **({"sketch": manifest.sketch_result} if manifest.sketch_result else {}),
     })
     return run_exit_code(manifest, args.require_ready)
 
 
 def run(args: argparse.Namespace) -> int:
     """Полный прогон комплекта всеми агентами (встроенные адаптеры, переопределяемые флагами)."""
+    timing = RunTiming()
     as_of = parse_as_of(args.as_of)
-    kit = load_kit(args.kit, args.common, args.telemetry, as_of)
+    with timing.stage("load_kit"):
+        kit = load_kit(args.kit, args.common, args.telemetry, as_of)
     reports = {agent: path for agent, path in {"A2": args.geometry, "A6": args.forecast}.items() if path}
     chosen = DEFAULT_PLUGINS | parse_plugins(args.agent)
     for agent in ("A2", "A6"):
@@ -237,16 +283,36 @@ def run(args: argparse.Namespace) -> int:
             provider=args.llm or env["CNCPLAN_LLM_PROVIDER"] or defaults.provider,
             norms_model=args.norms_model or env["CNCPLAN_NORMS_MODEL"] or defaults.norms_model,
             route_model=args.route_model or env["CNCPLAN_ROUTE_MODEL"] or defaults.route_model,
+            forecast_model=args.forecast_model or env["A6_LLM_MODEL"] or defaults.forecast_model,
+            forecast_enabled=args.llm not in {"none", "stub"},
         ),
         api_key=env["ANTHROPIC_API_KEY"],
+        timing=timing,
+        sketch=args.sketch,
     )
     report(chain_summary(path, manifest))
+    report_sketch(manifest.sketch_result)
     output({
         "run_dir": str(path), "status": manifest.status,
         "readiness": manifest.readiness.model_dump() if manifest.readiness is not None else None,
         "llm_status": manifest.llm_status,
+        **({"sketch": manifest.sketch_result} if manifest.sketch_result else {}),
     })
     return run_exit_code(manifest, args.require_ready)
+
+
+def sketch(args: argparse.Namespace) -> int:
+    """Выпускает отдельный комплект документов, используя сохранённые результаты агентов."""
+    base = participant_path(args.base)
+    allowed = args.allow_control_kit or read_manifest(base).control_kit_allowed
+    allow_control_kit(allowed)
+    path, manifest = release_documents(
+        base, args.output or base.parent / "sketches", args.op, control_kit_allowed=allowed,
+    )
+    result = manifest.sketch_result
+    report_sketch(result)
+    output({"run_dir": str(path), "status": manifest.status, "sketch": result})
+    return 0 if result and result["status"] == "written" else 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -265,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
             return rerun(args)
         if args.command == "run":
             return run(args)
+        if args.command == "sketch":
+            return sketch(args)
         kit = load_kit(args.kit, args.common, None, parse_as_of(args.as_of))
         issues = check_kit(kit)
         output({

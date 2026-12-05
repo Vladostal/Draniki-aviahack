@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter_ns
 from typing import Literal
 from uuid import uuid4
 
@@ -21,20 +21,22 @@ from cncplan.contracts.geometry import GeometryReport
 from cncplan.contracts.norms import NormsReport
 from cncplan.contracts.route import DocsReport, Infeasibility, ProcessPlan, RoutePlan
 from cncplan.io.change_applier import AppliedChange
-from cncplan.io.kit_loader import Kit, participant_path, source_ref
-from cncplan.llm.facts import norms_facts, route_facts
-from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, read_llm_environment
+from cncplan.io.kit_loader import Kit, build_kit, participant_path, source_ref
+from cncplan.llm.facts import forecast_facts, norms_facts, route_facts
+from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, explanation_prompt, read_llm_environment
 
 from .checks import (
     Readiness, assess_readiness, check_documents, check_forecast, check_geometry,
     check_inspection_coverage, check_kit, check_route,
 )
+from .timing import RunTiming, milliseconds
 
 FILES = {
     "A1": "01_norms.json", "A2": "02_geometry.json", "A6": "06_forecast.json",
     "A3": "03_route.json", "A4": "04_process.json", "A5": "05_docs.json",
 }
 MODELS = {"A2": GeometryReport, "A4": ProcessPlan, "A5": DocsReport, "A6": ForecastReport}
+SAVED_MODELS = MODELS | {"A1": NormsReport, "A3": RoutePlan}
 # Встроенные адаптеры: `cncplan run --kit X` без флагов запускает все шесть агентов.
 DEFAULT_PLUGINS = {
     "A2": "cncplan.agents.a2_geometry.agent:run",
@@ -89,6 +91,10 @@ class Manifest(BaseModel):
     output_hashes: dict[str, str] = Field(default_factory=dict)
     llm: LLMSettings = Field(default_factory=LLMSettings)
     llm_status: dict[str, str] = Field(default_factory=dict)
+    sketch: str = "finish"
+    sketch_target: dict | None = None
+    sketch_result: dict | None = None
+    documents_from: Path | None = None
 
 
 def save(path: Path, value: BaseModel | dict | list) -> None:
@@ -131,10 +137,11 @@ def snapshot_telemetry(kit: Kit, run_dir: Path) -> Kit:
 
 
 def code_hash() -> str:
-    """Хеш исходного кода пакета и uv.lock (версии библиотек): rerun разрешён только той же версией."""
+    """Хеш кода, ресурсов КЭ и uv.lock: rerun разрешён только той же версией."""
     root = Path(__file__).resolve().parents[1]
     digest = sha256()
-    for path in sorted(root.rglob("*.py")):
+    resources = (root / "agents" / "a5_docs" / "fonts").glob("*.ttf")
+    for path in sorted([*root.rglob("*.py"), *resources]):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(sha256(path.read_bytes()).digest())
     lock = root.parents[1] / "uv.lock"
@@ -192,7 +199,7 @@ def validated_result(agent: str, value: BaseModel | dict) -> Envelope:
         raise ValueError(f"{agent}: ожидается JSON-объект результата")
     if "payload" not in value:
         value = {"agent": agent, "version": "external", "payload": value}
-    result = Envelope[MODELS[agent]].model_validate(value)
+    result = Envelope[SAVED_MODELS[agent]].model_validate(value)
     if result.agent != agent:
         raise ValueError(f"{agent}: получен результат другого агента ({result.agent})")
     return result
@@ -292,12 +299,16 @@ def execute(
     run_dir: Path | None = None, source_inputs: dict[str, SourceRef] | None = None,
     source_paths: dict[str, Path] | None = None,
     as_of_source: Literal["order", "cli"] = "order", control_kit_allowed: bool = False,
+    timing: RunTiming | None = None,
+    refresh_forecast_explanation: bool = False,
+    sketch: str | None = None,
 ) -> tuple[Path, Manifest]:
     """Сохраняет самостоятельный прогон с валидированными результатами.
 
     При `base` агенты A2/A6 берутся из базового прогона, только если отпечаток их входов
     не изменился; иначе они пересчитываются адаптером. A1, A3, A4 и A5 считаются всегда.
     """
+    timing = timing or RunTiming()
     llm = llm or LLMSettings()
     if api_key is None:
         api_key = read_llm_environment()["ANTHROPIC_API_KEY"]
@@ -307,6 +318,15 @@ def execute(
     if "A5" in plugins and "A4" not in plugins:
         raise ValueError("Для подключения A5 требуется адаптер A4")
     previous = read_manifest(base) if base is not None else None
+    sketch_target = None
+    if sketch is None and previous is not None:
+        sketch = previous.sketch
+        if sketch not in ("finish", "auto", "none"):
+            sketch, sketch_target = "previous", previous.sketch_target
+    if sketch not in (None, "finish", "none") and "A5" not in plugins:
+        raise ValueError("Для выпуска КЭ требуется агент A5")
+    if sketch is None:
+        sketch = "finish" if plugins.get("A5") == DEFAULT_PLUGINS["A5"] else "none"
 
     run_dir = run_dir or new_run_dir(root)
     original_files = source_inputs or kit.files
@@ -329,6 +349,7 @@ def execute(
         fingerprints={agent: fingerprint(agent, kit, as_of) for agent in AGENT_INPUTS},
         plugins=plugins, changes=changes or [], reused_from=base, status="running", llm=llm,
         control_kit_allowed=control_kit_allowed, issues=check_kit(kit),
+        sketch=sketch, sketch_target=sketch_target,
     )
     results = {}
 
@@ -347,25 +368,40 @@ def execute(
         manifest.output_hashes[agent] = digest
         event(agent, kind, file=FILES[agent], sha256=digest)
 
-    def get_explanation(agent: str, task: str, facts: dict, reuse: bool = False) -> tuple[ClaudeResult, bool, int]:
+    def get_explanation(agent: str, task: str, facts: dict, provider: str,
+                        reuse: bool = False) -> tuple[ClaudeResult | None, bool, float, float | None]:
         """Получает пояснение из API, заглушки или совпадающего базового прогона."""
-        started = perf_counter()
+        started = perf_counter_ns()
         filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         model = llm.model_for(agent)
         result = None
-        if active_provider == "anthropic" and reuse and base is not None:
+        if provider == "anthropic" and reuse and base is not None:
             previous_file = participant_path(base / filename)
-            if previous_file.is_file():
+            try:
                 cached = ClaudeResult.model_validate_json(previous_file.read_text(encoding="utf-8"))
-                if cached.status == "ok" and cached.model == model:
+            except (OSError, ValidationError, UnicodeError):
+                cached = None
+            if cached and cached.provider == provider and cached.status == "ok" and cached.model == model and cached.text:
+                _, _, prompt_hash = explanation_prompt(task, facts)
+                if cached.prompt_sha256 == prompt_hash:
                     result = cached
         reused = result is not None
+        requested = provider == "anthropic" and not reused
+        if requested and not api_key:
+            return None, False, milliseconds(started, perf_counter_ns()), None
+        api_started = perf_counter_ns()
         if result is None:
-            result = explain(model, task, facts, api_key=api_key if active_provider == "anthropic" else None)
-        return result, reused, round((perf_counter() - started) * 1000)
+            result = explain(model, task, facts, api_key=api_key if requested else None)
+        finished = perf_counter_ns()
+        return result, reused, milliseconds(started, finished), milliseconds(api_started, finished) if requested else None
 
-    def record_explanation(agent: str, result: ClaudeResult, reused: bool, duration_ms: int) -> None:
+    def record_explanation(agent: str, result: ClaudeResult | None, reused: bool,
+                           duration_ms: float, api_ms: float | None) -> None:
         """Сохраняет пояснение и длительность его получения в общем журнале."""
+        if result is None:
+            manifest.llm_status[agent] = "missing_api_key"
+            event(agent, "llm", status="missing_api_key", api_requested=False, model=llm.model_for(agent))
+            return
         filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         save(run_dir / filename, result)
         manifest.outputs[f"{agent}_claude"] = filename
@@ -373,6 +409,8 @@ def execute(
         event(
             agent, "llm_cache_hit" if reused else "llm", provider=result.provider,
             model=result.model, status=result.status, reason=result.reason, duration_ms=duration_ms,
+            api_requested=api_ms is not None, api_ms=api_ms, response_model=result.response_model,
+            usage=result.usage if api_ms is not None else None,
         )
 
     def initial(agent: str) -> tuple[Envelope, str]:
@@ -383,7 +421,7 @@ def execute(
         if agent == "A1":
             # A1 считается всегда: правила и причины применимости строятся по данным комплекта.
             manifest.agents[agent] = "пересчёт" if previous is not None else "расчёт"
-            return a1_norms.run(kit, sketch=plugins.get("A5") == DEFAULT_PLUGINS["A5"]), (
+            return a1_norms.run(kit, sketch=manifest.sketch != "none" and "A5" in plugins), (
                 "recomputed" if previous is not None else "output"
             )
         same_inputs = previous is not None and previous.fingerprints.get(agent) == manifest.fingerprints[agent]
@@ -401,10 +439,18 @@ def execute(
         spec = plugins.get(agent, DEFAULT_PLUGINS[agent])
         return plugin_result(agent, spec, RunContext(kit, as_of, run_dir)), kind
 
+    def timed_initial(agent: str) -> tuple[Envelope, str]:
+        with timing.stage(agent):
+            return initial(agent)
+
     save(run_dir / "manifest.json", manifest)
     save(run_dir / "00_kit.json", {
         "order": kit.order.model_dump(mode="json"),
         "files": {name: ref.model_dump(mode="json") for name, ref in kit.files.items()},
+        "relative_files": {
+            name: path.relative_to(run_dir.resolve()).as_posix()
+            for name in kit.files if (path := kit.path(name)).is_relative_to(run_dir.resolve())
+        },
         "machines": {key: machine.model_dump(mode="json") for key, machine in kit.machines.items()},
     })
     save(run_dir / "changeset.json", [item.model_dump(mode="json") for item in manifest.changes])
@@ -413,7 +459,7 @@ def execute(
             pending = {}
             for agent in ("A1", "A2", "A6"):
                 event(agent, "started")
-                pending[pool.submit(initial, agent)] = agent
+                pending[pool.submit(timed_initial, agent)] = agent
             for future in as_completed(pending):
                 agent = pending[future]
                 try:
@@ -434,13 +480,15 @@ def execute(
         process = None
         for iteration in range(1, MAX_ITERATIONS + 1):
             event("A3", "started", iteration=iteration)
-            route = a3_route.run(kit, results["A1"].payload, geometry, forecast, rejected, iteration)
+            with timing.stage("A3"):
+                route = a3_route.run(kit, results["A1"].payload, geometry, forecast, rejected, iteration)
             record_result("A3", route)
             save(run_dir / f"03_route.iter{iteration}.json", route)
             if "A4" not in plugins:
                 break
             event("A4", "started", iteration=iteration)
-            process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
+            with timing.stage("A4"):
+                process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
             record_result("A4", process)
             save(run_dir / f"04_process.iter{iteration}.json", process)
             refusals = validate_refusals(route.payload, process.payload.infeasible)
@@ -460,7 +508,8 @@ def execute(
                 # A4 ещё раз на заблокированном маршруте: вместо ОК спорных операций — заглушки
                 # с причиной отказа, чтобы 03_route, 04_process и документы совпадали.
                 event("A4", "started", iteration=iteration, after="replan_limit")
-                process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
+                with timing.stage("A4"):
+                    process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
                 record_result("A4", process, "replan_limit")
                 if process.payload.infeasible:
                     manifest.issues.append(
@@ -479,18 +528,30 @@ def execute(
         else:
             manifest.status = "process_only" if process is not None else "route_only"
 
+        if manifest.status != "invalid":
+            timing.mark("verified_route")
+
         if active_provider != "none" and manifest.status != "invalid":
             with ThreadPoolExecutor(max_workers=2) as pool:
                 a1_text = pool.submit(
                     get_explanation, "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
-                    norms_facts(results["A1"].payload), reuse=same_norms(base, results["A1"]),
+                    norms_facts(results["A1"].payload), active_provider, reuse=same_norms(base, results["A1"]),
                 )
                 a3_text = pool.submit(
                     get_explanation, "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
-                    route_facts(route.payload),
+                    route_facts(route.payload), active_provider,
                 )
                 record_explanation("A1", *a1_text.result())
                 record_explanation("A3", *a3_text.result())
+        if llm.forecast_enabled:
+            forecast_text = get_explanation(
+                "A6", "Кратко опиши готовые оценки риска и ключевые факторы. Если оценки нет, укажи статус. "
+                "Не называй причины отказа и не рекомендуй выбор станка.",
+                forecast_facts(forecast), "anthropic", reuse=not refresh_forecast_explanation,
+            )
+            record_explanation("A6", *forecast_text)
+        if any(status != "missing_api_key" for status in manifest.llm_status.values()):
+            timing.mark("explanations_finished")
 
         if "A5" in plugins and manifest.status != "invalid":
             assert process is not None  # A5 подключается только при наличии A4.
@@ -498,12 +559,19 @@ def execute(
             (run_dir / "out").mkdir()
             # A5 читает manifest.json из папки прогона: сохраняем актуальное состояние до выпуска.
             save(run_dir / "manifest.json", manifest)
-            docs = plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy()))
+            with timing.stage("A5"):
+                docs = plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy()))
             record_result("A5", docs)
+            timing.mark("documents_saved")
+            manifest.sketch_result = getattr(docs.payload, "sketch", None)
+            if manifest.sketch_result and manifest.sketch_result.get("target"):
+                manifest.sketch_target = manifest.sketch_result["target"]
             checks.extend((check_inspection_coverage(kit, process.payload), check_documents(run_dir, docs.payload)))
             save(run_dir / "invariants.json", [check.model_dump() for check in checks])
             if any(not check.ok for check in checks):
                 manifest.status = "invalid"
+        elif manifest.sketch != "none" and manifest.status == "invalid":
+            manifest.sketch_result = {"status": "unavailable", "reason": "Проверка итогового маршрута не пройдена."}
         for agent in ("A3", "A4", "A5"):
             if agent in results:
                 manifest.agents[agent] = "расчёт"
@@ -518,6 +586,65 @@ def execute(
         raise
     finally:
         save(run_dir / "issues.json", manifest.issues)
+        save(run_dir / "manifest.json", manifest)
+        save(run_dir / "timing.json", timing.snapshot())
+    return run_dir, manifest
+
+
+def release_documents(base: Path, root: Path, op: str, *, control_kit_allowed: bool = False) -> tuple[Path, Manifest]:
+    """Повторно выпускает только A5 по проверенным снимкам и итоговым результатам."""
+    base = participant_path(base)
+    manifest = read_manifest(base)
+    if manifest.status not in {"complete", "blocked"} or manifest.documents_from or "A5" not in manifest.outputs:
+        raise ValueError("Для КЭ нужен завершённый прогон с итоговыми документами A5.")
+    if manifest.code_sha256 != code_hash():
+        raise ValueError("Код изменился. Выполните базовый прогон этой версией.")
+    root = participant_path(root)
+    if root.is_relative_to(base):
+        raise ValueError("Укажите папку выпуска вне исходного прогона.")
+    kit_path = participant_path(base / "00_kit.json")
+    saved_kit = json.loads(kit_path.read_text(encoding="utf-8"))
+    paths = {key: Path(item["file"]) for key, item in saved_kit["files"].items()}
+    for key, name in saved_kit.get("relative_files", {}).items():
+        target = participant_path(base / name)
+        if not target.is_relative_to(base / "inputs"):
+            raise ValueError(f"{key}: снимок вне папки входных файлов.")
+        paths[key] = target
+    if {key: source_ref(path).sha256 for key, path in paths.items()} != manifest.input_hashes:
+        raise ValueError("Файлы действующего комплекта изменились после расчёта. Выполните новый прогон.")
+    as_of = manifest.as_of if manifest.as_of_source == "cli" else None
+    kit = build_kit(manifest.kit, manifest.common, paths, as_of)
+    results = {}
+    for agent in ("A1", "A2", "A3", "A4", "A6"):
+        path = participant_path(base / FILES[agent])
+        if sha256(path.read_bytes()).hexdigest() != manifest.output_hashes.get(agent):
+            raise ValueError(f"{agent}: изменился файл результата базового прогона.")
+        results[agent] = rebase_cached_sources(load_envelope(path, agent), kit)
+    check_geometry(kit, results["A2"].payload)
+    run_dir = new_run_dir(root)
+    manifest = manifest.model_copy(update={
+        "documents_from": base, "sketch": op, "sketch_result": None, "sketch_target": None,
+        "agents": {"A5": "повторный выпуск"}, "outputs": {}, "output_hashes": {},
+        "input_snapshots": {}, "telemetry_snapshot": None,
+        "control_kit_allowed": control_kit_allowed,
+    })
+    save(run_dir / "manifest.json", manifest)
+    try:
+        result = plugin_result("A5", manifest.plugins["A5"], RunContext(kit, manifest.as_of, run_dir, results))
+        validation = check_documents(run_dir, result.payload)
+        if not validation.ok:
+            raise ValueError(" ".join(validation.details))
+        manifest.sketch_result = getattr(result.payload, "sketch", None)
+        if manifest.sketch_result:
+            manifest.sketch_target = manifest.sketch_result.get("target")
+        path = run_dir / FILES["A5"]
+        save(path, result)
+        manifest.outputs["A5"] = FILES["A5"]
+        manifest.output_hashes["A5"] = sha256(path.read_bytes()).hexdigest()
+    except Exception:
+        manifest.status = "failed"
+        raise
+    finally:
         save(run_dir / "manifest.json", manifest)
     return run_dir, manifest
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import csv
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -278,12 +279,25 @@ def test_envelope_file_accepted_by_runner(np03_env, tmp_path):
     assert env.version and env.payload.data_type == "SYNTHETIC"
 
 
-def test_cli_with_kit(tmp_path, capsys):
-    """CLI с --kit берёт момент из Задания и пишет конверт, который принимает раннер."""
+def test_cli_with_kit(tmp_path, capsys, monkeypatch):
+    """CLI берёт момент из Задания и использует Anthropic с ключом из .env по умолчанию."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("A6_LLM_MODEL", raising=False)
+    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=a6-test-key\nA6_LLM_MODEL=test-model\n", encoding="utf-8")
+    fake = _FakeClient("Оценка риска рассчитана.")
+
+    def client(*, api_key, **kwargs):
+        assert api_key == "a6-test-key"
+        return nullcontext(fake)
+
+    monkeypatch.setattr("anthropic.Anthropic", client)
     assert a6_main(["--kit", str(KITS / "Команда_3"), "--out", str(tmp_path)]) == 0
     env = load_envelope(tmp_path / "06_forecast.json", "A6")
     assert env.payload.as_of == KIT3.order.as_of
     assert "M01" in capsys.readouterr().out
+    assert fake.calls and all(call["model"] == "test-model" for call in fake.calls)
+    assert "[LLM] Оценка риска рассчитана." in (tmp_path / "a07_02_rows.csv").read_text(encoding="utf-8-sig")
 
 
 def test_cli_requires_as_of_without_kit():

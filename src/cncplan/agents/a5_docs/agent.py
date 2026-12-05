@@ -54,26 +54,48 @@ def link_check(d: c.DocInput, files: list[dict]) -> list[str]:
     return problems
 
 
+def release_sketch(d: c.DocInput, out: Path, files: list[dict]) -> dict | None:
+    """Выпускает КЭ до записи ссылок в итоговые ОК, фиксирует результат или причину отказа."""
+    for card in d.cards + d.blocked:
+        card.ke_ref = None
+    mode = d.manifest.get("sketch", "finish")
+    if mode == "none":
+        return None
+    from .sketch import SketchUnavailable, eligible
+    from .sketch_pdf import write
+
+    try:
+        candidates = eligible(d, mode, d.manifest.get("sketch_target"))
+    except SketchUnavailable as error:
+        return {"status": "unavailable", "reason": str(error)}
+    failures = []
+    for sketch in candidates:
+        card = sketch.card
+        try:
+            path = write(d, sketch, out)
+        except SketchUnavailable as error:
+            failures.append(f"{card.seq}: {error}")
+            continue
+        card.ke_ref = path.name
+        item = describe(path, d.run_dir, "КЭ", card.card_id)
+        files.append(item)
+        return {"status": "written", "path": item["path"], "seq": card.seq, "card_id": card.card_id,
+                "target": sketch.target}
+    return {"status": "unavailable", "reason": " ".join(failures)}
+
+
 def run(ctx: "RunContext") -> Envelope[DocsReport]:
     """Входная точка A5 для раннера: пишет файлы в `run_dir/out`."""
     d = c.load(ctx)
     out = ctx.run_dir / "out"
     out.mkdir(parents=True, exist_ok=True)
-    from . import sketch
-
-    files = []
+    files = [describe(write_mk(d, out), ctx.run_dir, "МК")]
     sketch_issues = []
     try:
-        if generated := sketch.write(d, out):
-            seq, path = generated
-            card = d.card_of(seq)
-            if card is None:
-                raise ValueError(f"Нет ОК для карты эскизов операции {seq}.")
-            card.ke_ref = path.name
-            files.append(describe(path, ctx.run_dir, "КЭ", card.card_id))
+        sketch = release_sketch(d, out, files)
     except (OSError, RuntimeError, ValueError) as error:
+        sketch = {"status": "unavailable", "reason": str(error)}
         sketch_issues.append(f"Карта эскизов не выпущена: {error}")
-    files.insert(0, describe(write_mk(d, out), ctx.run_dir, "МК"))
     for card in d.cards + d.blocked:
         kind = "ОК-заглушка" if card.status == "blocked" else "ОК"
         files.append(describe(write_ok(d, card, out), ctx.run_dir, kind, card.card_id))
@@ -89,6 +111,8 @@ def run(ctx: "RunContext") -> Envelope[DocsReport]:
                           text="Не все ссылки МК ведут на выпущенные карты: " + "; ".join(problems))] if problems else []
     report = DocsReport(files=files, links_ok=not problems, questions_count=len(d.questions),
                         blocked_cards=[card.card_id for card in d.blocked])
+    if sketch:
+        report.sketch = sketch
     return Envelope[DocsReport](
         agent="A5", version=VERSION, payload=report, issues=[*problems, *sketch_issues], questions=questions,
         sources=[ctx.kit.files[key] for key in ("A07_01", "A07_02", "order") if key in ctx.kit.files],
