@@ -5,6 +5,7 @@
 Поэтому все агенты, читающие kit.path(...) или словари Kit, видят одно и то же.
 """
 
+import csv
 import json
 import re
 import shutil
@@ -218,13 +219,18 @@ class KitEditor:
             paths[code] = target
         if self.order_updates:
             target = folder / self.paths["order"].name
-            shutil.copyfile(self.paths["order"], target)
-            doc = Document(target)
-            for doc_table in doc.tables:
-                for row in doc_table.rows:
-                    if len(row.cells) == 2 and row.cells[0].text.strip() in self.order_updates:
-                        row.cells[1].text = self.order_updates[row.cells[0].text.strip()]
-            doc.save(target)
+            if target.suffix.lower() == ".csv":
+                # Задание в CSV: те же строки «Параметр,Значение», изменённые значения подставлены
+                with target.open("w", encoding="utf-8-sig", newline="") as stream:
+                    csv.writer(stream).writerows([label, value] for label, value in self.cells.items())
+            else:
+                shutil.copyfile(self.paths["order"], target)
+                doc = Document(target)
+                for doc_table in doc.tables:
+                    for row in doc_table.rows:
+                        if len(row.cells) == 2 and row.cells[0].text.strip() in self.order_updates:
+                            row.cells[1].text = self.order_updates[row.cells[0].text.strip()]
+                doc.save(target)
             paths["order"] = target
         return paths
 

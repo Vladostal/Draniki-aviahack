@@ -4,6 +4,10 @@
   GET  /                          → 302 на /v/<DEFAULT_VARIANT>/
   GET  /v/<name>/…, /static/…      → файлы из static/ (без выхода за её пределы)
   GET  /api/kits, /api/runs, /api/runs/<id>, /api/runs/<id>/compare/<other>, /api/jobs/<job_id>
+  GET  /api/kits/<id>/model, /api/runs/<id>/model → 3D-модель детали из STEP (model3d.py)
+  POST /api/kits                   → 201 загруженный комплект (uploads.py): {"files": [{"name", "content" (base64)}]}
+  GET  /api/templates, /api/templates/<имя> → шаблоны CSV для оператора (пример детали и справочники цеха)
+  POST /api/assistant              → ответ помощника технолога по данным прогона: {"run", "messages": [{role, content}]}
   POST /api/run, /api/rerun        → 202 {"job_id"}
   GET  /runs/<id>/out/…, diff.md, diff.json → документы прогона
 
@@ -13,6 +17,8 @@
 и, если браузер прислал Origin, только со своего же адреса.
 """
 
+import base64
+import binascii
 import ipaddress
 import json
 import mimetypes
@@ -28,14 +34,23 @@ from cncplan.orchestrator.diff import diff_runs
 
 from .jobs import JobConflict, JobManager
 from .summary import KITS_SUBDIR, RUN_ID, list_kits, list_runs, run_summary
+from .uploads import REQUIRED, TITLES, UploadError, save_kit, templates
 
 DEFAULT_PORT = 8765
 # Вариант интерфейса, который открывается по адресу «/».
 DEFAULT_VARIANT = "app"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REPO_ROOT = Path(__file__).resolve().parents[3]
-# Наибольший размер тела POST-запроса.
+# Наибольший размер тела POST-запроса; у загрузки комплекта (файлы в base64) — больше.
 MAX_BODY = 64 * 1024
+MAX_UPLOAD_BODY = 60 * 1024 * 1024
+# Помощник технолога: число реплик диалога в запросе и длина одной реплики.
+MAX_ASSISTANT_MESSAGES = 20
+MAX_ASSISTANT_TEXT = 4000
+# Папка загруженных комплектов внутри папки прогонов (не в git, как и прогоны).
+UPLOADS_SUBDIR = "uploads"
+# Шаблон: имя файла — буквы, цифры, «_», «-», точка.
+TEMPLATE_NAME = re.compile(r"^[\w\-.]{1,80}\.csv$")
 
 # Изменение условия: ТАБЛИЦА.КЛЮЧ.ПОЛЕ=ЗНАЧЕНИЕ или order.ПОЛЕ=ЗНАЧЕНИЕ, без пробелов и управляющих символов.
 SET_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[\w\-]+){1,3}=[^\s\x00-\x1f]{0,200}")
@@ -154,7 +169,13 @@ class WebServer(ThreadingHTTPServer):
         # Адрес, указанный при запуске (имя или IP): обращения к нему разрешены в заголовке Host.
         self.bind_host = str(address[0]).strip("[]").lower()
         self.jobs = JobManager(self.runs_root, repo_root)
+        self.uploads = self.runs_root / UPLOADS_SUBDIR
         super().__init__(address, Handler)
+
+    def kits(self) -> list[dict]:
+        """Комплекты участников из data/ и загруженные через интерфейс (новые сверху, с пометкой uploaded)."""
+        uploaded = [kit | {"uploaded": True} for kit in reversed(list_kits(self.uploads))]
+        return list_kits(self.data_dir) + uploaded
 
     def allowed_host(self, header: str | None) -> bool:
         """Заголовок Host допустим: localhost, IP-адрес или адрес запуска сервера; без заголовка — не браузер."""
@@ -178,7 +199,7 @@ class WebServer(ThreadingHTTPServer):
         """Папка комплекта: id из /api/kits или абсолютный путь участника."""
         if not isinstance(value, str) or not value.strip():
             raise ApiError(400, "Укажите комплект: kit")
-        for kit in list_kits(self.data_dir):
+        for kit in self.kits():
             if kit["id"] == value:
                 return Path(kit["path"])
         path = Path(value)
@@ -319,11 +340,20 @@ class Handler(BaseHTTPRequestHandler):
         """GET /api/…"""
         server = self.server
         if parts == ["kits"]:
-            self.send_json(list_kits(server.data_dir))
+            self.send_json(server.kits())
         elif parts == ["runs"]:
             self.send_json(list_runs(server.runs_root))
         elif len(parts) == 2 and parts[0] == "runs":
             self.send_json(run_summary(server.run_dir(parts[1])))
+        elif len(parts) == 3 and parts[0] in {"kits", "runs"} and parts[2] == "model":
+            self.send_model(parts[0], parts[1])
+        elif parts == ["templates"]:
+            self.send_json([
+                {"name": name, "kind": kind, "title": TITLES[kind], "required": kind in REQUIRED}
+                for name, (kind, _) in templates(server.data_dir).items()
+            ])
+        elif len(parts) == 2 and parts[0] == "templates":
+            self.send_template(parts[1])
         elif len(parts) == 4 and parts[0] == "runs" and parts[2] == "compare":
             before, after = server.run_dir(parts[1]), server.run_dir(parts[3])
             try:
@@ -337,6 +367,68 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(status)
         else:
             raise ApiError(404, "Метод API не найден")
+
+    def send_model(self, scope: str, key: str) -> None:
+        """3D-модель детали: по комплекту (до расчёта) или по прогону (с шагами маршрута)."""
+        # OCC загружается только при первом запросе модели: запуск сервера и остальные ответы не ждут его
+        from .model3d import kit_model, run_model
+
+        try:
+            model = kit_model(self.server.kit_path(key)) if scope == "kits" else run_model(self.server.run_dir(key))
+        except (OSError, ValueError) as error:
+            raise ApiError(400, f"3D-модель не построена: {error}") from None
+        self.send_json(model)
+
+    def send_template(self, name: str) -> None:
+        """Шаблон CSV для оператора — файлом для сохранения."""
+        found = templates(self.server.data_dir).get(name) if TEMPLATE_NAME.match(name) else None
+        if found is None:
+            raise ApiError(404, f"Шаблон {name} не найден")
+        self.send_bytes(200, found[1], MIME[".csv"], {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store",
+        })
+
+    def ask_assistant(self, body: dict) -> dict:
+        """POST /api/assistant: ответ помощника технолога по данным прогона (только чтение, см. cncplan.assistant)."""
+        run = body.get("run")
+        if not isinstance(run, str):
+            raise ApiError(400, "Укажите прогон: run")
+        run_dir = self.server.run_dir(run)
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages or len(messages) > MAX_ASSISTANT_MESSAGES:
+            raise ApiError(400, f"messages — список реплик (1…{MAX_ASSISTANT_MESSAGES})")
+        clean = []
+        for item in messages:
+            if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"} or not isinstance(item.get("content"), str):
+                raise ApiError(400, "Реплика — объект {role: user|assistant, content: текст}")
+            clean.append({"role": item["role"], "content": item["content"][:MAX_ASSISTANT_TEXT]})
+        # Помощник и его зависимости (anthropic, python-docx, reportlab) грузятся при первом вопросе
+        from cncplan.assistant.agent import answer
+
+        try:
+            return answer(run_dir, clean)
+        except (OSError, ValueError) as error:
+            raise ApiError(400, f"Помощник не ответил: {error}") from None
+
+    def upload_kit(self, body: dict) -> dict:
+        """POST /api/kits: файлы в base64 → проверенная папка комплекта → запись для списка комплектов."""
+        files = body.get("files")
+        if not isinstance(files, list) or not files:
+            raise ApiError(400, "Пришлите файлы комплекта: files — список {name, content}")
+        decoded = []
+        for item in files:
+            name, content = (item.get("name"), item.get("content")) if isinstance(item, dict) else (None, None)
+            if not isinstance(name, str) or not isinstance(content, str):
+                raise ApiError(400, "Каждый файл — объект {name, content} с содержимым в base64")
+            try:
+                decoded.append((Path(name).name, base64.b64decode(content, validate=True)))
+            except (binascii.Error, ValueError):
+                raise ApiError(400, f"{name}: содержимое не в base64") from None
+        try:
+            folder = save_kit(self.server.uploads, self.server.data_dir, decoded)
+        except UploadError as error:
+            raise ApiError(400, str(error)) from None
+        return next(kit for kit in self.server.kits() if Path(kit["path"]) == folder.resolve())
 
     def send_static(self, segments: list[str]) -> None:
         """Файл из static/; для каталога — его index.html."""
@@ -355,15 +447,17 @@ class Handler(BaseHTTPRequestHandler):
         if not allowed:
             raise ApiError(404, "Файл не найден")
         target = contained(run_dir, inner)
-        self.send_file(target, attachment=target.suffix.lower() == ".docx")
+        # Документы, переведённые помощником в другой формат (out/export/), — файлом для сохранения
+        exported = inner[:2] == ["out", "export"]
+        self.send_file(target, attachment=exported or target.suffix.lower() == ".docx")
 
-    def read_body(self) -> dict:
-        """Тело POST-запроса как JSON-объект."""
+    def read_body(self, limit: int = MAX_BODY) -> dict:
+        """Тело POST-запроса как JSON-объект (не больше limit байт)."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise ApiError(400, "Некорректный Content-Length") from None
-        if length < 0 or length > MAX_BODY:
+        if length < 0 or length > limit:
             raise ApiError(400, "Слишком большое тело запроса")
         raw = self.rfile.read(length) if length else b""
         try:
@@ -375,12 +469,18 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def route_post(self) -> None:
-        """POST /api/run и /api/rerun."""
+        """POST /api/run, /api/rerun и /api/kits (загрузка комплекта)."""
         self.check_host()
         self.check_post_origin()
         path = urlsplit(self.path).path.rstrip("/")
-        body = self.read_body()
+        body = self.read_body(MAX_UPLOAD_BODY if path == "/api/kits" else MAX_BODY)
         server = self.server
+        if path == "/api/kits":
+            self.send_json(self.upload_kit(body), HTTPStatus.CREATED)
+            return
+        if path == "/api/assistant":
+            self.send_json(self.ask_assistant(body))
+            return
         if path == "/api/run":
             kit = server.kit_path(body.get("kit"))
             job = self.start_job(server.jobs.start_run, kit, valid_as_of(body.get("as_of")))

@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from docx import Document
 
 from cncplan.agents.a3_route import KIND_NAMES
 from cncplan.agents.a4_process.models import InspectionCard, OpCard
@@ -22,7 +21,7 @@ from cncplan.contracts.common import Question
 from cncplan.contracts.forecast import ForecastReport, MachineForecast, format_risk
 from cncplan.contracts.geometry import GeometryReport
 from cncplan.contracts.route import RoutePlan
-from cncplan.io.kit_loader import Kit
+from cncplan.io.kit_loader import Kit, order_cells
 
 if TYPE_CHECKING:
     from cncplan.orchestrator.runner import RunContext
@@ -157,12 +156,8 @@ class DocInput:
 
 
 def read_order_cells(path: Path) -> dict[str, str]:
-    """Таблица «Параметр | Значение» Задания как словарь."""
-    doc = Document(path)
-    return {
-        row.cells[0].text.strip(): row.cells[1].text.strip()
-        for table in doc.tables for row in table.rows if len(row.cells) == 2
-    }
+    """Таблица «Параметр | Значение» Задания как словарь (Word или CSV — kit_loader.order_cells)."""
+    return order_cells(path)
 
 
 def machine_ops(kit: Kit, route: RoutePlan | None, machine_id: str) -> list[str]:

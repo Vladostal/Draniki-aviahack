@@ -187,9 +187,21 @@ def single_file(paths: list[Path], label: str, searched: list[Path], hint: str =
     return participant_path(paths[0])
 
 
+# Расширения файла производственного задания: таблица Word или CSV из двух столбцов «Параметр, Значение».
+ORDER_SUFFIXES = {".docx", ".csv"}
+
+
 def order_cells(path: Path) -> dict[str, str]:
-    """Строки таблиц задания «подпись → значение» (таблицы из двух столбцов)."""
-    doc = Document(participant_path(path))
+    """Строки задания «подпись → значение».
+
+    DOCX — таблицы из двух столбцов; CSV (U06: UTF-8 с BOM, разделитель «,») — строки «Параметр,Значение»
+    с теми же подписями, что в таблице Word: «Деталь», «Материал», «Заготовка», «Партия», «Момент прогноза».
+    """
+    path = participant_path(path)
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            return {row[0].strip(): row[1].strip() for row in csv.reader(stream) if len(row) >= 2 and row[0].strip()}
+    doc = Document(path)
     return {
         row.cells[0].text.strip(): row.cells[1].text.strip()
         for table in doc.tables
@@ -290,8 +302,8 @@ def find_inputs(
             "A02 (файл *_Требования.csv)", [folder],
         ),
         "order": single_file(
-            [p for p in part_files if p.suffix.lower() == ".docx" and "задание" in p.stem.casefold()],
-            "Задание (файл *_Задание.docx)", [folder],
+            [p for p in part_files if p.suffix.lower() in ORDER_SUFFIXES and "задание" in p.stem.casefold()],
+            "Задание (файл *_Задание.docx или *_Задание.csv)", [folder],
         ),
     }
     common_files = files_under(common)
