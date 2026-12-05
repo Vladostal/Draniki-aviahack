@@ -1,0 +1,109 @@
+/* Общие стили приложения (перенесено из варианта clay, static/v/clay/app.css):
+   переменные раскладки, цвет статуса в тексте, кнопки, баннер ошибки, секции, крупные числа, общие анимации.
+   Подписи не мельче 16px и не бледнее --color-neutral-700.
+   Стили конкретных блоков лежат рядом с компонентами. Только токены var(--…), без hex. */
+
+:root {
+  --wrap: 1760px;
+  --gutter: clamp(32px, 4vw, 88px);
+  --orbit: min(700px, 44vw);
+  --node: 96px;
+}
+
+/* scroll-padding-top — высота липкой шапки (96px) с зазором: фокус по Tab не уходит под шапку */
+html { scroll-behavior: smooth; scroll-padding-top: 104px; }
+body { font-size: 18px; line-height: 1.5; min-height: 100vh; overflow-x: hidden; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding-inline: var(--gutter); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+[hidden] { display: none !important; }
+svg { display: block; }
+button { font: inherit; color: inherit; }
+
+/* Иконки Lucide: обводка 2,75, цвет текущего текста */
+.btn-big svg, .btn-mid svg, .ico {
+  width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 2.75; stroke-linecap: round; stroke-linejoin: round;
+}
+.btn-big polygon { fill: currentColor; }
+
+/* ---------- Статус словом: цвет слова в строке текста (пилюль-статусов нет) ---------- */
+.tx-ok { color: var(--color-success); }
+.tx-bad { color: var(--color-danger); }
+.tx-warn { color: var(--color-warning); }
+.tx-sage { color: var(--color-accent-2-800); }
+
+/* ---------- Кнопки ---------- */
+.btn-big, .btn-mid {
+  display: inline-flex; align-items: center; justify-content: center; gap: 12px; cursor: pointer;
+  border: 0; border-radius: var(--radius-pill); font-family: var(--font-heading); font-weight: var(--font-heading-weight); line-height: 1;
+  background: var(--color-accent-700); color: var(--color-bg);
+  transition: background 0.2s var(--ease-out), scale 0.3s var(--ease-spring);
+}
+.btn-big { min-height: 64px; padding: 0 34px 0 28px; font-size: 26px; }
+.btn-mid { min-height: 52px; padding: 0 26px 0 22px; font-size: 21px; }
+.btn-big:hover, .btn-mid:hover { background: var(--color-accent-800); }
+.btn-big:active, .btn-mid:active { background: var(--color-accent-900); scale: 0.97; }
+.btn-big:disabled, .btn-mid:disabled { background: var(--color-neutral-300); color: var(--color-neutral-700); cursor: not-allowed; scale: 1; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+
+/* ---------- Баннер ошибки ---------- */
+.banner {
+  display: flex; gap: var(--space-4); align-items: flex-start; margin-top: var(--space-2);
+  padding: 22px 30px; border-radius: var(--radius-lg); background: var(--color-accent-200); color: var(--color-danger);
+  font-size: 20px; font-weight: 600;
+}
+.banner .ico { margin-top: 2px; }
+.banner details { margin-top: 8px; font-weight: 400; color: var(--color-text); font-size: 18px; }
+.banner pre { white-space: pre-wrap; margin: 8px 0 0; font-size: 16px; max-height: 240px; overflow: auto; }
+
+/* ---------- Сцена: фреза с агентами (Orbit) и заголовок прогона (Hero) ---------- */
+.stage {
+  display: grid; grid-template-columns: var(--orbit) minmax(0, 1fr); gap: clamp(40px, 5vw, 110px);
+  align-items: center; padding-top: 56px; padding-bottom: var(--space-8);
+}
+
+/* ---------- Крупные числа: сводка прогона (Hero) и «Что изменилось» (DiffView) ---------- */
+.metric { min-width: 0; }
+.metric-n {
+  margin: 0; display: flex; align-items: baseline; gap: 12px; position: relative; width: fit-content;
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: clamp(64px, 5.6vw, 112px); line-height: 1;
+  color: var(--color-accent); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.metric-n .unit { font-size: 0.4em; color: var(--color-text); }
+.metric-l { margin: 10px 0 0; font-size: 20px; line-height: 1.3; }
+.metric.ok .metric-n { color: var(--color-accent-2-700); }
+.metric.bad .metric-n { color: var(--color-danger); }
+@keyframes rise-in { from { opacity: 0; translate: 0 24px; } }
+@keyframes draw { from { stroke-dashoffset: 1; } }
+
+/* ---------- Общие блоки ---------- */
+.block { padding-top: 88px; }
+.block-head { margin-bottom: 30px; }
+.block-head h2 { margin: 0; font-size: clamp(44px, 3.6vw, 60px); line-height: 1.05; }
+.block-line { margin: 10px 0 0; font-size: 21px; color: var(--color-neutral-700); max-width: 52em; }
+.head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(40px, 5vw, 96px); align-items: start; }
+
+/* Стрелка «было → стало» внутри строки текста */
+.ico.ico-in { display: inline-block; width: 18px; height: 18px; vertical-align: -3px; }
+
+.foot { padding-top: 96px; padding-bottom: 48px; font-size: 18px; color: var(--color-neutral-700); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+}
+
+@media (max-width: 1180px) {
+  :root { --orbit: min(600px, 86vw); }
+  .stage { grid-template-columns: 1fr; justify-items: center; }
+  .two { grid-template-columns: 1fr; }
+}
+
+/* ---------- Экраны вместо длинной страницы: один экран во всю высоту под шапкой ---------- */
+.screen { min-height: calc(100vh - 96px); box-sizing: border-box; }
+.screen[hidden] { display: none !important; }
+main[data-screen] .block { padding-top: 40px; padding-bottom: 48px; }
+main[data-screen] .stage.screen { align-content: center; padding-block: 24px 40px; }
+/* «Изменения»: результат сверху, условия следующего пересчёта сразу под ним */
+main[data-screen="changes"] #diff-block:not([hidden]) + #cond-block { padding-top: 8px; }

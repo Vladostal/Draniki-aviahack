@@ -1,0 +1,21 @@
+/* Тёмная тема «Терракота ночью»: тёплый графит, терракота и шалфей. Шкалы перевёрнуты по светлоте
+   (как в тёмных палитрах Pitch Kit): шаг 100 ближе всего к фону, 900 дальше всего — правила
+   «100–300 для заливок, 700 для цветного текста» работают так же, как в светлой теме. */
+html[data-palette="clay-dark"] {
+  color-scheme: dark;
+  --color-bg: #1a1714; --color-surface: #27221d; --color-text: #f3ebe0;
+  --color-divider: color-mix(in srgb, #f3ebe0 16%, transparent);
+  --color-accent: #e08a52; --color-accent-2: #96a87c;
+  --color-neutral-100: #211d19; --color-neutral-200: #2b2620; --color-neutral-300: #3a332b; --color-neutral-400: #524940; --color-neutral-500: #6f665b; --color-neutral-600: #93897c; --color-neutral-700: #b7ad9f; --color-neutral-800: #d6cdc0; --color-neutral-900: #ede6db;
+  --color-accent-100: #2e1c11; --color-accent-200: #3f2515; --color-accent-300: #5c341b; --color-accent-400: #8c4c24; --color-accent-500: #c06a34; --color-accent-600: #e08a52; --color-accent-700: #f2a878; --color-accent-800: #f8c8a6; --color-accent-900: #fde6d6;
+  --color-accent-2-100: #1e2317; --color-accent-2-200: #272f1e; --color-accent-2-300: #36412b; --color-accent-2-400: #536140; --color-accent-2-500: #76875e; --color-accent-2-600: #98aa7e; --color-accent-2-700: #b8c89e; --color-accent-2-800: #d4e0c0; --color-accent-2-900: #edf3e1;
+  --deep: #2c2620; --deep-2: #3a322a; --deep-3: #4a4036;
+  --on-deep: #f3ebe0; --on-deep-soft: #d6cdc0; --on-deep-accent: #f2a878;
+  --deep-mark: #e08a52; --on-mark: #1a1714; --paper: #f6efe4; --paper-ink: #201c18;
+  --chart-a: var(--color-accent-600); --chart-b: var(--color-accent-2-600);
+  --chart-muted: var(--color-neutral-600); --chart-track: var(--color-neutral-300);
+  --color-danger: #ff8a7a; --color-success: #a6d68f; --color-warning: #ffc857; --shadow-ink: #000000;
+  --shadow-sm: 0 1px 2px color-mix(in srgb, #000 45%, transparent);
+  --shadow-md: 0 3px 10px color-mix(in srgb, #000 50%, transparent);
+  --shadow-lg: 0 12px 32px color-mix(in srgb, #000 60%, transparent);
+}

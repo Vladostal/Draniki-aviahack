@@ -1,0 +1,246 @@
+// Типизированный клиент JSON API сервера (src/cncplan/web/server.py) и режим ?mock=1.
+// Режим ?mock работает без сервера на образцах src/mock/*.json: события задачи отдаются постепенно
+// по реальным относительным временам журнала образца. ?mock=fail — прогон падает на A4;
+// ?mock=empty — прогонов ещё нет; ?mock=replan — расчёт с синтетическим возвратом A4 → A3.
+
+import type {
+  ApiError, Diff, Job, JobEvent, JobKind, JobStarted, Kit, RerunRequest, RunListItem, RunRequest, RunSummary,
+} from './types';
+
+/** Ошибка запроса: текст из поля error ответа сервера и HTTP-код (0 — сеть недоступна). */
+export class HttpError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+  }
+}
+
+/** Сколько ждём ответа сервера, мс: сервер отвечает сразу (расчёт идёт в фоне, POST даёт 202). */
+export const HTTP_TIMEOUT_MS = 5000;
+
+/**
+ * Запрос к API: JSON в теле и ответе; ошибка сервера — HttpError с его текстом.
+ * Без ответа за timeoutMs запрос прерывается (HttpError со статусом 0), чтобы опрос задачи
+ * не висел на зависшем сервере. Успешный ответ не в JSON (например, index.html от статического
+ * хостинга без прокси) — тоже ошибка, а не null.
+ */
+export async function http<T>(
+  method: 'GET' | 'POST', url: string, body?: unknown, timeoutMs: number = HTTP_TIMEOUT_MS,
+): Promise<T> {
+  const timeoutText = `нет ответа за ${String(timeoutMs / 1000).replace('.', ',')} с`;
+  const timedOut = (e: unknown) => e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    if (timedOut(e)) throw new HttpError(timeoutText, 0);
+    throw new HttpError(e instanceof Error ? e.message : String(e), 0);
+  }
+  let data: unknown = null;
+  let parsed = false;
+  try {
+    data = await res.json();
+    parsed = true;
+  } catch (e) {
+    // Тело оборвалось по таймауту — сервер завис посреди ответа
+    if (timedOut(e)) throw new HttpError(timeoutText, 0);
+    /* иначе ответ без JSON */
+  }
+  if (!res.ok) {
+    const message = (data as Partial<ApiError> | null)?.error || `Сервер ответил ${res.status}`;
+    throw new HttpError(message, res.status);
+  }
+  if (!parsed && res.status !== 204) throw new HttpError('Ответ сервера не JSON', res.status);
+  return data as T;
+}
+
+/** Клиент API: настоящий сервер или образцы (mock). */
+export interface Api {
+  /** true — данные из образцов, сервер не нужен. */
+  readonly mock: boolean;
+  getKits(): Promise<Kit[]>;
+  getRuns(): Promise<RunListItem[]>;
+  getRun(id: string): Promise<RunSummary>;
+  /** Diff прогонов: before — первый аргумент, after — второй. */
+  compareRuns(before: string, after: string): Promise<Diff>;
+  postRun(body: RunRequest): Promise<JobStarted>;
+  postRerun(body: RerunRequest): Promise<JobStarted>;
+  getJob(id: string): Promise<Job>;
+}
+
+const enc = encodeURIComponent;
+
+/** Клиент настоящего сервера. */
+export const realApi: Api = {
+  mock: false,
+  getKits: () => http<Kit[]>('GET', '/api/kits'),
+  getRuns: () => http<RunListItem[]>('GET', '/api/runs'),
+  getRun: (id) => http<RunSummary>('GET', `/api/runs/${enc(id)}`),
+  compareRuns: (before, after) => http<Diff>('GET', `/api/runs/${enc(before)}/compare/${enc(after)}`),
+  // Запуск: сервер сразу отвечает 202, но проверка комплекта и запуск процесса — с запасом
+  postRun: (body) => http<JobStarted>('POST', '/api/run', body, 10_000),
+  postRerun: (body) => http<JobStarted>('POST', '/api/rerun', body, 10_000),
+  getJob: (id) => http<Job>('GET', `/api/jobs/${enc(id)}`),
+};
+
+/** Клиент по адресу страницы: ?mock (любое значение) — образцы, иначе сервер. */
+export function createApi(search: string = typeof location === 'undefined' ? '' : location.search): Api {
+  const params = new URLSearchParams(search);
+  return params.has('mock') ? createMockApi(params.get('mock')) : realApi;
+}
+
+/* ---------- Режим ?mock ---------- */
+
+/** Пауза после последнего события до state = done, мс (раннер дописывает manifest). */
+const MOCK_TAIL_MS = 200;
+/** Через сколько мс после старта A4 эмулируется ошибка в режиме ?mock=fail. */
+const MOCK_FAIL_AFTER_MS = 500;
+
+interface Samples {
+  base: RunSummary;
+  rerun: RunSummary;
+  /** SYNTHETIC: базовый прогон с возвратом OP50 из A4 в A3 (итерация 2). */
+  replan: RunSummary;
+}
+
+let samplesCache: Promise<Samples> | null = null;
+
+/** Образцы грузятся отдельным чанком только в режиме ?mock. */
+function samples(): Promise<Samples> {
+  samplesCache ??= Promise.all([
+    import('./mock/mock-base.json'), import('./mock/mock-rerun.json'), import('./mock/mock-replan.json'),
+  ]).then(([base, rerun, replan]) => ({
+    base: base.default as unknown as RunSummary,
+    rerun: rerun.default as unknown as RunSummary,
+    replan: replan.default as unknown as RunSummary,
+  }));
+  return samplesCache;
+}
+
+/** Событие эмуляции: at — мс от старта задачи. */
+interface MockEvent {
+  at: number;
+  event: JobEvent;
+}
+
+interface MockJob {
+  kind: JobKind;
+  run: RunSummary;
+  t0: number;
+  events: MockEvent[];
+  total: number;
+}
+
+/**
+ * Журнал задачи по образцу: run.events с реальными относительными временами (от первого события).
+ * Образец без events (старый формат) даёт пустой журнал — задача просто завершается.
+ */
+export function mockTimeline(run: Pick<RunSummary, 'events'>): { events: MockEvent[]; total: number } {
+  const list = run.events || [];
+  const t0 = list.length ? Date.parse(list[0].ts) : 0;
+  let prev = 0;
+  const events = list.map((event) => {
+    const raw = Date.parse(event.ts) - t0;
+    prev = Number.isFinite(raw) ? Math.max(prev, raw) : prev;
+    return { at: prev, event };
+  });
+  return { events, total: prev + MOCK_TAIL_MS };
+}
+
+/**
+ * Клиент на образцах: mode — значение параметра ?mock. fail — расчёт падает на A4; empty — прогонов
+ * ещё нет; replan — «Рассчитать» проигрывает синтетический возврат OP50 из A4 в A3.
+ */
+export function createMockApi(mode: string | null): Api {
+  const fail = mode === 'fail';
+  const empty = mode === 'empty';
+  const withReplan = mode === 'replan';
+  const extraRuns: RunSummary[] = [];
+  const jobs = new Map<string, MockJob>();
+
+  const startJob = (kind: JobKind, run: RunSummary): JobStarted => {
+    const id = `mock-${kind}-${Date.now()}`;
+    jobs.set(id, { kind, run, t0: performance.now(), ...mockTimeline(run) });
+    if (empty && !extraRuns.find((r) => r.id === run.id)) extraRuns.push(run);
+    return { job_id: id };
+  };
+
+  /** Прогоны истории образцов, новые сверху. */
+  const allRuns = async (): Promise<RunSummary[]> => {
+    const { base, rerun, replan } = await samples();
+    if (empty) return [...extraRuns];
+    return withReplan ? [replan, rerun, base] : [rerun, base];
+  };
+
+  return {
+    mock: true,
+    async getKits() {
+      const { base } = await samples();
+      return ['Команда_1', 'Команда_2', 'Команда_3', 'Команда_4'].map((id, i) => ({
+        id, label: id, path: `/data/03/${id}`, part: id === 'Команда_3' ? base.part : `NP-0${i + 1}`,
+      }));
+    },
+    async getRuns() {
+      return (await allRuns()).map((r) => ({
+        id: r.id, created: r.agents[0]?.started ?? null, part: r.part, status: r.status, base: r.base,
+        changes: r.changes, duration_s: r.duration_s,
+      }));
+    },
+    async getRun(id) {
+      const { base, rerun, replan } = await samples();
+      return structuredClone([rerun, replan, base].find((r) => r.id === id) ?? base);
+    },
+    async compareRuns(before, after) {
+      const { rerun } = await samples();
+      return { ...structuredClone(rerun.diff as Diff), before, after };
+    },
+    async postRun() {
+      const { base, replan } = await samples();
+      return startJob('run', withReplan ? replan : base);
+    },
+    async postRerun() {
+      const { rerun } = await samples();
+      return startJob('rerun', rerun);
+    },
+    async getJob(id) {
+      const job = jobs.get(id);
+      if (!job) throw new HttpError('Задача не найдена', 404);
+      const now = performance.now() - job.t0;
+      let events = job.events.filter((e) => e.at <= now);
+      const a4 = fail ? job.events.find((e) => e.event.agent === 'A4' && e.event.kind === 'started') : undefined;
+      // Режим fail: задача не завершается успешно, даже если реальный журнал короче паузы до ошибки
+      let state: Job['state'] = now >= job.total && !a4 ? 'done' : 'running';
+      let error: string | null = null;
+      if (a4) {
+        const at = a4.at + MOCK_FAIL_AFTER_MS;
+        if (now > at) {
+          events = job.events.filter(
+            (e) => e.at <= at && e.event.agent !== 'A5' && !(e.event.agent === 'A4' && e.event.kind !== 'started'),
+          );
+          const message = 'A4: для OP30 нет станка с допустимыми режимами (эмуляция ошибки)';
+          events.push({ at, event: { ts: '', agent: 'A4', kind: 'failed', message } });
+          state = 'failed';
+          error = message;
+        }
+      }
+      const base = Date.parse(job.run.events?.[0]?.ts ?? job.run.agents[0]?.started ?? '') || Date.now();
+      return {
+        job_id: id, kind: job.kind, state,
+        run_id: state === 'done' || events.length ? job.run.id : null,
+        // Метки времени — реальные времена образца; у эмулированной ошибки — от его начала
+        events: events.map(({ at, event }) => ({ ...event, ts: event.ts || new Date(base + at).toISOString() })),
+        elapsed_s: Math.min(now, job.total) / 1000,
+        error,
+        stderr_tail: error ? 'Traceback (most recent call last):\n  ...\nRuntimeError: эмуляция' : '',
+      };
+    },
+  };
+}

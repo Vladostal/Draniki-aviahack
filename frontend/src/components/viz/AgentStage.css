@@ -1,0 +1,30 @@
+/* Сцена хода агентов (AgentStage) и временная сцена-список (StepList).
+   Колонку сетки задаёт .stage в global.css; ширина сцены — var(--orbit). */
+
+.agent-stage { display: flex; flex-direction: column; align-items: center; gap: var(--space-6); min-width: 0; }
+
+/* Повтор — вторичное действие: контур вместо заливки, крупный текст */
+.btn-mid.stage-replay {
+  background: transparent; color: var(--color-accent-700); border: 2px solid var(--color-accent-700);
+}
+.btn-mid.stage-replay:hover { background: var(--color-accent-100); }
+.btn-mid.stage-replay:active { background: var(--color-accent-200); }
+.stage-replay-slot { visibility: hidden; }
+
+/* Заглушка graph/conveyor: таймер и шаги списком; состояние шага — цветом номера агента */
+.viz-stub { width: var(--orbit); min-height: 420px; }
+.viz-stub-clock {
+  margin: 0 0 var(--space-6); font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: clamp(64px, 5.6vw, 96px);
+  line-height: 1; font-variant-numeric: tabular-nums; color: var(--color-accent);
+}
+.viz-stub-clock .unit { font-size: 0.4em; margin-left: 8px; color: var(--color-text); }
+.viz-stub-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.viz-stub-steps li {
+  display: grid; grid-template-columns: 11em minmax(0, 1fr); gap: var(--space-4); align-items: baseline;
+  font-size: 20px; line-height: 1.35; color: var(--color-text);
+}
+.viz-stub-agent { font-weight: 700; }
+.viz-stub-steps li[data-kind="running"] .viz-stub-agent { color: var(--color-accent-700); }
+.viz-stub-steps li[data-kind="cache_hit"] .viz-stub-agent { color: var(--color-accent-2-700); }
+.viz-stub-steps li[data-kind="replan"] .viz-stub-agent,
+.viz-stub-steps li[data-kind="failed"] .viz-stub-agent { color: var(--color-danger); }

@@ -58,3 +58,7 @@ NP-K_*
 
 # ── Вибрационные записи осциллографа (67 МБ, качаем с Drive, см. data/vibro/README.md) ──
 *.dat
+
+# ── Фронтенд (frontend/, сборка коммитится в src/cncplan/web/static/v/app/) ──
+node_modules/
+*.tsbuildinfo

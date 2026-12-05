@@ -1,0 +1,123 @@
+// Тесты маршрута и выбранной операции на образце перезапуска (M02 выключен, 8 операций ушли на M01)
+// и на его копии с заблокированной позицией (как в прогоне с удалённой строкой A06_01).
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import rerunSample from '../mock/mock-rerun.json';
+import type { Question, RouteOp, RunSummary } from '../types';
+import { RouteMap } from './RouteMap';
+import { OpDetail } from './OpDetail';
+
+const run = rerunSample as unknown as RunSummary;
+
+/** Заблокированная позиция без кода, станка и времени (как поз. 060 при удалённой строке A06_01.T05). */
+const blockedOp: RouteOp = {
+  ...run.route!.ops[5], op_code: null, seq: '060', name: '', status: 'blocked', machine_id: null, t_batch: null,
+  risk_effect: null, reason_code: 'RESOURCE_MISSING', candidates: [],
+};
+const blockedRun: RunSummary = {
+  ...run, route: { ...run.route!, batch_size: 50, total_planned_minutes: 1007, ops: run.route!.ops.map((o, i) => (i === 5 ? blockedOp : o)) },
+};
+const question: Question = {
+  qid: 'A3-unsupported:F005', origin_agent: 'A3', severity: 'blocker', affected_ops: ['060'],
+  text: '060 Элемент H04: нет строки справочника.', default_assumed: null,
+  what_to_clarify: 'Вернуть строки справочников или указать замену: в A06_01 нет оснастки T05 (переход P60A, OP60).',
+};
+
+describe('RouteMap', () => {
+  afterEach(cleanup);
+
+  it('дорожки станков, призраки выключенного M02 и строка под заголовком', () => {
+    const { container } = render(<RouteMap run={run} selectedOp="OP10" onSelectOp={() => {}} />);
+    const ids = [...container.querySelectorAll('.r-lane-id')].map((t) => t.textContent);
+    expect(ids).toEqual(['M01', 'M02', 'M03', 'Q01', 'LOG01']);
+    expect(container.querySelectorAll('.r-lane.off')).toHaveLength(1);
+    expect(container.querySelector('.r-off')?.textContent).toBe('выключен');
+    expect(container.querySelectorAll('.r-ghost')).toHaveLength(8);
+    expect(container.querySelectorAll('.r-g')).toHaveLength(10);
+    // Заголовка нет (вкладка подчёркнута в шапке): одна строка-итог с партией и общим временем
+    expect(container.querySelector('h2')).toBeNull();
+    expect(container.querySelector('#route-line')?.textContent).toBe('10 операций на 3 рабочих местах; партия 24 шт, 545,6 мин');
+    // Самый длинный столбик (OP80, 124 мин) выделен, подпись — с десятичной запятой
+    const hi = container.querySelectorAll('.r-bar.hi');
+    expect(hi).toHaveLength(1);
+    expect(screen.getByTestId('route-op-OP10').textContent).toContain('91,6');
+    expect(screen.getByTestId('route-op-OP10').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('.r-sel')).toBeTruthy();
+    expect(container.querySelector('.r-col-hi')).toBeTruthy();
+    expect(container.querySelector('.r-path.draw')?.getAttribute('d')).toMatch(/^M [\d.]+ [\d.]+ C /);
+  });
+
+  it('операция выбирается щелчком, Enter и Пробелом', () => {
+    const onSelect = vi.fn();
+    render(<RouteMap run={run} selectedOp={null} onSelectOp={onSelect} />);
+    fireEvent.click(screen.getByTestId('route-op-OP20'));
+    fireEvent.keyDown(screen.getByTestId('route-op-OP30'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByTestId('route-op-OP40'), { key: ' ' });
+    fireEvent.keyDown(screen.getByTestId('route-op-OP50'), { key: 'a' });
+    expect(onSelect.mock.calls.map((c) => c[0])).toEqual(['OP20', 'OP30', 'OP40']);
+  });
+
+  it('←/→ на узле выбирают соседнюю операцию, переводят фокус и не переключают экран', () => {
+    const onSelect = vi.fn();
+    const onWindowKey = vi.fn();
+    window.addEventListener('keydown', onWindowKey);
+    render(<RouteMap run={run} selectedOp="OP20" onSelectOp={onSelect} />);
+    fireEvent.keyDown(screen.getByTestId('route-op-OP20'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByTestId('route-op-OP25'));
+    fireEvent.keyDown(screen.getByTestId('route-op-OP10'), { key: 'ArrowLeft' });
+    window.removeEventListener('keydown', onWindowKey);
+    // У первой операции ← остаётся на ней же; до обработчика экранов на window событие не доходит
+    expect(onSelect.mock.calls.map((c) => c[0])).toEqual(['OP25', 'OP10']);
+    expect(onWindowKey).not.toHaveBeenCalled();
+  });
+
+  it('заблокированная позиция: без столбика, на дорожке «нет», в строке-итоге отдельно', () => {
+    const { container } = render(<RouteMap run={blockedRun} selectedOp={null} onSelectOp={() => {}} />);
+    const g = screen.getByTestId('route-op-seq-060');
+    expect(g.querySelector('.r-bar')).toBeNull();
+    expect(g.querySelector('.r-val')).toBeNull();
+    expect(container.querySelectorAll('.r-bar')).toHaveLength(9);
+    expect(container.querySelector('.r-lane-id.none')?.textContent).toBe('нет');
+    expect(container.querySelector('#route-line')?.textContent?.replace(/\s/g, ' '))
+      .toBe('9 операций на 3 рабочих местах, 1 не назначена; партия 50 шт, 1 007 мин');
+  });
+});
+
+describe('OpDetail', () => {
+  afterEach(cleanup);
+
+  it('кандидаты: выбранный первым с риском, исключённый — одним словом, недопущенные A05 — строкой', () => {
+    const op = run.route!.ops[0];
+    const { container } = render(<OpDetail op={op} />);
+    expect(container.querySelector('.od-code')?.textContent).toBe('OP10');
+    const cands = [...container.querySelectorAll('.cand')].map((c) => c.className);
+    expect(cands).toEqual(['cand chosen', 'cand rejected']);
+    expect(container.querySelector('.cand.chosen .cand-d')?.textContent).toBe('риск 3,0 × 10⁻⁷, низкий');
+    // Выключенный станок: без риска и без сырого «A05_01.available = no»
+    expect([...container.querySelectorAll('.cand.rejected .cand-d')].map((p) => p.textContent)).toEqual(['выключен']);
+    expect(container.querySelector('.cands-skip')?.textContent).toBe('Не предусмотрены для OP10 в A05: LOG01, M03, Q01');
+    expect(screen.getByTestId('risk-effect').textContent).not.toBe('');
+  });
+
+  it('единственный допущенный станок без пояснения A3 — словами, без строки «допустим»', () => {
+    const op = run.route!.ops.find((o) => o.op_code === 'OP80')!;
+    const { container } = render(<OpDetail op={{ ...op, risk_effect: null }} />);
+    expect(screen.getByTestId('risk-effect').textContent).toBe('Единственный станок, допущенный A05 для OP80');
+    expect(container.querySelector('.cand.chosen .cand-d')).toBeNull();
+    expect(container.textContent).not.toContain('не записано');
+  });
+
+  it('без операции — пустой блок; заблокированная — что уточнить из вопроса, без сырого кода', () => {
+    const { container, rerender } = render(<OpDetail op={null} />);
+    expect(screen.getByTestId('op-detail').childElementCount).toBe(0);
+    rerender(<OpDetail op={blockedOp} questions={[question]} />);
+    expect(container.querySelector('.od-code')?.textContent).toBe('поз. 060');
+    expect(container.querySelector('.od-name')?.textContent).toBe('Операция не назначена');
+    expect(container.querySelector('.od-meta')?.textContent).toBe('Нет станка, заблокирована: нет строки справочника');
+    expect(screen.getByTestId('risk-effect').textContent)
+      .toBe('Вернуть строки справочников или указать замену: в A06_01 нет оснастки T05 (переход P60A, OP60).');
+    expect(container.textContent).not.toContain('RESOURCE_MISSING');
+    expect(container.querySelector('[data-testid="candidates"]')).toBeNull();
+  });
+});

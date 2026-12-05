@@ -1,0 +1,89 @@
+/* Граф передачи (?viz=graph). Единицы шрифтов — в координатах viewBox 640: на экране 1440 сцена
+   шириной ~630px, поэтому 22 единицы ≈ 22px. Только токены var(--…); без градиентов и теней.
+   Движение включается атрибутом data-motion="on" (живой расчёт и повтор); без него сцена статична. */
+
+.g-stage { position: relative; width: var(--orbit); }
+.g-svg { width: 100%; height: auto; overflow: visible; }
+
+/* ---------- Трубы ---------- */
+.g-track { fill: none; stroke: var(--color-neutral-300); stroke-width: 8; stroke-linecap: round; }
+.g-edge[data-back="on"] .g-track { stroke: var(--color-neutral-400); stroke-width: 6; stroke-dasharray: 2 16; }
+.g-flow { fill: none; stroke: var(--color-accent-600); stroke-width: 8; stroke-linecap: round; }
+.g-flow[data-cached="on"] { stroke: var(--color-neutral-500); }
+.g-edge[data-back="on"] .g-flow { stroke: var(--color-accent-2-600); stroke-width: 6; }
+.g-head { fill: var(--color-neutral-400); }
+.g-head-on { fill: var(--color-accent-2-600); }
+.g-stage[data-motion="on"] .g-flow[data-fresh="on"] {
+  stroke-dasharray: 1 1; animation: g-draw 0.62s cubic-bezier(0.45, 0, 0.25, 1) both;
+}
+@keyframes g-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* Посылка: круг, едет по трубе (SMIL animateMotion), под узлом-получателем исчезает */
+.g-parcel { fill: var(--color-accent-700); stroke: var(--color-bg); stroke-width: 4; }
+.g-parcel[data-tone="cached"] { fill: var(--color-neutral-600); }
+.g-parcel[data-tone="back"] { fill: var(--color-accent-2-700); }
+/* К концу пути посылка гаснет: не остаётся полукругом на краю узла */
+.g-stage[data-motion="on"] .g-parcel { animation: g-parcel-out 0.62s linear both; }
+@keyframes g-parcel-out { 0%, 82% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------- Подписи рёбер: второстепенны — мельче и легче имён агентов, одна строка ---------- */
+.g-label { font-family: var(--font-body); font-size: 17px; font-weight: 500; fill: var(--color-neutral-800); }
+.g-label .g-num { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 21px; fill: var(--color-accent-700); }
+.g-label[data-cached="on"], .g-label[data-cached="on"] .g-num { fill: var(--color-neutral-700); }
+.g-label[data-back="on"], .g-label[data-back="on"] .g-num { fill: var(--color-accent-2-800); }
+/* Подпись на трубе: подложка цвета фона, труба уходит под текст */
+.g-label[data-pipe="on"] {
+  paint-order: stroke; stroke: var(--color-bg); stroke-width: 10px; stroke-linejoin: round;
+}
+.g-stage[data-motion="on"] .g-label[data-fresh="on"] { animation: g-label-in 0.5s var(--ease-out) 0.38s both; }
+@keyframes g-label-in { from { opacity: 0; translate: 0 10px; } }
+
+/* ---------- Узлы ---------- */
+.g-disc {
+  fill: var(--color-bg); stroke: var(--color-neutral-300); stroke-width: 6;
+  transform-box: fill-box; transform-origin: center;
+  transition: fill 0.4s var(--ease-out), stroke 0.4s var(--ease-out);
+}
+.g-id {
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 30px; fill: var(--color-neutral-700);
+  transition: fill 0.4s var(--ease-out);
+}
+.g-name { font-family: var(--font-body); font-size: 22px; font-weight: 700; fill: var(--color-text); }
+.g-sub { font-family: var(--font-body); font-size: 18px; font-weight: 600; fill: var(--color-neutral-700); }
+.g-sub[data-st="failed"], .g-sub[data-st="stopped"] { fill: var(--color-danger); }
+.g-sub[data-st="replan"] { fill: var(--color-accent-2-800); }
+
+/* Кольцо вокруг считающего агента — зубья фрезы, вращаются */
+.g-ring {
+  fill: none; stroke: none; stroke-width: 6; stroke-linecap: round; stroke-dasharray: 9 12;
+  transform-box: fill-box; transform-origin: center;
+}
+.g-node[data-st="running"] .g-ring { stroke: var(--color-accent-2-600); animation: g-spin 2.4s linear infinite; }
+.g-node[data-st="running"] .g-disc { fill: var(--color-accent-2-200); stroke: var(--color-accent-2-200); }
+.g-node[data-st="running"] .g-id { fill: var(--color-accent-2-900); }
+.g-node[data-st="done"] .g-disc { fill: var(--color-accent-700); stroke: var(--color-accent-700); }
+.g-node[data-st="done"] .g-id { fill: var(--color-bg); }
+/* Из кэша: приглушён, но читается — номер шагом 700 нейтральной шкалы */
+.g-node[data-st="cached"] .g-disc { fill: var(--color-neutral-300); stroke: var(--color-neutral-300); }
+.g-node[data-st="cached"] .g-id, .g-node[data-st="cached"] .g-name { fill: var(--color-neutral-700); }
+.g-node[data-st="replan"] .g-disc { fill: var(--color-accent-2-300); stroke: var(--color-accent-2-600); }
+.g-node[data-st="replan"] .g-id { fill: var(--color-accent-2-900); }
+.g-node[data-st="failed"] .g-disc { fill: var(--color-danger); stroke: var(--color-danger); }
+.g-node[data-st="failed"] .g-id { fill: var(--color-bg); }
+.g-node[data-st="stopped"] .g-disc { fill: var(--color-neutral-300); stroke: var(--color-neutral-300); }
+.g-stage[data-motion="on"] .g-node[data-st="done"] .g-disc,
+.g-stage[data-motion="on"] .g-node[data-st="replan"] .g-disc { animation: g-pop 0.5s var(--ease-spring); }
+@keyframes g-spin { to { rotate: 360deg; } }
+@keyframes g-pop { from { scale: 0.7; } }
+
+/* ---------- Таймер: левый нижний угол, напротив документов ---------- */
+.g-clock {
+  position: absolute; left: 0; bottom: 0; margin: 0; display: flex; align-items: baseline; gap: 8px;
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: clamp(56px, 5vw, 84px); line-height: 1;
+  font-variant-numeric: tabular-nums; color: var(--color-accent-700);
+}
+.g-unit { font-size: 0.4em; color: var(--color-text); }
+
+@media (prefers-reduced-motion: reduce) {
+  .g-flow, .g-label, .g-disc, .g-ring { animation: none; transition: none; }
+}
