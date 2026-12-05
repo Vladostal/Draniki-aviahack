@@ -1,6 +1,7 @@
 // Документ прогона в окне: содержание берётся из HTML-копии комплекта и показывается в изолированной области (shadow DOM),
 // поэтому стили карт не смешиваются со стилями окна, а скрипты из документа не выполняются.
 // anchor — карта внутри комплекта («ОК-040»): показана только она, без оглавления комплекта, строки о прогоне и соседних карт.
+// Весь комплект (без anchor) — с оглавлением: ссылки на МК, ОК, ОК ТК, прогноз, вопросы и сводку, оно закреплено сверху.
 // Ссылка внутри карты на другую карту (МК → ОК) открывает ту карту через onOpen.
 // data-testid: doc-pane (data-state: loading | ready | failed).
 
@@ -16,14 +17,20 @@ export interface DocPaneProps {
 }
 
 /**
- * Что показать из комплекта: одну карту — от её заголовка до заголовка следующей.
- * Оглавление, общий заголовок комплекта и строка о прогоне не показываются: карты выбирают в дереве и на вкладке
- * «Документы», прогон назван в строке состояния. Без anchor или если карты нет — весь комплект без этих служебных частей.
+ * Что показать из комплекта: одну карту — от её заголовка до заголовка следующей, без оглавления (карты выбирают
+ * в дереве). Без anchor или если карты нет — весь комплект с оглавлением: по нему переходят к разделам.
+ * Строка о прогоне не показывается: прогон назван в строке состояния.
  */
 export function cardNodes(body: HTMLElement, anchor: string | null): Element[] {
-  const all = [...body.children].filter((el) => el.tagName !== 'NAV' && !el.classList.contains('banner'));
-  const start = anchor ? all.findIndex((el) => el.id === anchor) : -1;
+  const all = [...body.children].filter((el) => !el.classList.contains('banner'));
+  const cards = all.filter((el) => el.tagName !== 'NAV');
+  const start = anchor ? cards.findIndex((el) => el.id === anchor) : -1;
   if (start < 0) return all;
+  return sliceCard(cards, start);
+}
+
+/** Одна карта: от её заголовка до следующего заголовка того же уровня. */
+function sliceCard(all: Element[], start: number): Element[] {
   const level = all[start].tagName;
   const next = all.findIndex((el, i) => i > start && el.tagName === level && Boolean(el.id));
   return all.slice(start, next < 0 ? all.length : next);
@@ -80,7 +87,9 @@ function HtmlPane({ url, anchor, title, onOpen }: Omit<DocPaneProps, 'kind'>) {
         const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
         const styles = [...parsed.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n');
         // Стили документа написаны для страницы: body → корень области
-        root.innerHTML = `<style>:host{display:block;background:#fff;color:#1d1d1f}${styles.replace(/\bbody\b/g, '.doc-body')}</style><div class="doc-body"></div>`;
+        // Оглавление всего комплекта закреплено сверху: к разделам можно перейти из любого места
+        const toc = 'nav{position:sticky;top:0;z-index:1;background:#fff;padding:8px 0;border-bottom:1px solid #d0d4da;line-height:1.9}h1,h2,h3{scroll-margin-top:56px}';
+        root.innerHTML = `<style>:host{display:block;background:#fff;color:#1d1d1f}${styles.replace(/\bbody\b/g, '.doc-body')}${toc}</style><div class="doc-body"></div>`;
         kitRef.current = parsed.body;
         // Ссылка внутри карты: на место в ней же — прокрутка, на другую карту — открыть её; адрес окна не меняется
         root.addEventListener('click', (e) => {
