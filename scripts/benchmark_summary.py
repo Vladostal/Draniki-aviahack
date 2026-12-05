@@ -121,6 +121,11 @@ def write_summary(root: Path, *, exit_code: int = 0, latest: bool = False) -> Pa
             lines.append(f"| {row['part_id'] or '—'} | {row.get('profile', 'сохранённый')} | {PHASES[row['phase']]} | "
                          f"{STATUSES.get(row['status'], row['status'])} | {reference} | {seconds(timing)} | "
                          f"{tokens if tokens is not None else '—'} |")
+        for group, metrics in data.get("summary", {}).items():
+            readiness = metrics.get("readiness", {})
+            if readiness.get("observed"):
+                statuses = ", ".join(f"`{status}` — {count}" for status, count in readiness["statuses"].items())
+                lines += ["", f"Готовность, **{group}** ({readiness['observed']} из {metrics['runs']} замеров) — {statuses}."]
         if rows:
             lines += ["", "| Агент | Запросы | Пояснения из кэша | Медиана расчёта | Медиана запроса LLM |",
                       "|---|---:|---:|---:|---:|"]
