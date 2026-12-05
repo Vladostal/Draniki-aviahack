@@ -1,13 +1,13 @@
 // Правая часть экрана «Расчёт»: только главное для оператора. Заголовок с деталью («Техпроцесс NP-03»),
-// одна строка о прогоне (момент прогноза или что изменено при перезапуске), у перезапуска — строка итога
-// («8 операций перенесено M02 → M01») и три числа: операции, минуты на партию, вопросы технологу.
-// Проверки — строкой под числами и только если есть замечания. Документы, связи и станки — на своих экранах.
-// Во время расчёта чисел нет: прежний прогон не выдаётся за текущий. Статус — словом в строке, не пилюлей.
+// строка фактов о прогоне отдельными элементами («Перезапуск», «M02 выключен», «Есть блокировки»),
+// у перезапуска — итог («8 операций перенесено M02 → M01») и крупные числа: операции, заблокированные,
+// минуты на партию, вопросы технологу. Проверки — строкой под числами и только если есть замечания.
+// Во время расчёта чисел нет: прежний прогон не выдаётся за текущий. Знаков-разделителей «,», «;», «—» в строках нет.
 
 import type { ReactNode } from 'react';
 import type { Diff, JobKind, Kit, RunSummary } from '../types';
-import { STATUS_RU, labeled, moment, num, plural, type StageState } from '../format';
-import { changeRu, cssVars, toneClass } from './ui';
+import { STATUS_RU, cap, labeled, moment, num, plural, type StageState } from '../format';
+import { Facts, changeRu, cssVars, toneClass } from './ui';
 import './Hero.css';
 
 export interface HeroProps {
@@ -28,7 +28,7 @@ export interface HeroProps {
 
 /** Крупное число сводки прогона. */
 interface MetricSpec {
-  id: 'ops' | 'minutes' | 'questions';
+  id: 'ops' | 'blocked' | 'minutes' | 'questions';
   n: string;
   l: string;
   unit?: string;
@@ -37,28 +37,35 @@ interface MetricSpec {
 
 const OPS = ['операция', 'операции', 'операций'] as const;
 
-/** Три числа прогона: операции (красным, если есть заблокированные), минуты на партию, вопросы технологу. */
+/** Числа прогона: операции, заблокированные (отдельным красным числом, если есть), минуты на партию, вопросы технологу. */
 function runMetrics(run: RunSummary): MetricSpec[] {
   const ops = run.route?.ops || [];
   const blockedN = ops.filter((o) => o.status === 'blocked').length;
-  const batch = run.route?.batch_size ?? '—';
+  const batch = run.route?.batch_size;
   // Справки (severity info) — принятые допущения, а не вопросы: считаем так же, как экран «Документы»
   const asked = (run.questions || []).filter((q) => q.severity !== 'info').length;
-  return [
-    {
-      id: 'ops', n: num(ops.length, 0), cls: blockedN ? 'bad' : '',
-      l: `${plural(ops.length, OPS)}${blockedN ? `, заблокировано ${blockedN}` : ''}`,
-    },
-    { id: 'minutes', n: num(run.route?.total_planned_minutes, 1), unit: 'мин', l: `на партию ${batch} шт` },
+  const metrics: MetricSpec[] = [{ id: 'ops', n: num(ops.length, 0), l: plural(ops.length, OPS) }];
+  if (blockedN) {
+    metrics.push({
+      id: 'blocked', n: num(blockedN, 0), cls: 'bad',
+      l: plural(blockedN, ['операция заблокирована', 'операции заблокированы', 'операций заблокировано']),
+    });
+  }
+  metrics.push(
+    { id: 'minutes', n: num(run.route?.total_planned_minutes, 1), unit: 'мин', l: batch != null ? `на партию ${num(batch, 0)} шт` : 'на партию' },
     { id: 'questions', n: num(asked, 0), l: `${plural(asked, ['вопрос', 'вопроса', 'вопросов'])} технологу` },
-  ];
+  );
+  return metrics;
 }
 
 /** Изменение условия коротко (тот же текст, что на «Изменениях» и в «Истории»). */
 export const changeShort = changeRu;
 
-/** Итог перезапуска одной строкой: куда переехали операции; иначе — как изменилось время; иначе — «без изменений». */
-export function diffLine(diff: Diff): string {
+/**
+ * Итог перезапуска короткими фразами: куда переехали операции (и сколько ушло на другие станки — отдельной фразой);
+ * иначе — как изменилось время; иначе — «Маршрут не изменился». Пустой список — сказать нечего.
+ */
+export function diffLine(diff: Diff): string[] {
   const moves = new Map<string, number>();
   for (const c of diff.changed || []) {
     const m = c.changes.machine_id;
@@ -71,20 +78,21 @@ export function diffLine(diff: Diff): string {
     const [[pair, n], ...rest] = [...moves.entries()].sort((a, b) => b[1] - a[1]);
     const moved = plural(n, ['перенесена', 'перенесены', 'перенесено']);
     const more = rest.reduce((sum, [, k]) => sum + k, 0);
-    return `${n} ${plural(n, OPS)} ${moved} ${pair}${more ? `, ещё ${more} — на другие станки` : ''}`;
+    const main = `${num(n, 0)} ${plural(n, OPS)} ${moved} ${pair}`;
+    return more ? [main, `Ещё ${num(more, 0)} на другие станки`] : [main];
   }
   const t = diff.total_minutes;
   if (t && t.before !== null && t.after !== null && t.before !== t.after) {
-    return `Время на партию ${num(t.before, 1)} → ${num(t.after, 1)} мин`;
+    return [`Время на партию ${num(t.before, 1)} → ${num(t.after, 1)} мин`];
   }
   const same = !(diff.changed || []).length && !(diff.added || []).length && !(diff.removed || []).length;
-  return same ? 'Маршрут не изменился' : '';
+  return same ? ['Маршрут не изменился'] : [];
 }
 
 export function Hero({ stage, run, mock, job, failure }: HeroProps) {
   let title: ReactNode = '';
   let line: ReactNode = '';
-  let result = '';
+  let result: string[] = [];
   const part = (text: string | null | undefined) => (text ? <> <span className="nw">{text}</span></> : null);
   // Числа — только у показанного готового прогона
   const shown = stage === 'done' ? run : null;
@@ -99,19 +107,19 @@ export function Hero({ stage, run, mock, job, failure }: HeroProps) {
     // Статус словом — только если прогон не «готово»
     const [statusText, tone] = labeled(STATUS_RU, shown.status);
     const problem = shown.status && shown.status !== 'complete' ? statusText : '';
-    const what = (shown.changes || []).map(changeShort).join(', ');
-    const head = shown.base ? `Перезапуск${what ? `: ${what}` : ''}` : `Прогноз на ${moment(shown.as_of)}`;
-    line = (
-      <>
-        {head}
-        {problem && <>, <span className={toneClass(tone)}>{problem}</span></>}
-        {mock && ', данные образца'}
-      </>
-    );
+    // Каждый факт — отдельным элементом: «Перезапуск», «M02 выключен», «Есть блокировки», «Данные образца»
+    const head = shown.base
+      ? ['Перезапуск', ...(shown.changes || []).map((c) => cap(changeShort(c)))]
+      : [`Прогноз на ${moment(shown.as_of)}`];
+    line = [
+      ...head,
+      problem && <span className={toneClass(tone)}>{cap(problem)}</span>,
+      mock && 'Данные образца',
+    ];
     if (shown.base && shown.diff) result = diffLine(shown.diff);
   } else if (stage === 'empty') {
     title = 'Выберите деталь';
-    line = 'и нажмите «Рассчитать»: шесть агентов соберут техпроцесс';
+    line = 'Шесть агентов соберут техпроцесс по кнопке «Рассчитать»';
   }
 
   const metrics = shown ? runMetrics(shown) : [];
@@ -121,8 +129,10 @@ export function Hero({ stage, run, mock, job, failure }: HeroProps) {
   return (
     <div className="hero-copy">
       <h1 className="hero-title" id="hero-title">{title}</h1>
-      {line && <p className="hero-line" id="hero-line">{line}</p>}
-      {result && <p className="hero-line hero-result" data-testid="hero-result">{result}</p>}
+      {Array.isArray(line)
+        ? <Facts className="hero-line" id="hero-line" items={line} />
+        : line && <p className="hero-line" id="hero-line">{line}</p>}
+      {result.length > 0 && <Facts className="hero-line hero-result" testId="hero-result" items={result} />}
       {/* Ключ по прогону: числа появляются заново при показе нового прогона */}
       {metrics.length > 0 && (
         <div className="metrics-grid" id="metrics" data-testid="metrics" key={shown?.id ?? ''}>
@@ -140,7 +150,7 @@ export function Hero({ stage, run, mock, job, failure }: HeroProps) {
       {/* Проверки — только замечания; когда всё пройдено, строки нет */}
       {inv.length > 0 && okCount < inv.length && (
         <p className="hero-line hero-note tx-bad" data-testid="hero-checks">
-          Проверки: пройдено {okCount} из {inv.length}, есть замечания
+          Пройдено проверок {okCount} из {inv.length}
         </p>
       )}
     </div>

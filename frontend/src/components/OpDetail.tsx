@@ -1,12 +1,13 @@
-// Выбранная операция: код, название, строка «M01, 91,6 мин на партию» (статус — словом, если не «назначена»)
+// Выбранная операция: код, название, строка фактов «M01», «91,6 мин на партию» (статус — словом, если не «назначена»)
 // и кандидаты с вердиктами и риском. У заблокированной позиции — что уточнить (из вопросов технологу).
+// Пояснения бэкенда — отдельными короткими строками (format.textLines), без склейки через «;» и «:».
 // Источник: clay: index.html 80; app.js renderOpDetail (533–564), notAllowed (567); сортировка — format.sortCandidates.
 
 import type { Candidate, Question, RouteOp } from '../types';
 import {
-  OP_STATUS_RU, VERDICT_RU, labeled, levelRu, notAllowed, num, opLabel, reasonRu, risk, ruText, sortCandidates,
+  OP_STATUS_RU, VERDICT_RU, cap, labeled, levelRu, notAllowed, num, opLabel, reasonRu, risk, ruText, sortCandidates, textLines,
 } from '../format';
-import { toneClass } from './ui';
+import { Facts, toneClass } from './ui';
 import './OpDetail.css';
 
 export interface OpDetailProps {
@@ -35,29 +36,37 @@ function questionFor(op: RouteOp, questions: readonly Question[]): Question | un
   return questions.find((q) => (q.affected_ops || []).some((a) => a === op.seq || (op.op_code != null && a === op.op_code)));
 }
 
-/** Почему этот станок: пояснение A3; у заблокированной — что уточнить; единственный допустимый — словами. */
-function whyText(op: RouteOp, shown: readonly Candidate[], questions: readonly Question[]): string {
+/**
+ * Почему этот станок — короткими строками: пояснение A3; у заблокированной — что уточнить; единственный допустимый — словами.
+ * «Замены нет: M01 (…)» у A3 значит «других допустимых станков нет» — пишем «Единственный допустимый станок M01».
+ * Часть «исключены: M02 — недоступен…» не повторяем: исключённые станки с причиной видны карточками ниже.
+ */
+function whyLines(op: RouteOp, shown: readonly Candidate[], questions: readonly Question[]): string[] {
   if (op.status === 'blocked') {
     const q = questionFor(op, questions);
-    const ask = ruText(q?.what_to_clarify || q?.text);
-    if (ask) return ask;
+    const ask = textLines(q?.what_to_clarify || q?.text);
+    if (ask.length) return ask;
   }
-  // «Замены нет: M01 …» у A3 значит «других допустимых станков нет» — оператору это читается как «M01 не замена»
-  const why = ruText(op.risk_effect).replace(/^Замены нет:\s*/, 'Единственный допустимый станок: ');
-  if (why) return why;
+  const effect = ruText(op.risk_effect)
+    .replace(/^Замены нет:\s*(\S+)\s*\([^)]*\)/, 'Единственный допустимый станок $1')
+    .replace(/;\s*исключены:.*$/, '');
+  const why = textLines(effect);
+  if (why.length) return why;
   if (op.status !== 'blocked' && shown.length === 1 && shown[0].verdict === 'chosen') {
-    return `Единственный станок, допущенный A05 для ${opLabel(op)}`;
+    return [`A05 допускает для ${opLabel(op)} только этот станок`];
   }
-  return '';
+  return [];
 }
 
-/** Карточка станка-кандидата: вердикт и риск с уровнем; у исключённого — только причина одним словом. */
+/** Карточка станка-кандидата: вердикт и риск с уровнем отдельными строками; у исключённого — только причина. */
 function CandidateCard({ c }: { c: Candidate }) {
-  const sub = c.verdict === 'rejected' ? rejectText(c) : c.risk != null ? `риск ${risk(c.risk)}, ${levelRu(c.level)}` : '';
+  const lines = c.verdict === 'rejected'
+    ? [rejectText(c)]
+    : c.risk != null ? [`${cap(levelRu(c.level))} риск`, risk(c.risk)] : [];
   return (
     <div className={`cand ${c.verdict}`}>
       <div className="cand-id"><span>{c.machine}</span><span className="cand-v">{VERDICT_RU[c.verdict] || c.verdict}</span></div>
-      {sub && <p className="cand-d">{sub}</p>}
+      {lines.filter(Boolean).map((line, i) => <p className="cand-d" key={i}>{line}</p>)}
     </div>
   );
 }
@@ -67,34 +76,43 @@ export function OpDetail({ op, questions = [] }: OpDetailProps) {
   const [statusText, statusTone] = labeled(OP_STATUS_RU, op.status);
   const cands = sortCandidates(op.candidates || []);
   const shown = cands.filter((c) => !notAllowed(c));
-  // Станки, которых справочник A05 вообще не допускает к операции, — одной строкой под карточками
+  // Станки, которых справочник A05 вообще не допускает к операции, — строкой фактов под карточками
   const skipped = cands.filter(notAllowed);
-  // Причина словами; если A3 уже вписал её в название позиции — не повторяем
+  // Название позиции от A3 бывает с причиной через «: » («Элемент H04 (…): нет строки справочника») —
+  // название отдельно, причина — элементом строки под ним; иначе причина словами по коду
+  const [name = '', ...nameReason] = textLines(op.name);
   const reasonWord = reasonRu(op.reason_code) ?? undefined;
-  const reason = reasonWord && !op.name.includes(reasonWord) ? reasonWord : undefined;
-  const why = whyText(op, shown, questions);
+  const reasons = nameReason.length ? nameReason : reasonWord && !op.name.includes(reasonWord) ? [cap(reasonWord)] : [];
+  const why = whyLines(op, shown, questions);
   return (
     <div className="op-detail" id="op-detail" data-testid="op-detail">
       <div>
         <p className="od-code">{opLabel(op)}</p>
-        <p className="od-name">{op.name || (op.status === 'blocked' ? 'Операция не назначена' : '')}</p>
-        <p className="od-meta">
-          <b>{op.machine_id || 'Нет станка'}</b>
-          {op.t_batch != null && `, ${num(op.t_batch, 1)} мин на партию`}
-          {/* «назначена» видно по узлу маршрута; словом — только условная и заблокированная */}
-          {op.status !== 'planned' && <>, <span className={toneClass(statusTone)}>{statusText}</span></>}
-          {reason && `: ${reason}`}
-        </p>
+        <p className="od-name">{name || (op.status === 'blocked' ? 'Операция не назначена' : '')}</p>
+        {/* «назначена» видно по узлу маршрута; словом — только условная и заблокированная */}
+        <Facts
+          className="od-meta"
+          items={[
+            <b key="m">{op.machine_id || 'Нет станка'}</b>,
+            op.t_batch != null && `${num(op.t_batch, 1)} мин на партию`,
+            op.status !== 'planned' && <span className={toneClass(statusTone)}>{cap(statusText)}</span>,
+            ...reasons,
+          ]}
+        />
       </div>
       <div>
-        {why && <p className="od-why" data-testid="risk-effect">{why}</p>}
+        {why.length > 0 && (
+          <div data-testid="risk-effect">
+            {why.map((line, i) => <p className="od-why" key={i}>{line}</p>)}
+          </div>
+        )}
         {shown.length > 0 && (
           <div className="cands" data-testid="candidates">
             {shown.map((c, i) => <CandidateCard key={`${c.machine}-${i}`} c={c} />)}
           </div>
         )}
         {skipped.length > 0 && (
-          <p className="cands-skip">{`Не предусмотрены для ${opLabel(op)} в A05: ${skipped.map((c) => c.machine).join(', ')}`}</p>
+          <Facts className="cands-skip" items={['Не допущены справочником A05', ...skipped.map((c) => c.machine)]} />
         )}
       </div>
     </div>

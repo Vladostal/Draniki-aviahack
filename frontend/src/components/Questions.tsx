@@ -1,10 +1,12 @@
 // Вопросы технологу: крупно — суть вопроса (первая фраза) и что уточнить; подробности и принятое по умолчанию —
-// под «Подробнее». Справки (severity info) — не вопросы: свёрнуты в один блок «Принятые допущения».
+// под «Подробнее». Справки (severity info) — не вопросы: свёрнуты в один блок «2 принятых допущения».
+// Текст бэкенда режется на короткие строки (format.textLines) по «; » и «: », метка — отдельными элементами.
 // Источник: clay: index.html 123–128; app.js renderQuestions (793–808).
 
+import type { ReactNode } from 'react';
 import type { Question } from '../types';
-import { SEVERITY_RU, agentName, labeled, plural, questionParts, ruText } from '../format';
-import { toneClass } from './ui';
+import { SEVERITY_RU, agentName, cap, labeled, plural, questionParts } from '../format';
+import { Facts, Lines, toneClass } from './ui';
 import './Questions.css';
 
 export interface QuestionsProps {
@@ -25,33 +27,35 @@ function parts(q: Question): { head: string; rest: string } {
 /** Справка, а не вопрос: ответа технолога не требует. */
 const isInfo = (q: Question): boolean => q.severity === 'info';
 
-/** Строка-метка: «Блокирует, Маршрут, операция 060». */
-function metaLine(q: Question): { severity: string; tone: string; rest: string } {
+/** Метка вопроса отдельными элементами: «Блокирует», «Маршрут», «Операция 060». */
+function metaItems(q: Question): ReactNode[] {
   const [severity, tone] = labeled(SEVERITY_RU, q.severity || 'вопрос', '');
   const ops = q.affected_ops || [];
-  const bits = [agentName(q.origin_agent)];
-  if (ops.length) bits.push(`${plural(ops.length, ['операция', 'операции', 'операций'])} ${ops.join(', ')}`);
-  return {
-    severity: severity.charAt(0).toUpperCase() + severity.slice(1),
-    tone: toneClass(tone),
-    rest: bits.filter(Boolean).map((p) => `, ${p}`).join(''),
-  };
+  return [
+    <span className={toneClass(tone) || undefined}>{cap(severity)}</span>,
+    agentName(q.origin_agent),
+    ops.length > 0 && `${cap(plural(ops.length, ['операция', 'операции', 'операции']))} ${ops.join(' ')}`,
+  ];
 }
 
-/** Карточка вопроса: метка, суть крупно, что уточнить, подробности под «Подробнее». */
+/** Карточка вопроса: метка, суть крупно («Элемент H04» и «Нет строки справочника» — строками), что уточнить, подробности. */
 function QuestionItem({ q }: { q: Question }) {
-  const meta = metaLine(q);
   const { head, rest } = parts(q);
   return (
     <li className="q" data-testid={`question-${q.qid}`}>
-      <p className="q-meta"><span className={meta.tone}>{meta.severity}</span>{meta.rest}</p>
-      <p className="q-text">{head}</p>
-      {q.what_to_clarify && <p className="q-ask">{ruText(q.what_to_clarify)}</p>}
+      <Facts className="q-meta" items={metaItems(q)} />
+      <Lines className="q-text" text={head} />
+      <Lines className="q-ask" text={q.what_to_clarify} />
       {(rest || q.default_assumed) && (
         <details>
           <summary>Подробнее</summary>
-          {rest && <p>{rest}</p>}
-          {q.default_assumed && <p><b>По умолчанию:</b> {ruText(q.default_assumed)}</p>}
+          <Lines text={rest} />
+          {q.default_assumed && (
+            <>
+              <p><b>По умолчанию</b></p>
+              <Lines text={q.default_assumed} />
+            </>
+          )}
         </details>
       )}
     </li>
@@ -76,12 +80,12 @@ export function Questions({ questions }: QuestionsProps) {
       </ol>
       {infos.length > 0 && (
         <details className="q-infos" data-testid="questions-info">
-          <summary>Принятые допущения ({infos.length})</summary>
+          <summary>{`${infos.length} ${plural(infos.length, ['принятое допущение', 'принятых допущения', 'принятых допущений'])}`}</summary>
           <ul>
             {infos.map((q) => (
               <li key={q.qid} data-testid={`question-${q.qid}`}>
-                <p className="q-info-head">{questionParts(q.text).head}</p>
-                {q.default_assumed && <p>{ruText(q.default_assumed)}</p>}
+                <Lines className="q-info-head" text={questionParts(q.text).head} />
+                <Lines text={q.default_assumed} />
               </li>
             ))}
           </ul>

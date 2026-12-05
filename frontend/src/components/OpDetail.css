@@ -4,11 +4,11 @@
   display: grid; grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.6fr); gap: clamp(28px, 3vw, 64px);
   margin-top: 20px; align-items: start;
 }
-.od-code { margin: 0; font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 44px; line-height: 1; color: var(--color-accent-700); }
-.od-name { margin: 10px 0 0; font-size: 24px; line-height: 1.25; font-weight: 600; }
-.od-meta { margin: 10px 0 0; font-size: 21px; line-height: 1.4; }
+.od-code { margin: 0; font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: var(--t-number); line-height: 1; letter-spacing: var(--track-number); color: var(--color-accent-700); }
+.od-name { margin: var(--label-gap) 0 0; font-size: var(--t-body); line-height: 1.3; font-weight: 700; }
+.od-meta { margin: var(--label-gap) 0 0; font-size: var(--t-body); line-height: 1.4; }
 .od-meta b { font-weight: 700; color: var(--color-accent-700); }
-.od-why { margin: 0 0 18px; font-size: 21px; line-height: 1.45; }
+.od-why { margin: 0 0 18px; font-size: var(--t-body); line-height: 1.45; }
 
 /* Кандидаты: выбранный — терракота, допустимый — шалфей, исключённый — серый номер и причина одним словом */
 .cands { display: flex; flex-wrap: wrap; gap: 14px; }
@@ -16,14 +16,14 @@
   min-width: 200px; max-width: 280px; padding: 14px 22px 16px; border-radius: 28px 34px 30px 26px;
   background: var(--color-surface);
 }
-.cand-id { display: flex; align-items: baseline; gap: 10px; font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 30px; line-height: 1.1; }
-.cand-v { font-family: var(--font-body); font-size: 18px; font-weight: 700; }
-.cand-d { margin: 6px 0 0; font-size: 17px; line-height: 1.35; color: var(--color-neutral-800); }
+.cand-id { display: flex; align-items: baseline; gap: 10px; font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: var(--t-number); line-height: 1.1; letter-spacing: var(--track-number); }
+.cand-v { font-family: var(--font-body); font-size: var(--t-note); font-weight: 700; letter-spacing: 0; }
+.cand-d { margin: var(--label-gap) 0 0; font-size: var(--t-note); line-height: 1.35; color: var(--color-neutral-800); }
 .cand.chosen { background: var(--color-accent-700); color: var(--color-bg); }
 .cand.chosen .cand-d { color: var(--color-accent-100); }
 .cand.feasible { background: var(--color-accent-2-200); }
 .cand.rejected .cand-id { color: var(--color-neutral-700); }
-.cands-skip { margin: 16px 0 0; font-size: 18px; color: var(--color-neutral-700); }
+.cands-skip { margin: 16px 0 0; font-size: var(--t-note); color: var(--color-neutral-700); }
 
 @media (max-width: 1180px) {
   .op-detail { grid-template-columns: 1fr; }

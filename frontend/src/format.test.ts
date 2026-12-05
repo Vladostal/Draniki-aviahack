@@ -2,10 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  agentName, agentSub, announceAgents, arrowParts, collectChanges, docFileLabel, docKindClass, docLabel, factorValue,
+  agentName, agentSub, announceAgents, arrowParts, cap, collectChanges, docFileLabel, docKindClass, docLabel, factorValue,
   fieldValue, fixed, ghostMoves, moment, num, questionParts, reasonRu, sortDocs,
   opKey, opLabel, opShort, pendingFromRun, plural, risk, riskParts, routeLanes, ruText, runTime, seconds,
-  sortCandidates, statesFromEvents, statesFromRun, toggleMachine,
+  sortCandidates, statesFromEvents, statesFromRun, textLines, toggleMachine,
 } from './format';
 import rerunSample from './mock/mock-rerun.json';
 import type { JobEvent, RunSummary } from './types';
@@ -23,6 +23,16 @@ describe('числа', () => {
     expect(num(undefined)).toBe('—');
     expect(fixed(1, 2)).toBe('1,00');
     expect(fixed(0.1461, 2)).toBe('0,15');
+  });
+
+  it('разделитель тысяч везде один: неразрывный пробел U+00A0 (в Onest нет узкого U+202F), минус — «−»', () => {
+    for (const s of [num(1007, 0), num(12345.6), fixed(1234, 1), seconds(1234.5)]) {
+      expect(s).not.toMatch(/[\u202f\u2009\u2007 ]/);
+      expect(s).toMatch(/\d\u00a0\d/);
+    }
+    expect(num(1007, 0)).toBe('1\u00a0007');
+    expect(num(999, 0)).toBe('999');
+    expect(num(-12.5)).toBe('−12,5');
   });
 
   it('секунды', () => {
@@ -73,6 +83,19 @@ describe('текст бэкенда', () => {
     expect(ruText(null)).toBe('');
   });
 
+  it('textLines: текст бэкенда короткими строками по «; » и «: » вне скобок', () => {
+    expect(textLines('Элемент H04: нет строки справочника.')).toEqual(['Элемент H04', 'Нет строки справочника']);
+    expect(textLines('Причина: в A06_01 нет оснастки T05; требуется Ø10 [10; 10.015].'))
+      .toEqual(['Причина', 'В A06_01 нет оснастки T05', 'Требуется Ø10 [10; 10,015]']);
+    expect(textLines('выбран M01 (U04: на одном месте): оценка A6 M03 2.0e-07 меньше'))
+      .toEqual(['Выбран M01 (U04: на одном месте)', 'Оценка A6 M03 2,0 × 10⁻⁷ меньше']);
+    expect(textLines('Прогноз на 28.11.2026 09:00')).toEqual(['Прогноз на 28.11.2026 09:00']);
+    expect(textLines('Нет оснастки Ø10. Требования A02: RQ-25.')).toEqual(['Нет оснастки Ø10', 'Требования A02', 'RQ-25']);
+    expect(textLines(null)).toEqual([]);
+    expect(cap('есть блокировки')).toBe('Есть блокировки');
+    expect(cap('')).toBe('');
+  });
+
   it('стрелка «было → стало» делит подпись', () => {
     expect(arrowParts('A05_01 M02.available: «yes» → «no»')).toEqual(['A05_01 M02.available: «yes»', '«no»']);
   });
@@ -80,7 +103,7 @@ describe('текст бэкенда', () => {
   it('значение поля diff', () => {
     expect(fieldValue('t_batch', 91.6)).toBe('91,6');
     expect(fieldValue('status', 'blocked')).toBe('заблокирована');
-    expect(fieldValue('requirement_ids', ['RQ-1', 'RQ-2'])).toBe('RQ-1, RQ-2');
+    expect(fieldValue('requirement_ids', ['RQ-1', 'RQ-2'])).toBe('RQ-1 RQ-2');
     expect(fieldValue('requirement_ids', [])).toBe('—');
     expect(fieldValue('reason_code', null)).toBe('—');
   });

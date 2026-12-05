@@ -1,15 +1,18 @@
 // Подписи рёбер графа передачи: сводку агента (runner.agent_facts) пересказываем словами,
 // которые читаются с проектора: «правил: 16» → «16 правил». Число отдельным куском — его рисуем
-// шрифтом заголовков. Незнакомый формат сводки показываем как есть (factsRu), а не теряем.
+// шрифтом заголовков. Отдельные факты одной строки разделяет отступ (gap), а не «,» или «:».
+// Незнакомый формат сводки показываем как есть (factsRu), а не теряем.
 
 import { factsRu } from '../../../agentflow';
-import { LEVEL_RU } from '../../../format';
+import { LEVEL_RU, num } from '../../../format';
 import type { AgentId, Refusal, RiskLevel } from '../../../types';
 
 /** Кусок строки подписи: num — число (крупнее, шрифтом заголовков). */
 export interface LabelPart {
   text: string;
   num?: boolean;
+  /** Новый факт в той же строке: на графе — отступ перед куском, в тексте для диктора — запятая. */
+  gap?: boolean;
 }
 
 /** Подпись ребра: строки из кусков (у прямых рёбер — одна строка). */
@@ -34,7 +37,7 @@ export function parseFacts(summary: string): Record<string, number> {
 
 /** Число с подписью в нужной форме: [«16», « правил»]. */
 const counted = (n: number, forms: readonly [string, string, string]): LabelPart[] => [
-  { text: String(n), num: true }, { text: ` ${plural(n, forms)}` },
+  { text: num(n, 0), num: true }, { text: ` ${plural(n, forms)}` },
 ];
 
 const RISK_ORDER: readonly RiskLevel[] = ['high', 'medium', 'low', 'unknown'];
@@ -46,14 +49,15 @@ export function parseRisk(summary: string): Array<[string, RiskLevel]> {
   return out;
 }
 
-/** Подпись прогноза A6: худший уровень риска; у каких станков — если уровни разные. */
+/** Подпись прогноза A6: худший уровень риска; у каких станков — отдельными кусками, если уровни разные. */
 function riskLabel(summary: string): EdgeLabel | null {
   const risks = parseRisk(summary);
   if (!risks.length) return null;
   const worst = RISK_ORDER.find((level) => risks.some(([, l]) => l === level)) ?? 'unknown';
   const uniform = risks.every(([, l]) => l === worst);
-  const who = risks.filter(([, l]) => l === worst).map(([m]) => m).join(', ');
-  return [[{ text: uniform ? `риск ${LEVEL_RU[worst]}` : `риск ${LEVEL_RU[worst]}: ${who}` }]];
+  const line: LabelPart[] = [{ text: `риск ${LEVEL_RU[worst]}` }];
+  if (!uniform) for (const [m, l] of risks) if (l === worst) line.push({ text: m, num: true, gap: true });
+  return [line];
 }
 
 /**
@@ -77,7 +81,7 @@ export function edgeLabel(agent: AgentId, summary: string | null): EdgeLabel | n
       if ('операций' in f) {
         line = counted(f['операций'], ['операция', 'операции', 'операций']);
         // Заблокированные — в той же строке: оператору важно сразу
-        if (f['заблокировано'] > 0) line.push({ text: ', ' }, { text: String(f['заблокировано']), num: true }, { text: ' без станка' });
+        if (f['заблокировано'] > 0) line.push({ text: num(f['заблокировано'], 0), num: true, gap: true }, { text: ' без станка' });
       }
       break;
     case 'A4':
@@ -90,16 +94,16 @@ export function edgeLabel(agent: AgentId, summary: string | null): EdgeLabel | n
   return [line ?? [{ text: factsRu(summary) }]];
 }
 
-/** Подпись обратного ребра A4 → A3: какие операции на каких станках вернулись в маршрут. */
+/** Подпись обратного ребра A4 → A3: какие операции на каких станках вернулись в маршрут; каждая мысль — своей строкой. */
 export function refusalLabel(refusals: readonly Refusal[]): EdgeLabel {
   if (!refusals.length) return [[{ text: 'маршрут' }], [{ text: 'на пересчёт' }]];
   const first = refusals[0];
   const head: LabelPart[] = [{ text: first.op, num: true }];
   if (first.machine) head.push({ text: ' на ' }, { text: first.machine, num: true });
-  const more = refusals.length > 1 ? `и ещё ${refusals.length - 1}, ` : '';
-  return [head, [{ text: `${more}назад в маршрут` }]];
+  const more: LabelPart[][] = refusals.length > 1 ? [[{ text: 'и ещё ' }, { text: num(refusals.length - 1, 0), num: true }]] : [];
+  return [head, ...more, [{ text: 'назад в маршрут' }]];
 }
 
-/** Подпись одной строкой (для диктора и aria-label). */
+/** Подпись одной строкой (для диктора и aria-label): строки и отдельные факты — через запятую, для паузы в речи. */
 export const labelText = (label: EdgeLabel | null): string =>
-  (label ?? []).map((line) => line.map((p) => p.text).join('')).join(', ');
+  (label ?? []).map((line) => line.map((p) => (p.gap ? `, ${p.text}` : p.text)).join('')).join(', ');

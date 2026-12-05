@@ -6,8 +6,9 @@
 
 import type { ChangeEvent, FormEvent } from 'react';
 import type { Machine, RerunRequest, RunSummary } from '../types';
-import { collectChanges, machineOn, shortType, toggleMachine, type PendingChanges } from '../format';
+import { cap, collectChanges, machineOn, shortType, toggleMachine, type PendingChanges } from '../format';
 import { Icon } from '../icons';
+import { Facts } from './ui';
 import './Conditions.css';
 
 export interface ConditionsProps {
@@ -77,7 +78,7 @@ export function Conditions({ run, pending, onPendingChange, busy, onRerun }: Con
       </div>
       <form className="cond-form" id="cond-form" autoComplete="off" onSubmit={onSubmit}>
         <label className="fld">
-          <span>Партия, шт</span>
+          <span>Партия в штуках</span>
           <input
             className="inp" type="number" min={1} step={1} id="batch-input" data-testid="batch-input"
             aria-describedby="cond-error" aria-invalid={invalidAttr(invalid.batch)} disabled={busy}
@@ -85,7 +86,7 @@ export function Conditions({ run, pending, onPendingChange, busy, onRerun }: Con
           />
         </label>
         <label className="fld">
-          <span>Момент прогноза, мск</span>
+          <span>Момент прогноза по Москве</span>
           <input
             className="inp" type="text" inputMode="numeric" id="asof-input" data-testid="asof-input"
             aria-describedby="cond-error" aria-invalid={invalidAttr(invalid.asOf)} disabled={busy}
@@ -97,20 +98,23 @@ export function Conditions({ run, pending, onPendingChange, busy, onRerun }: Con
           <input
             className="inp" type="text" id="drop-input" data-testid="drop-input"
             aria-describedby="cond-error" aria-invalid={invalidAttr(invalid.drop)} disabled={busy}
-            placeholder="например, A06_01.T05" spellCheck={false} value={pending.drop} onChange={field('drop')}
+            placeholder="A06_01.T05" spellCheck={false} value={pending.drop} onChange={field('drop')}
           />
         </label>
         <div className="cond-go">
-          {/* Что изменится — одной фразой рядом с кнопкой */}
-          <p className={`cond-pending ${labels.length ? 'has' : ''}`} data-testid="pending-changes" aria-live="polite">
-            {labels.length ? labels.join(', ') : 'Изменений пока нет'}
-          </p>
+          {/* Что изменится — отдельными короткими элементами рядом с кнопкой */}
+          <Facts
+            className={`cond-pending ${labels.length ? 'has' : ''}`} testId="pending-changes" live
+            items={labels.length ? labels.map(cap) : ['Изменений пока нет']}
+          />
           <button type="submit" className="btn-big" id="rerun-button" data-testid="rerun-button" disabled={!canRerun}>
             <Icon name="rerun" />
             <span>Пересчитать</span>
           </button>
         </div>
-        <p className="fld-error" id="cond-error" role="alert" hidden={!errors.length}>{errors.join('. ')}</p>
+        <p className="fld-error" id="cond-error" role="alert" hidden={!errors.length}>
+          <Facts as="span" items={errors} />
+        </p>
       </form>
     </>
   );

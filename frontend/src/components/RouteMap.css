@@ -17,6 +17,7 @@
 .r-col-hi { fill: var(--color-accent-200); }
 .r-bar { fill: var(--chart-muted); }
 .r-bar.hi { fill: var(--chart-a); }
+/* Минуты над столбиками стоят рядом в ряд одного размера: табличные цифры, разряды не пляшут */
 .r-val { font-size: 18px; font-weight: 700; fill: var(--color-text); font-variant-numeric: tabular-nums; }
 
 /* Траектория детали рисуется один раз при показе нового прогона */

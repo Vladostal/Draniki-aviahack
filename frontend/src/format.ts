@@ -141,15 +141,24 @@ export function levelRu(level: string | null | undefined): string {
 
 /* ---------- Числа: десятичная запятая ---------- */
 
+/**
+ * Число по-русски через toLocaleString('ru-RU') с одинаковыми знаками во всём интерфейсе:
+ * разделитель тысяч — обычный неразрывный пробел U+00A0 (в Onest он шириной с пробел; узкого U+202F
+ * в шрифте нет, браузер подставил бы его из другого шрифта), минус — «−» (U+2212), а не дефис.
+ */
+function ruNumber(value: number, options: Intl.NumberFormatOptions): string {
+  return value.toLocaleString('ru-RU', options).replace(/[\u202f\u2009\u2007\u0020]/g, '\u00a0').replace(/^-/, '−');
+}
+
 /** Число по-русски с не более чем digits знаками после запятой; пустое — «—». */
 export function num(value: number | string | null | undefined, digits = 1): string {
   if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return '—';
-  return Number(value).toLocaleString('ru-RU', { maximumFractionDigits: digits });
+  return ruNumber(Number(value), { maximumFractionDigits: digits });
 }
 
-/** Метрика модели с фиксированным числом знаков («1,00»). */
+/** Ровно digits знаков после запятой («1,00»). */
 export function fixed(value: number, digits: number): string {
-  return Number(value).toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return ruNumber(Number(value), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 /** Секунды: два знака до 10 с, один — дальше; меньше 0,01 — «<0,01». */
@@ -157,7 +166,7 @@ export function seconds(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—';
   if (value > 0 && value < 0.01) return '<0,01';
   const digits = value < 10 ? 2 : 1;
-  return Number(value).toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return ruNumber(Number(value), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 const SUP: Record<string, string> = {
@@ -237,10 +246,10 @@ export function arrowParts(text: string | null | undefined): string[] {
   return ruText(text).split(/\s*→\s*/);
 }
 
-/** Значение поля из diff: число с запятой, список через запятую, статус по-русски. */
+/** Значение поля из diff: число с запятой, список через пробел, статус по-русски. */
 export function fieldValue(field: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
-  if (Array.isArray(value)) return value.length ? value.map((x) => ruText(String(x))).join(', ') : '—';
+  if (Array.isArray(value)) return value.length ? value.map((x) => ruText(String(x))).join(' ') : '—';
   if (typeof value === 'number') return num(value, 2);
   if (field === 'status') return labeled(OP_STATUS_RU, String(value))[0];
   if (field === 'reason_code') return reasonRu(String(value)) ?? '—';
@@ -267,6 +276,62 @@ export function questionParts(text: string | null | undefined): QuestionParts {
   const head = cut ? body.slice(0, cut.index).replace(/[.;:,\s]+$/, '') : body.replace(/\.$/, '');
   const rest = cut ? body.slice(cut.index).replace(/^[.\s]+/, '').trim() : '';
   return { severity: pre ? pre[1].toLowerCase() : null, head, rest };
+}
+
+/** Первая буква заглавной: отдельный элемент строки читается как самостоятельная фраза. */
+export function cap(text: string): string {
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+}
+
+/** Пары скобок и кавычек: внутри них «; » и «: » текст не режут («[10; 10,015]», «(U04: …)»). */
+const OPEN = '([{«“';
+const CLOSE = ')]}»”';
+
+/** Длина разделителя в позиции i (0 — разделителя нет). */
+type SepAt = (text: string, i: number) => number;
+
+/** Разделитель-строка: «; » или «: ». */
+const sepStr = (sep: string): SepAt => (text, i) => (text.startsWith(sep, i) ? sep.length : 0);
+
+/** Конец фразы: «. » перед заглавной буквой (точка после «Ø10» или в дате «28.11.2026» фразу не режет). */
+const sentenceEnd: SepAt = (text, i) => (text[i] === '.' && /^\s+[А-ЯЁA-Z]/.test(text.slice(i + 1, i + 3)) ? 2 : 0);
+
+/** Режет текст по разделителю только на верхнем уровне (вне скобок и кавычек); limit — наибольшее число частей. */
+function splitTop(text: string, sepAt: SepAt, limit = Infinity): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (OPEN.includes(c)) depth += 1;
+    else if (CLOSE.includes(c)) depth = Math.max(0, depth - 1);
+    else if (depth === 0 && out.length < limit - 1) {
+      const len = sepAt(text, i);
+      if (len) {
+        out.push(text.slice(from, i));
+        from = i + len;
+        i += len - 1;
+      }
+    }
+  }
+  out.push(text.slice(from));
+  return out;
+}
+
+/**
+ * Текст бэкенда отдельными короткими строками вместо склейки знаками: фразы и части через «; » — отдельные строки,
+ * в каждой части «заголовок: пояснение» — две строки. Внутри скобок и кавычек не режем («[10; 10,015]»).
+ * Смысл не меняется: только ruText, обрезка знака в конце и заглавная буква.
+ * «Элемент H04: нет строки справочника» → [«Элемент H04», «Нет строки справочника»].
+ */
+export function textLines(text: string | null | undefined): string[] {
+  const body = ruText(text).trim();
+  if (!body) return [];
+  return splitTop(body, sentenceEnd)
+    .flatMap((sentence) => splitTop(sentence, sepStr('; ')))
+    .flatMap((part) => splitTop(part, sepStr(': '), 2))
+    .map((line) => cap(line.trim().replace(/[.;:,]+$/, '')))
+    .filter(Boolean);
 }
 
 /** Русская форма слова по числу: forms — [1, 2–4, 5+] («операция», «операции», «операций»). */
@@ -627,10 +692,10 @@ export function collectChanges(run: Pick<RunSummary, 'route' | 'as_of'>, pending
   }
   const batchRaw = pending.batch.trim();
   const batchOk = batchRaw === '' || /^[1-9]\d{0,5}$/.test(batchRaw);
-  if (!batchOk) errors.push('Партия — целое число от 1');
+  if (!batchOk) errors.push('Партия должна быть целым числом от 1');
   else if (batchRaw && Number(batchRaw) !== run.route?.batch_size) {
     set.push(`order.batch_size=${Number(batchRaw)}`);
-    labels.push(`партия ${batchRaw} шт`);
+    labels.push(`партия ${num(Number(batchRaw), 0)} шт`);
   }
   const asRaw = pending.asOf.trim().replace(/\s+/g, ' ');
   const asMatch = /^(\d{2})\.(\d{2})\.(\d{4}) (\d{1,2}):(\d{2})$/.exec(asRaw);
@@ -650,7 +715,7 @@ export function collectChanges(run: Pick<RunSummary, 'route' | 'as_of'>, pending
   }
   const items = pending.drop.trim().split(/[\s,;]+/).filter(Boolean);
   const dropOk = items.every((x) => DROP_RE.test(x));
-  if (!dropOk) errors.push('Строка справочника записывается как ТАБЛИЦА.КЛЮЧ, например A06_01.T05');
+  if (!dropOk) errors.push('Строка справочника записывается как ТАБЛИЦА.КЛЮЧ');
   else for (const x of items) { drop.push(x); labels.push(`удалить ${x}`); }
   return { set, drop, asOf, labels, errors, invalid: { batch: !batchOk, asOf: !asOk, drop: !dropOk } };
 }

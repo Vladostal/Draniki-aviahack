@@ -1,4 +1,4 @@
-// Hero экрана «Расчёт»: только главное — деталь, строка о прогоне, итог перезапуска и три числа.
+// Hero экрана «Расчёт»: только главное — деталь, факты о прогоне отдельными элементами, итог перезапуска и числа.
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,9 @@ import { changeShort, diffLine, Hero } from './Hero';
 
 const run = rerunSample as unknown as RunSummary;
 
+/** Тексты отдельных элементов строки фактов (ui.Facts), пробелы нормализованы. */
+const facts = (el: Element | null | undefined) => [...(el?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent?.replace(/\s/g, ' '));
+
 describe('Hero', () => {
   afterEach(cleanup);
 
@@ -15,8 +18,10 @@ describe('Hero', () => {
     const { container } = render(<Hero stage="done" run={run} kits={[]} mock job={null} failure={null} />);
     expect(container.querySelector('.pill-s')).toBeNull();
     expect(container.querySelector('.hero-title')?.textContent).toBe('Техпроцесс NP-03');
-    expect(container.querySelector('#hero-line')?.textContent).toBe('Перезапуск: M02 выключен, данные образца');
-    expect(screen.getByTestId('hero-result').textContent).toBe('8 операций перенесено M02 → M01');
+    expect(facts(container.querySelector('#hero-line'))).toEqual(['Перезапуск', 'M02 выключен', 'Данные образца']);
+    expect(facts(screen.getByTestId('hero-result'))).toEqual(['8 операций перенесено M02 → M01']);
+    // Знаков-разделителей в строках нет
+    expect(container.querySelector('#hero-line')?.textContent).not.toMatch(/[;:,·—]/);
     expect(screen.getByTestId('metrics').childElementCount).toBe(3);
     expect(screen.getByTestId('metric-ops').textContent).toBe('10операций');
     expect(screen.getByTestId('metric-minutes').textContent).toBe('545,6минна партию 24 шт');
@@ -31,12 +36,15 @@ describe('Hero', () => {
       route: run.route && { ...run.route, ops: run.route.ops.map((o, i) => (i === 0 ? { ...o, status: 'blocked' } : o)) },
     };
     const { container } = render(<Hero stage="done" run={base} kits={[]} mock={false} job={null} failure={null} />);
-    expect(container.querySelector('#hero-line')?.textContent).toBe('Прогноз на 28.11.2026 09:00, есть блокировки');
-    expect(container.querySelector('#hero-line .tx-bad')?.textContent).toBe('есть блокировки');
+    expect(facts(container.querySelector('#hero-line'))).toEqual(['Прогноз на 28.11.2026 09:00', 'Есть блокировки']);
+    expect(container.querySelector('#hero-line .tx-bad')?.textContent).toBe('Есть блокировки');
     expect(screen.queryByTestId('hero-result')).toBeNull();
-    expect(screen.getByTestId('metric-ops').className).toContain('bad');
-    expect(screen.getByTestId('metric-ops').textContent).toBe('10операций, заблокировано 1');
-    expect(screen.getByTestId('hero-checks').textContent).toBe('Проверки: пройдено 3 из 4, есть замечания');
+    // Заблокированные — отдельным красным числом, а не хвостом «, заблокировано 1» у операций
+    expect(screen.getByTestId('metric-ops').textContent).toBe('10операций');
+    expect(screen.getByTestId('metric-blocked').className).toContain('bad');
+    expect(screen.getByTestId('metric-blocked').textContent).toBe('1операция заблокирована');
+    expect(screen.getByTestId('metrics').childElementCount).toBe(4);
+    expect(screen.getByTestId('hero-checks').textContent).toBe('Пройдено проверок 3 из 4');
   });
 
   it('расчёт без чисел прошлого прогона, ошибка и пустое состояние', () => {
@@ -59,10 +67,15 @@ describe('Hero', () => {
     expect(changeShort('A05_01: строка M02 удалена')).toBe('станок M02 удалён');
     expect(changeShort('Задание.batch_size: «24 шт.» → «50 шт.»')).toBe('партия 50 шт');
     const empty: Diff = { ...run.diff!, changed: [], added: [], removed: [], total_minutes: { before: 545.6, after: 545.6 } };
-    expect(diffLine(empty)).toBe('Маршрут не изменился');
+    expect(diffLine(empty)).toEqual(['Маршрут не изменился']);
     expect(diffLine({ ...empty, changed: run.diff!.changed.slice(0, 1), total_minutes: { before: 545.6, after: 1007 } }))
-      .toBe('1 операция перенесена M02 → M01');
+      .toEqual(['1 операция перенесена M02 → M01']);
     expect(diffLine({ ...empty, removed: run.diff!.changed.slice(0, 1) as never, total_minutes: { before: 545.6, after: 1007 } })
-      .replace(/\s/g, ' ')).toBe('Время на партию 545,6 → 1 007 мин');
+      .map((x) => x.replace(/\s/g, ' '))).toEqual(['Время на партию 545,6 → 1 007 мин']);
+    // Переносы на разные станки: главный — первой фразой, остальные — отдельной, без « — »
+    const two = run.diff!.changed.slice(0, 2);
+    const other = { ...two[1], changes: { machine_id: { before: 'M02', after: 'M03' } } };
+    expect(diffLine({ ...empty, changed: [two[0], two[0], other] as never }))
+      .toEqual(['2 операции перенесены M02 → M01', 'Ещё 1 на другие станки']);
   });
 });

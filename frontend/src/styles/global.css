@@ -1,6 +1,6 @@
 /* Общие стили приложения (перенесено из варианта clay, static/v/clay/app.css):
    переменные раскладки, цвет статуса в тексте, кнопки, баннер ошибки, секции, крупные числа, общие анимации.
-   Подписи не мельче 16px и не бледнее --color-neutral-700.
+   Подписи не мельче 18px (шкала --t-*) и не бледнее --color-neutral-700.
    Стили конкретных блоков лежат рядом с компонентами. Только токены var(--…), без hex. */
 
 :root {
@@ -8,11 +8,27 @@
   --gutter: clamp(32px, 4vw, 88px);
   --orbit: min(700px, 44vw);
   --node: 96px;
+
+  /* Шкала шрифтов интерфейса: одна роль — один размер на всех экранах */
+  --t-display: clamp(56px, 4.8vw, 88px);  /* крупное число: сводка прогона, «Что изменилось», таймер */
+  --t-title: clamp(40px, 3.4vw, 56px);    /* заголовок экрана или блока */
+  --t-number: clamp(32px, 2.6vw, 44px);   /* число или код второго уровня: станок, операция, риск */
+  --t-body: 20px;                         /* основной текст, подписи под числами */
+  --t-note: 18px;                         /* вторичная строка, подробности */
+
+  /* Числа: зазор до единицы («1 007 мин», «0,24 с») — в долях размера числа; отступ подписи под числом */
+  --unit-gap: 0.15em;
+  --label-gap: 10px;
+  /* Плотность крупных цифр: у Onest от 40px межбуквенный просвет заметен */
+  --track-display: -0.02em;
+  --track-number: -0.01em;
 }
 
 /* scroll-padding-top — высота липкой шапки (96px) с зазором: фокус по Tab не уходит под шапку */
 html { scroll-behavior: smooth; scroll-padding-top: 104px; }
-body { font-size: 18px; line-height: 1.5; min-height: 100vh; overflow-x: hidden; }
+/* Пропорциональные цифры по умолчанию: в табличных у Onest «1» и запятая шириной в цифру «0»,
+   поэтому в крупных числах между цифрами видны дыры. tabular-nums — только у чисел в столбик. */
+body { font-size: 18px; line-height: 1.5; min-height: 100vh; overflow-x: hidden; font-variant-numeric: proportional-nums; }
 .wrap { max-width: var(--wrap); margin: 0 auto; padding-inline: var(--gutter); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 [hidden] { display: none !important; }
@@ -50,10 +66,10 @@ button { font: inherit; color: inherit; }
 .banner {
   display: flex; gap: var(--space-4); align-items: flex-start; margin-top: var(--space-2);
   padding: 22px 30px; border-radius: var(--radius-lg); background: var(--color-accent-200); color: var(--color-danger);
-  font-size: 20px; font-weight: 600;
+  font-size: var(--t-body); font-weight: 600;
 }
 .banner .ico { margin-top: 2px; }
-.banner details { margin-top: 8px; font-weight: 400; color: var(--color-text); font-size: 18px; }
+.banner details { margin-top: 8px; font-weight: 400; color: var(--color-text); font-size: var(--t-note); }
 .banner pre { white-space: pre-wrap; margin: 8px 0 0; font-size: 16px; max-height: 240px; overflow: auto; }
 
 /* ---------- Сцена: фреза с агентами (Orbit) и заголовок прогона (Hero) ---------- */
@@ -65,12 +81,16 @@ button { font: inherit; color: inherit; }
 /* ---------- Крупные числа: сводка прогона (Hero) и «Что изменилось» (DiffView) ---------- */
 .metric { min-width: 0; }
 .metric-n {
-  margin: 0; display: flex; align-items: baseline; gap: 12px; position: relative; width: fit-content;
-  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: clamp(64px, 5.6vw, 112px); line-height: 1;
-  color: var(--color-accent); font-variant-numeric: tabular-nums; white-space: nowrap;
+  margin: 0; display: flex; align-items: baseline; gap: var(--unit-gap); position: relative; width: fit-content;
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: var(--t-display); line-height: 1;
+  letter-spacing: var(--track-display); color: var(--color-accent); font-variant-numeric: proportional-nums; white-space: nowrap;
 }
-.metric-n .unit { font-size: 0.4em; color: var(--color-text); }
-.metric-l { margin: 10px 0 0; font-size: 20px; line-height: 1.3; }
+/* Единица у крупного числа везде одна: 0,4 размера числа, тем же начертанием, основным цветом текста.
+   Зазор до неё задаёт gap родителя (--unit-gap), своих отступов у единицы нет */
+.metric-n .unit, .viz-stub-clock .unit, .g-unit {
+  margin: 0; font-size: 0.4em; font-weight: var(--font-heading-weight); letter-spacing: 0; color: var(--color-text);
+}
+.metric-l { margin: var(--label-gap) 0 0; font-size: var(--t-body); line-height: 1.3; }
 .metric.ok .metric-n { color: var(--color-accent-2-700); }
 .metric.bad .metric-n { color: var(--color-danger); }
 @keyframes rise-in { from { opacity: 0; translate: 0 24px; } }
@@ -79,15 +99,15 @@ button { font: inherit; color: inherit; }
 /* ---------- Общие блоки ---------- */
 .block { padding-top: 88px; }
 .block-head { margin-bottom: 30px; }
-.block-head h2 { margin: 0; font-size: clamp(44px, 3.6vw, 60px); line-height: 1.05; }
-.block-line { margin: 10px 0 0; font-size: 21px; color: var(--color-neutral-700); max-width: 52em; }
+.block-head h2 { margin: 0; font-size: var(--t-title); line-height: 1.05; }
+.block-line { margin: var(--label-gap) 0 0; font-size: var(--t-body); color: var(--color-neutral-800); max-width: 52em; }
 .head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(40px, 5vw, 96px); align-items: start; }
 
 /* Стрелка «было → стало» внутри строки текста */
 .ico.ico-in { display: inline-block; width: 18px; height: 18px; vertical-align: -3px; }
 
-.foot { padding-top: 96px; padding-bottom: 48px; font-size: 18px; color: var(--color-neutral-700); }
+.foot { padding-top: 96px; padding-bottom: 48px; font-size: var(--t-note); color: var(--color-neutral-700); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -103,7 +123,9 @@ button { font: inherit; color: inherit; }
 /* ---------- Экраны вместо длинной страницы: один экран во всю высоту под шапкой ---------- */
 .screen { min-height: calc(100vh - 96px); box-sizing: border-box; }
 .screen[hidden] { display: none !important; }
-main[data-screen] .block { padding-top: 40px; padding-bottom: 48px; }
+main[data-screen] .block { padding-top: 40px; padding-bottom: 48px; scroll-margin-top: 96px; }
+/* Экран из нескольких блоков (Маршрут, Изменения): блоки идут друг под другом, экран прокручивается целиком */
+main[data-screen] .screen > .block:not([hidden]) + .block:not([hidden]) { padding-top: 24px; }
 main[data-screen] .stage.screen { align-content: center; padding-block: 24px 40px; }
-/* «Изменения»: результат сверху, условия следующего пересчёта сразу под ним */
+/* «Изменения»: результат сверху, условия следующего пересчёта сразу под ним, история внизу */
 main[data-screen="changes"] #diff-block:not([hidden]) + #cond-block { padding-top: 8px; }

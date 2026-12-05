@@ -1,10 +1,11 @@
-// Маршрут: строка-итог, дорожки станков × операции, столбики минут на партию, траектория детали,
+// Маршрут: строка-итог отдельными фактами, дорожки станков × операции, столбики минут на партию, траектория детали,
 // призрачные ходы перезапуска, выбор операции (щелчок, Enter/Пробел, ←/→ между операциями).
 // Источник: clay: index.html 75–79; app.js renderRoute (447–531), routeLanes/ghostMoves — в format.ts.
 
 import { useRef, type KeyboardEvent } from 'react';
 import type { Machine, RunSummary } from '../types';
 import { ghostMoves, num, opKey, opLabel, opShort, plural, routeLanes, shortType, type GhostMove } from '../format';
+import { Facts } from './ui';
 import './RouteMap.css';
 
 export interface RouteMapProps {
@@ -40,21 +41,23 @@ function trajectory(points: readonly [number, number][]): string {
 }
 
 /**
- * Строка-итог над схемой: «10 операций на 3 рабочих местах; партия 24 шт, 545,6 мин».
- * Заблокированные позиции считаются отдельно («8 операций…, 1 не назначена»): у них нет станка и времени.
+ * Строка-итог над схемой отдельными фактами: «10 операций», «3 рабочих места», «Партия 24 шт», «545,6 мин на партию».
+ * Заблокированные позиции считаются отдельно («1 операция не назначена»): у них нет станка и времени.
  */
-function routeLine(run: Pick<RunSummary, 'route'>): string {
+export function routeFacts(run: Pick<RunSummary, 'route'>): string[] {
   const ops = run.route?.ops || [];
   const placed = ops.filter((o) => o.status !== 'blocked');
   const blocked = ops.length - placed.length;
   const places = new Set(placed.map((o) => o.machine_id).filter(Boolean)).size;
-  let line = `${placed.length} ${plural(placed.length, ['операция', 'операции', 'операций'])}`
-    + ` на ${places} ${plural(places, ['рабочем месте', 'рабочих местах', 'рабочих местах'])}`;
-  if (blocked) line += `, ${blocked} ${plural(blocked, ['не назначена', 'не назначены', 'не назначены'])}`;
   const batch = run.route?.batch_size;
   const total = run.route?.total_planned_minutes;
-  const tail = [batch != null ? `партия ${batch} шт` : '', total != null ? `${num(total, 1)} мин` : ''].filter(Boolean);
-  return tail.length ? `${line}; ${tail.join(', ')}` : line;
+  return [
+    `${num(placed.length, 0)} ${plural(placed.length, ['операция', 'операции', 'операций'])}`,
+    `${num(places, 0)} ${plural(places, ['рабочее место', 'рабочих места', 'рабочих мест'])}`,
+    blocked ? `${num(blocked, 0)} ${plural(blocked, ['операция не назначена', 'операции не назначены', 'операций не назначены'])}` : '',
+    batch != null ? `Партия ${num(batch, 0)} шт` : '',
+    total != null ? `${num(total, 1)} мин на партию` : '',
+  ].filter(Boolean);
 }
 
 export function RouteMap({ run, selectedOp, onSelectOp }: RouteMapProps) {
@@ -98,7 +101,7 @@ export function RouteMap({ run, selectedOp, onSelectOp }: RouteMapProps) {
   return (
     <>
       <div className="block-head">
-        <p className="block-line route-line" id="route-line">{routeLine(run)}</p>
+        <Facts className="block-line route-line" id="route-line" items={routeFacts(run)} />
       </div>
       <div className="route" id="route" data-testid="route-table">
         <svg ref={svgRef} viewBox={`-6 -6 ${W + 12} ${H + 12}`} role="group" aria-label="Маршрут по станкам">

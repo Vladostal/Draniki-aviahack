@@ -3,20 +3,20 @@
 
 .hero-copy { min-width: 0; }
 .hero-title {
-  margin: 0 0 14px; font-size: clamp(48px, 4.6vw, 72px); line-height: 1.02; letter-spacing: -0.02em;
+  margin: 0 0 var(--label-gap); font-size: var(--t-title); line-height: 1.05; letter-spacing: var(--track-display);
 }
 .hero-title .nw { white-space: nowrap; }
-.hero-line { margin: 0; font-size: 20px; line-height: 1.4; color: var(--color-neutral-800); max-width: 32em; }
+.hero-line { margin: 0; font-size: var(--t-body); line-height: 1.4; color: var(--color-neutral-800); max-width: 32em; }
 /* Итог перезапуска — следующей строкой, тем же размером, но основным цветом текста */
 .hero-line.hero-result { margin-top: 6px; color: var(--color-text); font-weight: 600; }
 /* Замечания проверок — под числами */
 .hero-line.hero-note { margin-top: 28px; font-weight: 600; }
 
-/* Числа столбиком: подпись сразу за числом на той же базовой линии — читается фразой («3 вопроса технологу») */
-.metrics-grid { display: grid; row-gap: 10px; margin-top: 36px; }
-.metrics-grid .metric { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
-.metrics-grid .metric-n { font-size: clamp(56px, 5vw, 80px); }
-.metrics-grid .metric-l { margin: 0; font-size: 20px; color: var(--color-neutral-800); }
+/* Числа столбиком: подпись сразу за числом на той же базовой линии и читается фразой («3 вопроса технологу»).
+   Размер числа и зазор до единицы общие (--t-display, --unit-gap в global.css); до подписи зазор шире, чем до единицы */
+.metrics-grid { display: grid; row-gap: var(--label-gap); margin-top: 36px; }
+.metrics-grid .metric { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 20px; }
+.metrics-grid .metric-l { margin: 0; font-size: var(--t-body); color: var(--color-neutral-800); }
 
 /* Появление чисел по очереди */
 .metrics-grid .metric { animation: rise-in var(--dur-in) var(--ease-out) backwards; animation-delay: calc(var(--i) * var(--stagger-step)); }

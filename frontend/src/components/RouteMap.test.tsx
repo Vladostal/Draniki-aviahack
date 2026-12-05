@@ -10,6 +10,10 @@ import { OpDetail } from './OpDetail';
 
 const run = rerunSample as unknown as RunSummary;
 
+/** Тексты отдельных элементов строки фактов (ui.Facts), пробелы нормализованы. */
+const facts = (el: Element | null | undefined) => [...(el?.querySelectorAll(':scope > .fact') ?? [])]
+  .map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
+
 /** Заблокированная позиция без кода, станка и времени (как поз. 060 при удалённой строке A06_01.T05). */
 const blockedOp: RouteOp = {
   ...run.route!.ops[5], op_code: null, seq: '060', name: '', status: 'blocked', machine_id: null, t_batch: null,
@@ -35,9 +39,9 @@ describe('RouteMap', () => {
     expect(container.querySelector('.r-off')?.textContent).toBe('выключен');
     expect(container.querySelectorAll('.r-ghost')).toHaveLength(8);
     expect(container.querySelectorAll('.r-g')).toHaveLength(10);
-    // Заголовка нет (вкладка подчёркнута в шапке): одна строка-итог с партией и общим временем
+    // Заголовка нет (вкладка подчёркнута в шапке): строка-итог отдельными фактами, без «;» и запятых
     expect(container.querySelector('h2')).toBeNull();
-    expect(container.querySelector('#route-line')?.textContent).toBe('10 операций на 3 рабочих местах; партия 24 шт, 545,6 мин');
+    expect(facts(container.querySelector('#route-line'))).toEqual(['10 операций', '3 рабочих места', 'Партия 24 шт', '545,6 мин на партию']);
     // Самый длинный столбик (OP80, 124 мин) выделен, подпись — с десятичной запятой
     const hi = container.querySelectorAll('.r-bar.hi');
     expect(hi).toHaveLength(1);
@@ -79,8 +83,8 @@ describe('RouteMap', () => {
     expect(g.querySelector('.r-val')).toBeNull();
     expect(container.querySelectorAll('.r-bar')).toHaveLength(9);
     expect(container.querySelector('.r-lane-id.none')?.textContent).toBe('нет');
-    expect(container.querySelector('#route-line')?.textContent?.replace(/\s/g, ' '))
-      .toBe('9 операций на 3 рабочих местах, 1 не назначена; партия 50 шт, 1 007 мин');
+    expect(facts(container.querySelector('#route-line')))
+      .toEqual(['9 операций', '3 рабочих места', '1 операция не назначена', 'Партия 50 шт', '1 007 мин на партию']);
   });
 });
 
@@ -93,17 +97,21 @@ describe('OpDetail', () => {
     expect(container.querySelector('.od-code')?.textContent).toBe('OP10');
     const cands = [...container.querySelectorAll('.cand')].map((c) => c.className);
     expect(cands).toEqual(['cand chosen', 'cand rejected']);
-    expect(container.querySelector('.cand.chosen .cand-d')?.textContent).toBe('риск 3,0 × 10⁻⁷, низкий');
+    // Уровень и оценка риска — отдельными строками
+    expect([...container.querySelectorAll('.cand.chosen .cand-d')].map((p) => p.textContent)).toEqual(['Низкий риск', '3,0 × 10⁻⁷']);
     // Выключенный станок: без риска и без сырого «A05_01.available = no»
     expect([...container.querySelectorAll('.cand.rejected .cand-d')].map((p) => p.textContent)).toEqual(['выключен']);
-    expect(container.querySelector('.cands-skip')?.textContent).toBe('Не предусмотрены для OP10 в A05: LOG01, M03, Q01');
-    expect(screen.getByTestId('risk-effect').textContent).not.toBe('');
+    expect(facts(container.querySelector('.cands-skip'))).toEqual(['Не допущены справочником A05', 'LOG01', 'M03', 'Q01']);
+    // «Замены нет: M01 (…); исключены: M02 — …» → одна короткая строка, исключённые видны карточками
+    expect([...screen.getByTestId('risk-effect').querySelectorAll('.od-why')].map((p) => p.textContent))
+      .toEqual(['Единственный допустимый станок M01']);
+    expect(facts(container.querySelector('.od-meta'))).toEqual(['M01', '91,6 мин на партию']);
   });
 
   it('единственный допущенный станок без пояснения A3 — словами, без строки «допустим»', () => {
     const op = run.route!.ops.find((o) => o.op_code === 'OP80')!;
     const { container } = render(<OpDetail op={{ ...op, risk_effect: null }} />);
-    expect(screen.getByTestId('risk-effect').textContent).toBe('Единственный станок, допущенный A05 для OP80');
+    expect(screen.getByTestId('risk-effect').textContent).toBe('A05 допускает для OP80 только этот станок');
     expect(container.querySelector('.cand.chosen .cand-d')).toBeNull();
     expect(container.textContent).not.toContain('не записано');
   });
@@ -114,10 +122,14 @@ describe('OpDetail', () => {
     rerender(<OpDetail op={blockedOp} questions={[question]} />);
     expect(container.querySelector('.od-code')?.textContent).toBe('поз. 060');
     expect(container.querySelector('.od-name')?.textContent).toBe('Операция не назначена');
-    expect(container.querySelector('.od-meta')?.textContent).toBe('Нет станка, заблокирована: нет строки справочника');
-    expect(screen.getByTestId('risk-effect').textContent)
-      .toBe('Вернуть строки справочников или указать замену: в A06_01 нет оснастки T05 (переход P60A, OP60).');
+    expect(facts(container.querySelector('.od-meta'))).toEqual(['Нет станка', 'Заблокирована', 'Нет строки справочника']);
+    expect([...screen.getByTestId('risk-effect').querySelectorAll('.od-why')].map((p) => p.textContent))
+      .toEqual(['Вернуть строки справочников или указать замену', 'В A06_01 нет оснастки T05 (переход P60A, OP60)']);
     expect(container.textContent).not.toContain('RESOURCE_MISSING');
     expect(container.querySelector('[data-testid="candidates"]')).toBeNull();
+    // Название от A3 с причиной через «: » — название и причина отдельно
+    rerender(<OpDetail op={{ ...blockedOp, name: 'Элемент H04 (сквозное отверстие): нет строки справочника' }} />);
+    expect(container.querySelector('.od-name')?.textContent).toBe('Элемент H04 (сквозное отверстие)');
+    expect(facts(container.querySelector('.od-meta'))).toEqual(['Нет станка', 'Заблокирована', 'Нет строки справочника']);
   });
 });
