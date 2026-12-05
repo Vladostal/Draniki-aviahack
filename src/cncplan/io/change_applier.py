@@ -245,6 +245,8 @@ def table_of(path: Path, columns: list[str], editor: KitEditor) -> str:
         return "A02"
     best, overlap = None, 0
     for code in (*TABLE_KEYS, "A08"):
+        if code not in editor.paths:
+            continue
         base_columns = read_table(editor.paths[code])[0] if code == "A08" else editor.table(code).columns
         score = len(set(columns) & set(base_columns))
         if (code == "A08" or TABLE_KEYS[code] in columns) and score > overlap:

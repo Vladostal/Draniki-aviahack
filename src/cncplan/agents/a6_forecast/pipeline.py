@@ -19,15 +19,15 @@ from . import evaluate as ev
 from .features import RU, feature_names, features_at
 from .gaps import CADENCE_S, merge_readings, scan_quality
 from .labels import H
-from .load import (HORIZON_H, HOUR, Event, Series, Telemetry, cut_events, cut_rows, data_types, fmt_ts, parse_ts,
-                   read_a08, read_a09, sha256_file)
+from .load import (HORIZON_H, HOUR, Event, Series, Telemetry, active_failure_id, cut_events, cut_rows, data_types,
+                   fmt_ts, parse_ts, read_a08, read_a09, sha256_file)
 from .model import (FEATURE_SET_VERSION, build_points, contributions, cv_select_c, fit_model, labeled, level_of,
                     levels_from_oof, model_hash, split_points, xy)
+from .status import STALE_BLOCK_S, failure_status
 
 # Граница основной проверки из правила U09 ТЗ — общая для всех комплектов, не параметр детали.
 DEFAULT_SPLIT = "2026-11-19T00:00:00+03:00"
 STALE_FLAG_S = CADENCE_S           # отставание телеметрии > 3 ч — флаг
-STALE_BLOCK_S = 2 * CADENCE_S      # > 6 ч — недостаточно данных
 LEVEL_NAMES = ("low", "medium", "high")
 
 
@@ -267,14 +267,6 @@ def _assumptions(dtype: str | None, levels: dict, problem: str | None) -> list[s
     return out
 
 
-def _active_failure_id(events: list[Event], m: str, t: int) -> str | None:
-    """Номер события A09 с отказом, активным на момент t."""
-    for e in events:
-        if e.type == "FAILURE" and e.machine_id == m and e.start <= t and (e.end is None or t < e.end):
-            return e.event_id
-    return None
-
-
 def _forecast_machine(
     m: str, s: Series | None, events: list[Event], as_of_s: int, calc: datetime | str | None, horizon_end: str,
     series_ids: list[str], names: list[str], pipe, levels: dict | None, trained: set[str], problem: str | None,
@@ -290,6 +282,8 @@ def _forecast_machine(
         return MachineForecast(**base, risk=None, level="unknown", status=status, data_flags=[flag],
                                question=text), q
 
+    if event_id := active_failure_id(events, m, as_of_s):
+        return failure_status(m, as_of_s, calc, f"событие A09 {event_id}")
     if s is None or len(s) == 0 or int(s.ts[0]) > as_of_s:
         return unknown("insufficient_data", "no_telemetry", "NO_TELEMETRY",
                        f"{m}: в A08 нет показаний до {as_of}; риск отказа на 24 ч не рассчитан.",
@@ -297,13 +291,8 @@ def _forecast_machine(
     idx = int(np.searchsorted(s.ts, as_of_s, side="right")) - 1
     last_ts = int(s.ts[idx])
     lag = as_of_s - last_ts
-    event_id = _active_failure_id(events, m, as_of_s)
-    if (s.state[idx] == "FAILURE" and lag <= STALE_BLOCK_S) or event_id:
-        source = f"событие A09 {event_id}" if event_id else f"состояние FAILURE в A08 на {fmt_ts(last_ts)}"
-        return unknown("in_failure", "in_failure_at_as_of", "IN_FAILURE",
-                       f"{m}: на {as_of} активен отказ ({source}); вероятность нового отказа не считается.",
-                       f"Когда {m} будет восстановлен и можно ли планировать на него операции?",
-                       f"{m} не назначается до подтверждения восстановления.")
+    if s.state[idx] == "FAILURE" and lag <= STALE_BLOCK_S:
+        return failure_status(m, as_of_s, calc, f"состояние FAILURE в A08 на {fmt_ts(last_ts)}")
     if lag > STALE_BLOCK_S:
         return unknown("insufficient_data", "stale_telemetry", "STALE_TELEMETRY",
                        f"{m}: последнее показание {fmt_ts(last_ts)}, отставание {lag / HOUR:.0f} ч "

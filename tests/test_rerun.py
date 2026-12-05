@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
+from cncplan.agents.a6_forecast import pipeline as a6_pipeline
 from cncplan.cli import main
 from cncplan.contracts.forecast import ForecastReport, MachineForecast
 from cncplan.contracts.route import RoutePlan
@@ -86,6 +87,74 @@ def test_default_run_uses_builtin_adapters(base):
     forecast = read_json(base / "06_forecast.json")["payload"]["forecasts"]
     kit = load_kit(KIT)
     assert {item["machine_id"] for item in forecast} >= set(kit.machine_tool_ids())
+
+
+def test_a6_model_failure_preserves_facts_and_retries(tmp_path, monkeypatch):
+    """SYNTHETIC: сбой обучения оставляет подтверждённый отказ, маршрут и документы."""
+    def broken_model(_points):
+        raise RuntimeError("SYNTHETIC: сбой обучения A6")
+
+    moment = "2026-11-20T18:00:00+03:00"
+    with monkeypatch.context() as model:
+        model.setattr(a6_pipeline, "_train", broken_model)
+        code, result, err = cli(
+            "run", "--kit", KIT, "--llm", "none", "--as-of", moment,
+            "--output", tmp_path, "--require-ready",
+        )
+    assert code == 3 and result["status"] == "complete", err
+    assert result["readiness"]["status"] == "review_required"
+    run_dir = Path(result["run_dir"])
+    forecast = read_json(run_dir / "06_forecast.json")["payload"]
+    by_machine = {item["machine_id"]: item for item in forecast["forecasts"]}
+    assert by_machine["M01"]["status"] == "in_failure"
+    for machine in ("M02", "M03"):
+        assert by_machine[machine]["status"] == "insufficient_data"
+        assert by_machine[machine]["level"] == "unknown" and by_machine[machine]["risk"] is None
+    assert all(op["machine_id"] != "M01" for op in ops(run_dir).values())
+    assert any(op["reason_code"] == "RISK_UNCONFIRMED" for op in ops(run_dir).values())
+    assert {"failed", "forecast_degraded", "output"} <= kinds(run_dir, "A6")
+    assert any("сбой обучения A6" in issue for issue in read_json(run_dir / "issues.json"))
+    assert read_json(run_dir / "05_docs.json")["payload"]["links_ok"]
+    assert all(check["ok"] for check in read_json(run_dir / "invariants.json"))
+
+    retried, _, _ = rerun(run_dir, tmp_path, "--set", "order.batch_size=25")
+    assert "recomputed" in kinds(retried, "A6")
+    assert "cache_hit" not in kinds(retried, "A6")
+    after = read_json(retried / "06_forecast.json")["payload"]
+    assert "forecast_unavailable" not in after["data_quality"]
+    assert any(item["status"] == "ok" for item in after["forecasts"])
+
+
+@pytest.mark.parametrize("a08", ["missing", "empty", "damaged"])
+def test_a09_excludes_failed_machine_without_usable_a08(tmp_path, a08):
+    """SYNTHETIC: отсутствие файла, пустая история и ошибка чтения A08 сохраняют отказ A09."""
+    common = shutil.copytree(COMMON, tmp_path / "common")
+    history = next(common.rglob("!A08*.csv"))
+    if a08 == "missing":
+        history.unlink()
+    elif a08 == "empty":
+        columns, _ = read_table(history)
+        write_table(history, columns, [])
+    else:
+        history.write_bytes(b"\xff")
+
+    code, result, err = cli(
+        "run", "--kit", KIT, "--common", common, "--llm", "none",
+        "--as-of", "2026-11-20T18:00:00+03:00", "--output", tmp_path / "runs",
+    )
+    assert code == 0 and result["status"] == "complete", err
+    run_dir = Path(result["run_dir"])
+    forecast = read_json(run_dir / "06_forecast.json")["payload"]
+    failure = next(item for item in forecast["forecasts"] if item["machine_id"] == "M01")
+    assert failure["status"] == "in_failure" and "событие A09 E032" in failure["question"]
+    assert all(op["machine_id"] != "M01" for op in ops(run_dir).values())
+    assert any(c["reason_code"] == "ACTIVE_FAILURE" for c in ops(run_dir)["OP10"]["candidates"])
+    assert all(check["ok"] for check in read_json(run_dir / "invariants.json"))
+    if a08 == "missing":
+        assert not any(name == "A08" for name in read_json(run_dir / "manifest.json")["input_hashes"])
+        assert (run_dir / "a6" / "a6_metrics_report.md").is_file()
+    if a08 == "damaged":
+        assert "A08" in forecast["data_quality"]["input_errors"]
 
 
 def test_chain_summary_printed(tmp_path):

@@ -439,11 +439,13 @@ def execute(
             path = base / FILES[agent]
             expected = previous.output_hashes.get(agent)
             if expected and path.is_file() and sha256(path.read_bytes()).hexdigest() == expected:
-                manifest.agents[agent] = "из базового прогона (входы не изменились)"
-                return rebase_cached_sources(load_envelope(path, agent), kit), "cache_hit"
+                cached = load_envelope(path, agent)
+                if agent != "A6" or not cached.payload.data_quality.get("forecast_unavailable"):
+                    manifest.agents[agent] = "из базового прогона (входы не изменились)"
+                    return rebase_cached_sources(cached, kit), "cache_hit"
         kind = "recomputed" if previous is not None else "output"
         if same_inputs:
-            manifest.agents[agent] = "пересчёт (не подтверждён файл базового результата)"
+            manifest.agents[agent] = "пересчёт (базовый результат непригоден для кэша)"
         else:
             manifest.agents[agent] = "пересчёт (изменились входы)" if previous is not None else "расчёт"
         spec = plugins.get(agent, DEFAULT_PLUGINS[agent])
@@ -474,9 +476,20 @@ def execute(
                 agent = pending[future]
                 try:
                     envelope, kind = future.result()
+                    if agent == "A6":
+                        manifest.issues.extend(check_forecast(kit, as_of, envelope.payload))
                 except Exception as error:
                     event(agent, "failed", message=str(error))
-                    raise
+                    if agent != "A6" or agent in reports:
+                        raise
+                    from cncplan.agents.a6_forecast.agent import unavailable_forecast
+
+                    envelope = unavailable_forecast(kit, as_of, str(error))
+                    kind = "recomputed" if previous is not None else "output"
+                if agent == "A6" and (reason := envelope.payload.data_quality.get("forecast_unavailable")):
+                    manifest.agents[agent] = "резервный отчёт (прогноз недоступен)"
+                    manifest.issues.append(f"A6: {reason}")
+                    event(agent, "forecast_degraded", reason=reason)
                 record_result(agent, envelope, kind)
 
         if any(question.severity == "blocker" for question in results["A1"].questions):
@@ -484,7 +497,6 @@ def execute(
         geometry = results["A2"].payload
         forecast = results["A6"].payload
         check_geometry(kit, geometry)
-        manifest.issues.extend(check_forecast(kit, as_of, forecast))
 
         rejected: list[Infeasibility] = []
         process = None
