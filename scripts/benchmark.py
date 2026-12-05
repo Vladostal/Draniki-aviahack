@@ -16,10 +16,10 @@ from cncplan.io.kit_loader import participant_path
 from cncplan.llm.provider import API_KEYS, read_llm_environment
 
 if __package__:
-    from .benchmark_summary import ruble_rate, write_summary
+    from .benchmark_summary import write_summary
     from .measure_run import load_config, read_run, write_report
 else:
-    from benchmark_summary import ruble_rate, write_summary
+    from benchmark_summary import write_summary
     from measure_run import load_config, read_run, write_report
 
 
@@ -65,7 +65,6 @@ def main() -> int:
     parser.add_argument("--refresh-forecast-explanation", action="store_true",
                         help="При rerun замерить свежий вызов LLM для A6")
     parser.add_argument("--reference", type=Path)
-    parser.add_argument("--pricing", type=Path)
     parser.add_argument("--out", type=Path, help="Новая папка отчёта, по умолчанию runs/benchmark-*")
     args = parser.parse_args()
     profiles = args.profile or [profile("offline")]
@@ -80,9 +79,7 @@ def main() -> int:
         if config.api_provider and not env_settings[key_name := API_KEYS[config.api_provider]]:
             parser.error(f"Для профиля {config.name} нужен {key_name} в окружении или в .env")
     try:
-        ruble_rate()
         reference = load_config(args.reference)
-        pricing = load_config(args.pricing)
         kits = [participant_path(kit) for kit in args.kit]
         common = ["--common", str(participant_path(args.common))] if args.common else []
         edit_flags = [flag for value in args.rerun_set for flag in ("--set", value)]
@@ -116,12 +113,12 @@ def main() -> int:
             failures.append(context | {"exit_code": result.returncode, "error": message,
                                         "command_wall_ms": elapsed})
             print(f"{context['profile']} {context['phase']} {context['kit']}: {message}", file=sys.stderr)
-            # При ошибке CLI может сохранить манифест и расход API без итоговой строки в stdout.
+            # При ошибке CLI может сохранить манифест и метрики API без итоговой строки в stdout.
             saved = [path for path in set(runs.iterdir()) - previous if (path / "manifest.json").is_file()]
             if len(saved) != 1:
                 return None
             run_path = saved[0]
-        row = read_run(run_path, reference, pricing)
+        row = read_run(run_path, reference)
         row.update(context, command_wall_ms=elapsed, exit_code=result.returncode)
         rows.append(row)
         print(f"{row['profile']} {row['phase']} #{row['repeat']} {row['part_id']}: {row['status']}, {elapsed:.0f} мс",

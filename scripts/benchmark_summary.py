@@ -3,9 +3,7 @@
 import argparse
 import json
 import os
-from decimal import Decimal, InvalidOperation
 from html import escape
-from math import fsum
 from pathlib import Path
 from statistics import median
 from urllib.parse import quote
@@ -22,44 +20,15 @@ EXPLANATIONS = {
     "A3": ("Выбор маршрута", "03_route"),
     "A6": ("Прогноз риска", "06_forecast"),
 }
-DEFAULT_USD_RUB = Decimal("83.3782")
-CBR_SOURCE = "https://www.cbr.ru/currency_base/daily/?UniDbQuery.Posted=True&UniDbQuery.To=05.12.2026"
-
-
-def ruble_rate() -> tuple[Decimal, str]:
-    value = os.environ.get("BENCH_USD_RUB", "").strip()
-    if not value:
-        return DEFAULT_USD_RUB, f"[Банк России, 05.12.2026]({CBR_SOURCE})"
-    try:
-        rate = Decimal(value.replace(",", "."))
-    except InvalidOperation as error:
-        raise ValueError("BENCH_USD_RUB должен содержать положительный курс, например 85.50") from error
-    if not rate.is_finite() or rate <= 0:
-        raise ValueError("BENCH_USD_RUB должен содержать положительный конечный курс")
-    return rate, "Курс задан через `BENCH_USD_RUB`."
-
-
-def rub(amount: float | None, rate: Decimal) -> str:
-    """Округляет суммы до копеек и показывает более мелкие расходы с запасом точности."""
-    if amount is None:
-        return "неизвестно"
-    value = Decimal(str(amount)) * rate
-    if not value or abs(value) >= Decimal("0.01"):
-        text = f"{value:.2f}"
-    elif abs(value) >= Decimal("0.000001"):
-        text = f"{value:.6f}".rstrip("0")
-    else:
-        text = f"{value:.3g}"
-    return f"{text.replace('.', ',')} ₽"
-
-
-def total_cost(entries):
-    costs = [entry["estimated_usd"] for entry in entries]
-    return fsum(costs) if all(cost is not None for cost in costs) else None
 
 
 def seconds(value):
     return f"{value / 1000:.2f}".replace(".", ",") + " с" if value is not None else "—"
+
+
+def median_seconds(values):
+    times = [value for value in values if value is not None]
+    return seconds(median(times)) if times else "—"
 
 
 def wall_ms(row):
@@ -69,9 +38,7 @@ def wall_ms(row):
 
 def duration_medians(rows) -> str:
     def for_phase(phase=None):
-        times = [value for row in rows if (phase is None or row["phase"] == phase)
-                 and (value := wall_ms(row)) is not None]
-        return seconds(median(times)) if times else "—"
+        return median_seconds(wall_ms(row) for row in rows if phase is None or row["phase"] == phase)
 
     return f"Медиана времени — **{for_phase()}**. Базовый запуск — **{for_phase('run')}**. Пересчёт — **{for_phase('rerun')}**."
 
@@ -124,7 +91,6 @@ def explanation_lines(root: Path, suite: Path, rows: list[dict]) -> list[str]:
 
 def write_summary(root: Path, *, exit_code: int = 0, latest: bool = False) -> Path:
     """Объединяет один отчёт или несколько отчётов в каталоге запуска make."""
-    rate, source = ruble_rate()
     single = root / "metrics.json"
     paths = [single] if single.is_file() else [root / name / "metrics.json" for name in SUITES]
     lines = ["# Результаты бенчмарка", ""]
@@ -142,39 +108,37 @@ def write_summary(root: Path, *, exit_code: int = 0, latest: bool = False) -> Pa
         all_runs.extend(rows)
         api = [row["api"] for row in rows]
         calls = sum(entry["calls"] for entry in api)
-        spend = rub(total_cost(api), rate) if rows else "—"
-        console.append(f"{title} — {len(rows)} прогонов, {calls} запросов, {spend}")
-        lines += [f"## {title}", "", f"Записано прогонов — **{len(rows)}**. Запросов LLM — **{calls}**. Расход — **{spend}**.",
-                  "", duration_medians(rows), "",
-                  "| Деталь | Профиль | Этап | Результат | Эталон маршрута | Время | Токены | Стоимость |",
-                  "|---|---|---|---|---|---:|---:|---:|"]
+        medians = duration_medians(rows)
+        console.append(f"{title} — {len(rows)} прогонов, {calls} запросов. {medians.replace('**', '')}")
+        lines += [f"## {title}", "", f"Записано прогонов — **{len(rows)}**. Запросов LLM — **{calls}**.",
+                  "", medians, "",
+                  "| Деталь | Профиль | Этап | Результат | Эталон маршрута | Время | Токены |",
+                  "|---|---|---|---|---|---:|---:|"]
         for row in rows:
             timing = wall_ms(row)
             reference = {True: "Совпал", False: "Расхождение", None: "—"}.get(row.get("route_matches_reference"))
             tokens = row["api"]["tokens_total"]
             lines.append(f"| {row['part_id'] or '—'} | {row.get('profile', 'сохранённый')} | {PHASES[row['phase']]} | "
                          f"{STATUSES.get(row['status'], row['status'])} | {reference} | {seconds(timing)} | "
-                         f"{tokens if tokens is not None else '—'} | {rub(row['api']['estimated_usd'], rate)} |")
+                         f"{tokens if tokens is not None else '—'} |")
         if rows:
-            lines += ["", "| Агент | Запросы | Пояснения из кэша | Расход | В среднем за прогон |",
+            lines += ["", "| Агент | Запросы | Пояснения из кэша | Медиана расчёта | Медиана запроса LLM |",
                       "|---|---:|---:|---:|---:|"]
             for name in sorted(rows[0]["agents"]):
-                entries = [row["agents"][name]["api"] for row in rows]
-                cost = total_cost(entries)
-                average = rub(cost / len(rows) if cost is not None else None, rate)
+                stages = [row["agents"][name] for row in rows]
+                entries = [stage["api"] for stage in stages]
+                compute_time = median_seconds(stage.get("local_wall_ms") for stage in stages)
+                api_time = median_seconds(ms for entry in entries for ms in entry.get("durations_ms", []))
                 lines.append(f"| {name} | {sum(entry['calls'] for entry in entries)} | "
-                             f"{sum(entry['reused'] for entry in entries)} | {rub(cost, rate)} | {average} |")
+                             f"{sum(entry['reused'] for entry in entries)} | {compute_time} | {api_time} |")
         if failures := data.get("failures"):
             lines += ["", f"Ошибок запуска — **{len(failures)}**. Детали записаны в полном отчёте."]
-        lines += ["", f"[Стоимость в JSON]({prefix}costs.json) · [Все метрики]({prefix}metrics.json)", ""]
+        lines += ["", f"[Все метрики]({prefix}metrics.json)", ""]
         lines += explanation_lines(root, path.parent, rows)
     if all_runs:
         api = [row["api"] for row in all_runs]
-        lines[2:2] = [f"**Всего {len(all_runs)} прогонов · {sum(entry['calls'] for entry in api)} запросов LLM · "
-                      f"{rub(total_cost(api), rate)}**", "", duration_medians(all_runs), "",
-                      f"Курс для пересчёта — 1 USD = {format(rate, 'f').replace('.', ',')} ₽. {source}", "",
-                      "Стоимость оценена по токенам и тарифам провайдера. Если расход указан как неизвестный, "
-                      "для запроса не хватило данных о токенах или тарифе.", ""]
+        lines[2:2] = [f"**Всего {len(all_runs)} прогонов · {sum(entry['calls'] for entry in api)} запросов LLM**",
+                      "", duration_medians(all_runs), ""]
     elif not console:
         lines += ["Сохранённых отчётов пока нет.", ""]
     destination = root / "summary.md"

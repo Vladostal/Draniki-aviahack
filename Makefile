@@ -4,9 +4,6 @@ UV ?= uv
 BENCH_REPEAT ?= 1
 BENCH_OUT_ROOT ?= runs
 BENCH_PARTS ?= SYN-01 SYN-02 SYN-03 SYN-04
-BENCH_PRICING ?=
-ROUTE_PROFILE ?= qwen
-A6_PROFILE ?= qwen-a6
 ROUTE_MAX_API_CALLS ?=
 A6_MAX_API_CALLS ?=
 REFRESH_A6 ?= 0
@@ -18,36 +15,28 @@ COMMON := $(KITS_ROOT)/00_Общие_материалы
 ROUTE_DATA ?= runs/synthetic-route-suite
 A6_DATA ?= runs/synthetic-a6
 
-# Режим выбирается по цели make. Офлайн-цели всегда передают нулевой лимит API.
-paid = $(filter %-paid,$@)
-route_profile = $(if $(paid),$(ROUTE_PROFILE),offline)
-a6_profile = $(if $(paid),$(A6_PROFILE),offline)
-route_limit = $(if $(paid),$(if $(ROUTE_MAX_API_CALLS),--max-api-calls "$(ROUTE_MAX_API_CALLS)"),--max-api-calls 0)
-a6_limit = $(if $(paid),$(if $(A6_MAX_API_CALLS),--max-api-calls "$(A6_MAX_API_CALLS)"),--max-api-calls 0)
+route_limit = $(if $(ROUTE_MAX_API_CALLS),--max-api-calls "$(ROUTE_MAX_API_CALLS)")
+a6_limit = $(if $(A6_MAX_API_CALLS),--max-api-calls "$(A6_MAX_API_CALLS)")
 refresh_flag = $(if $(filter 1,$(REFRESH_A6)),--refresh-forecast-explanation)
-pricing_flag = $(if $(BENCH_PRICING),--pricing "$(BENCH_PRICING)")
-full_targets := bench-full bench-full-paid
-participant_kits = $(if $(filter $(full_targets) bench-replan,$@),$(foreach team,1 2 3 4,--kit "$(KITS_ROOT)/Команда_$(team)"))
+route_targets := bench bench-route bench-full bench-replan
+a6_targets := bench-a6 bench-full
+participant_kits = $(foreach team,1 2 3 4,--kit "$(KITS_ROOT)/Команда_$(team)")
 synthetic_kits = $(foreach part,$(BENCH_PARTS),--kit "$$route_data/$(part)")
 
-.PHONY: help bench bench-route bench-a6 bench-paid bench-route-paid bench-a6-paid bench-replan $(full_targets)
+.PHONY: help $(sort $(route_targets) $(a6_targets))
 
 help:
 	@printf '%s\n' \
-	  'make bench             — синтетические маршруты и A6 офлайн' \
-	  'make bench-full        — детали организаторов, синтетические маршруты и A6 офлайн' \
-	  'make bench-full-paid   — полный набор с Qwen' \
-	  'make bench-route       — только маршруты офлайн' \
-	  'make bench-replan      — сравнить лимиты цикла A3 и A4 офлайн' \
-	  'make bench-a6          — только малый и большой наборы A6 офлайн' \
-	  'make bench-paid        — синтетические маршруты и A6 с Qwen' \
-	  'make bench-route-paid  — только синтетические маршруты с Qwen' \
-	  'make bench-a6-paid     — только малый и большой наборы A6 с Qwen'
+	  'make bench        — восемь маршрутов с Qwen, включая пересчёт каждого' \
+	  'make bench-route  — то же, что make bench' \
+	  'make bench-full   — восемь маршрутов и два набора телеметрии A6 с Qwen' \
+	  'make bench-a6     — малый и большой наборы телеметрии A6 с Qwen' \
+	  'make bench-replan — сравнить лимиты цикла A3 и A4 офлайн'
 
-bench bench-paid bench-route bench-route-paid bench-replan $(full_targets): run_route = yes
-bench bench-paid bench-a6 bench-a6-paid $(full_targets): run_a6 = yes
+$(route_targets): run_route = yes
+$(a6_targets): run_a6 = yes
 
-bench bench-route bench-a6 bench-paid bench-route-paid bench-a6-paid bench-replan $(full_targets):
+$(sort $(route_targets) $(a6_targets)):
 	@set -eu; \
 	if command -v "$(UV)" >/dev/null 2>&1; then \
 	  run_python() { "$(UV)" run --locked python "$$@"; }; \
@@ -98,8 +87,8 @@ bench bench-route bench-a6 bench-paid bench-route-paid bench-a6-paid bench-repla
 	    $(participant_kits) \
 	    $(synthetic_kits) \
 	    --reference "$$route_data/reference.json" --rerun-set A05_01.M02.available=no \
-	    --profile "$(route_profile)" --repeat "$(BENCH_REPEAT)" $(route_limit) \
-	    $(refresh_flag) $(pricing_flag) --out "$$out/route"; \
+	    --profile qwen --repeat "$(BENCH_REPEAT)" $(route_limit) \
+	    $(refresh_flag) --out "$$out/route"; \
 	fi; \
 	if [ "$(run_a6)" = yes ]; then \
 	  a6_data="$(A6_DATA)"; \
@@ -112,7 +101,7 @@ bench bench-route bench-a6 bench-paid bench-route-paid bench-a6-paid bench-repla
 	    as_of=$$(run_python -c 'import json, sys; from pathlib import Path; data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); print(data["scenarios"][sys.argv[2]]["as_of"])' "$$a6_data/datasets.json" "$$size"); \
 	    run_python scripts/benchmark.py --kit "$(KIT)" \
 	      --rerun-change "$$a6_data/A08_SYNTHETIC_$$size.csv" --rerun-set "order.as_of=$$as_of" \
-	      --profile "$(a6_profile)" --repeat "$(BENCH_REPEAT)" $(a6_limit) \
-	      $(refresh_flag) $(pricing_flag) --out "$$out/a6-$$size"; \
+	      --profile qwen-a6 --repeat "$(BENCH_REPEAT)" $(a6_limit) \
+	      $(refresh_flag) --out "$$out/a6-$$size"; \
 	  done; \
 	fi

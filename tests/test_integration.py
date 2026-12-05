@@ -7,7 +7,6 @@ from pathlib import Path
 
 import httpx
 from anthropic import Anthropic
-from pytest import approx
 
 from cncplan.cli import main
 from cncplan.io.kit_loader import load_kit
@@ -279,32 +278,26 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     assert "diff" in {stage["stage"] for stage in read_json(next_dir / "timing.json")["stages"]}
     report_dir = tmp_path / "metrics"
     subprocess.run([sys.executable, str(collector), str(run_dir), str(next_dir), "--out", str(report_dir)], check=True)
-    initial, updated = read_json(report_dir / "metrics.json")["runs"]
+    metrics = read_json(report_dir / "metrics.json")
+    initial, updated = metrics["runs"]
     assert initial["api"]["calls"] == 3
     assert initial["api"]["tokens_total"] == 60
-    assert initial["api"]["estimated_usd"] == approx(0.000132)
+    assert initial["timing"]["wall_ms"] > 0
+    assert len(initial["api"]["durations_ms"]) == 3
     assert updated["agents"]["A1"]["api"]["reused"] == 1
-    assert updated["agents"]["A1"]["api"]["estimated_usd"] == 0
     assert updated["agents"]["A3"]["api"]["fallback"]["passed"] == 1
     a6_api = updated["agents"]["A6"]["api"]
-    assert (a6_api["calls"], a6_api["reused"], a6_api["tokens_total"], a6_api["estimated_usd"]) == (0, 1, 0, 0)
+    assert (a6_api["calls"], a6_api["reused"], a6_api["tokens_total"]) == (0, 1, 0)
     assert updated["api"]["tokens_total"] == 20
-    assert updated["api"]["estimated_usd"] == approx(0.00012)
-
-    costs = read_json(report_dir / "costs.json")
-    assert costs["currency"] == "USD"
-    base_cost, rerun_cost = costs["runs"]
-    assert base_cost["run_id"] == run_dir.name
-    assert base_cost["total_estimated_usd"] == approx(0.000132)
-    assert base_cost["agents"]["A3"]["estimated_usd"] == approx(0.00012)
-    assert base_cost["agents"]["A2"]["estimated_usd"] == 0
-    assert rerun_cost["agents"]["A6"]["cached_explanations"] == 1
-    assert rerun_cost["agents"]["A6"]["estimated_usd"] == 0
-    assert costs["average_per_run"]["saved:rerun"]["total_average_usd"] == approx(0.00012)
+    assert metrics["rerun_comparison"]["saved"]["speedup"]["n"] == 1
+    assert "estimated_usd" not in json.dumps(metrics)
+    assert not (report_dir / "costs.json").exists()
 
     summary_script = collector.with_name("benchmark_summary.py")
     subprocess.run([sys.executable, str(summary_script), str(report_dir)], check=True)
     summary = (report_dir / "summary.md").read_text(encoding="utf-8")
+    assert "Медиана времени" in summary and "Медиана запроса LLM" in summary
+    assert "Стоимость" not in summary and "₽" not in summary
     assert summary.index("Применимо правило U03.") < summary.index("OP25 назначена на M01.")
     baseline, repeated = summary.split("#### NP-03 · Пересчёт", 1)
     assert "Оценка риска рассчитана на 24 ч." in baseline

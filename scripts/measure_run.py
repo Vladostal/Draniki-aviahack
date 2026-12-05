@@ -9,7 +9,6 @@ import json
 import math
 import re
 from collections import Counter
-from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -23,14 +22,7 @@ from cncplan.io.kit_loader import participant_path
 from cncplan.llm.provider import API_PROVIDERS
 from cncplan.orchestrator.runner import AGENT_NAMES, FILES
 
-# USD за миллион токенов: вход, выход, чтение кэша, запись 5 мин и запись 1 ч.
-RATES = {
-    "claude-haiku-5-5": ("0.10", "0.50", "0.01", "0.125", "0.20"),
-    "claude-sonnet-5-5": ("2", "10", "0.10", "2.50", "4"),
-    "claude-opus-5-5": ("4", "20", "0.20", "5", "8"),
-}
-HAIKU_LONG = ("0.50", "2.50", "0.05", "0.625", "1")
-BILLING_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 OK_STATUSES = {"complete", "route_only", "process_only"}
 FINISHED_EVENTS = {"output", "external", "cache_hit", "recomputed", "replan_limit"}
 
@@ -52,40 +44,14 @@ def fraction(passed: int, total: int) -> dict:
     return {"passed": passed, "total": total, "rate": passed / total if total else None}
 
 
-def price(event: dict, overrides: dict) -> float | None:
-    """Оценка по usage и публичному тарифу или заданным ставкам."""
-    usage = event.get("usage")
-    if not usage:
-        return None
-    model = event.get("response_model") or event.get("model") or ""
-    tariff = overrides.get(model)
-    if tariff is None:
-        alias = next((key for key in RATES if model == key or model.startswith(key + "-")), None)
-        tariff = RATES.get(alias)
-        input_total = sum(usage.get(key, 0) for key in BILLING_KEYS if key != "output_tokens")
-        if alias == "claude-haiku-5-5" and input_total > 100_000:
-            tariff = HAIKU_LONG
-    if not tariff or len(tariff) != 5:
-        return None
-    cache = usage.get("cache_creation") or {}
-    write_short = cache.get("ephemeral_5m_input_tokens", 0)
-    write_long = cache.get("ephemeral_1h_input_tokens", 0)
-    if write_short + write_long != usage.get("cache_creation_input_tokens", 0):
-        return None
-    counts = [usage.get(key, 0) for key in BILLING_KEYS[:3]] + [write_short, write_long]
-    return float(sum(count * Decimal(str(rate)) for count, rate in zip(counts, tariff)) / 1_000_000)
-
-
-def api_metrics(events: list[dict], overrides: dict, review: bool | None = None) -> dict:
+def api_metrics(events: list[dict], review: bool | None = None) -> dict:
     calls = [
         event for event in events
         if event["kind"] == "llm" and event.get("api_requested", event.get("provider") in API_PROVIDERS)
     ]
-    priced = [price(event, overrides) for event in calls]
     accepted = sum(event.get("status") == "ok" for event in calls)
-    estimated = sum(priced) if all(value is not None for value in priced) else None
     usage = [event["usage"] for event in calls if event.get("usage") is not None]
-    tokens = {key: sum(item.get(key, 0) for item in usage) for key in BILLING_KEYS}
+    tokens = {key: sum(item.get(key, 0) for item in usage) for key in TOKEN_KEYS}
     totals_known = len(usage) == len(calls)
     return {
         "calls": len(calls),
@@ -101,8 +67,6 @@ def api_metrics(events: list[dict], overrides: dict, review: bool | None = None)
         "models": sorted({event.get("response_model") or event.get("model") or "unknown" for event in calls}),
         "tokens": tokens if totals_known else None,
         "tokens_total": sum(tokens.values()) if totals_known else None,
-        "estimated_usd": estimated,
-        "usd_per_accepted_explanation": estimated / accepted if accepted and estimated is not None else None,
         "expert_review_pass": review,
     }
 
@@ -244,13 +208,12 @@ def document_quality(root: Path, docs: dict, ops: list[dict], process: dict) -> 
     }
 
 
-def inspect_run(path: Path, *, reference: dict | None = None, pricing: dict | None = None,
-                reviews: dict | None = None) -> dict:
+def inspect_run(path: Path, *, reference: dict | None = None, reviews: dict | None = None) -> dict:
     path = participant_path(path)
     manifest = json_optional(path / "manifest.json")
     if not manifest:
         raise ValueError(f"Не найден manifest.json: {path}")
-    reference, pricing, reviews = reference or {}, pricing or {}, reviews or {}
+    reference, reviews = reference or {}, reviews or {}
     timing = json_optional(path / "timing.json")
     events = [json.loads(line) for line in (path / "events.jsonl").read_text(encoding="utf-8").splitlines()
               if line.strip()] if (path / "events.jsonl").is_file() else []
@@ -269,7 +232,7 @@ def inspect_run(path: Path, *, reference: dict | None = None, pricing: dict | No
             "local_wall_ms": sum(item["wall_ms"] for item in phases) if phases else None,
             "thread_cpu_ms": sum(item["thread_cpu_ms"] for item in phases) if phases else None,
             "result_sources": sorted({item["kind"] for item in agent_events if item["kind"] in FINISHED_EVENTS}),
-            "api": api_metrics(agent_events, pricing, reviews.get(agent)),
+            "api": api_metrics(agent_events, reviews.get(agent)),
         }
 
     rules = payloads["A1"].get("rules", [])
@@ -375,17 +338,16 @@ def inspect_run(path: Path, *, reference: dict | None = None, pricing: dict | No
         "input_signature": hashlib.sha256(json.dumps(input_identity, sort_keys=True).encode()).hexdigest(),
         "llm_settings": manifest.get("llm"),
         "timing": {k: v for k, v in timing.items() if k != "stages"},
-        "api": api_metrics(events, pricing), "agents": agents,
+        "api": api_metrics(events), "agents": agents,
     }
 
 
-def read_run(path: Path, reference: dict, pricing: dict, reviews: dict | None = None) -> dict:
+def read_run(path: Path, reference: dict, reviews: dict | None = None) -> dict:
     path = participant_path(path)
     manifest = json_optional(path / "manifest.json")
     part = json_optional(path / "00_kit.json").get("order", {}).get("part_id")
     phase = "rerun" if manifest.get("reused_from") else "run"
-    return inspect_run(path, reference=reference.get(part, {}).get(phase), pricing=pricing,
-                       reviews=(reviews or {}).get(path.name))
+    return inspect_run(path, reference=reference.get(part, {}).get(phase), reviews=(reviews or {}).get(path.name))
 
 
 def percentile(values: list[float], p: float) -> float | None:
@@ -398,10 +360,6 @@ def percentile(values: list[float], p: float) -> float | None:
 def distribution(values) -> dict:
     points = [value for value in values if value is not None]
     return {"n": len(points), "p50": percentile(points, 0.50), "p95": percentile(points, 0.95)}
-
-
-def cost_per_result(costs: list[float | None], count: int) -> float | None:
-    return sum(costs) / count if count and all(cost is not None for cost in costs) else None
 
 
 def route_repeats(rows: list[dict], *, across_profiles: bool = False) -> list[dict]:
@@ -422,7 +380,6 @@ def route_repeats(rows: list[dict], *, across_profiles: bool = False) -> list[di
 
 
 def summarize(rows: list[dict]) -> dict:
-    costs = [row["api"]["estimated_usd"] for row in rows]
     agents = {}
     for agent in AGENT_NAMES:
         items = [row["agents"][agent] for row in rows]
@@ -441,8 +398,6 @@ def summarize(rows: list[dict]) -> dict:
             "api_fallback": fraction(sum(item["fallback"]["passed"] for item in calls), api_count),
             "api_reuse": sum(item["reused"] for item in calls),
             "tokens_per_run": distribution(item["tokens_total"] for item in calls),
-            "usd_per_run": distribution(item["estimated_usd"] for item in calls),
-            "usd_per_accepted_explanation": cost_per_result([item["estimated_usd"] for item in calls], accepted),
             "expert_acceptance": fraction(
                 sum(item["expert_review_pass"] is True for item in calls),
                 sum(item["expert_review_pass"] is not None for item in calls),
@@ -462,53 +417,8 @@ def summarize(rows: list[dict]) -> dict:
         "time_to_documents_ms": distribution(row["timing"].get("milestones_ms", {}).get("documents_saved") for row in rows),
         "time_to_explanations_ms": distribution(row["timing"].get("milestones_ms", {}).get("explanations_finished") for row in rows),
         "tokens_per_run": distribution(row["api"]["tokens_total"] for row in rows),
-        "usd_per_run": distribution(costs),
-        "usd_per_complete_run": cost_per_result(costs, sum(row["status"] == "complete" for row in rows)),
-        "usd_per_validated_run": cost_per_result(costs, sum(row["validated"] for row in rows)),
         "agents": agents,
     }
-
-
-def write_cost_report(destination: Path, rows: list[dict], grouped: dict[str, list[dict]]) -> None:
-    """Сохраняет оценку расхода Anthropic по прогонам и агентам в USD."""
-    runs = []
-    for row in rows:
-        api = row["api"]
-        agents = {}
-        for name in sorted(row["agents"]):
-            usage = row["agents"][name]["api"]
-            agents[name] = {
-                "estimated_usd": usage["estimated_usd"],
-                "api_calls": usage["calls"],
-                "tokens": usage["tokens_total"],
-                "cached_explanations": usage["reused"],
-                "api_models": usage["models"],
-            }
-        runs.append({
-            "run_id": Path(row["run_dir"]).name,
-            "part_id": row["part_id"],
-            "profile": row.get("profile", "saved"),
-            "phase": row["phase"],
-            "status": row["status"],
-            "total_estimated_usd": api["estimated_usd"],
-            "total_api_calls": api["calls"],
-            "total_tokens": api["tokens_total"],
-            "agents": agents,
-        })
-    averages = {}
-    for group, items in grouped.items():
-        costs = [row["api"]["estimated_usd"] for row in items]
-        averages[group] = {
-            "runs": len(items),
-            "runs_with_known_cost": sum(cost is not None for cost in costs),
-            "total_average_usd": cost_per_result(costs, len(items)),
-            "average_usd_by_agent": {
-                name: cost_per_result([row["agents"][name]["api"]["estimated_usd"] for row in items], len(items))
-                for name in sorted(AGENT_NAMES)
-            },
-        }
-    report = {"currency": "USD", "cost_type": "llm_api_estimate", "average_per_run": averages, "runs": runs}
-    (destination / "costs.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def write_report(destination: Path, rows: list[dict], failures: list[dict] | None = None) -> None:
@@ -522,29 +432,27 @@ def write_report(destination: Path, rows: list[dict], failures: list[dict] | Non
         grouped.setdefault(key, []).append(row)
         base = by_dir.get(row["base_run_dir"])
         if base is not None:
-            saved = {}
-            for metric in ("tokens_total", "estimated_usd"):
-                before, after = base["api"][metric], row["api"][metric]
-                saved[metric] = before - after if before is not None and after is not None else None
+            base_tokens, rerun_tokens = base["api"]["tokens_total"], row["api"]["tokens_total"]
             before = base.get("command_wall_ms", base["timing"].get("wall_ms"))
             after = row.get("command_wall_ms", row["timing"].get("wall_ms"))
-            saved["speedup"] = before / after if before is not None and after else None
-            paired.setdefault(profile, []).append(saved)
+            paired.setdefault(profile, []).append({
+                "tokens_total": base_tokens - rerun_tokens if base_tokens is not None and rerun_tokens is not None else None,
+                "speedup": before / after if before is not None and after else None,
+            })
     (destination / "metrics.json").write_text(
         json.dumps({"summary": {key: summarize(items) for key, items in grouped.items()},
                     "rerun_comparison": {profile: {key: distribution(item[key] for item in pairs)
-                                                    for key in ("speedup", "tokens_total", "estimated_usd")}
+                                                    for key in ("speedup", "tokens_total")}
                                          for profile, pairs in paired.items()},
                     "routes_across_profiles": route_repeats(rows, across_profiles=True),
                     "failures": failures or [], "runs": rows},
                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
     )
-    write_cost_report(destination, rows, grouped)
     with (destination / "metrics.csv").open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow([
             "profile", "phase", "run_dir", "part_id", "status", "validated", "wall_ms", "route_ms",
-            "documents_ms", "api_calls", "tokens", "estimated_usd",
+            "documents_ms", "api_calls", "tokens",
         ])
         for row in rows:
             clock, api = row["timing"], row["api"]
@@ -553,14 +461,14 @@ def write_report(destination: Path, rows: list[dict], failures: list[dict] | Non
                 row.get("profile", "saved"), row["phase"], row["run_dir"], row["part_id"], row["status"],
                 row["validated"], row.get("command_wall_ms", clock.get("wall_ms")),
                 milestones.get("verified_route"), milestones.get("documents_saved"),
-                api["calls"], api["tokens_total"], api["estimated_usd"],
+                api["calls"], api["tokens_total"],
             ])
     with (destination / "agent_metrics.csv").open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow([
             "profile", "phase", "part_id", "run_dir", "agent", "result_saved", "attempts", "failures",
             "stage_wall_ms", "thread_cpu_ms", "sources", "models", "api_calls", "api_ms",
-            "accepted", "fallback", "api_reuse", *BILLING_KEYS, "estimated_usd", "expert_review_pass",
+            "accepted", "fallback", "api_reuse", *TOKEN_KEYS, "expert_review_pass",
         ])
         for row in rows:
             for name, stage in row["agents"].items():
@@ -572,7 +480,7 @@ def write_report(destination: Path, rows: list[dict], failures: list[dict] | Non
                     stage["thread_cpu_ms"], ",".join(stage["result_sources"]), ",".join(api["models"]), api["calls"],
                     sum(api["durations_ms"]) if api["durations_ms"] else None,
                     api["accepted"]["passed"], api["fallback"]["passed"], api["reused"],
-                    *(tokens.get(key) for key in BILLING_KEYS), api["estimated_usd"], api["expert_review_pass"],
+                    *(tokens.get(key) for key in TOKEN_KEYS), api["expert_review_pass"],
                 ])
 
 
@@ -581,12 +489,11 @@ def main() -> int:
     parser.add_argument("runs", nargs="+", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--reference", type=Path)
-    parser.add_argument("--pricing", type=Path)
     parser.add_argument("--reviews", type=Path)
     args = parser.parse_args()
     try:
-        reference, pricing, reviews = map(load_config, (args.reference, args.pricing, args.reviews))
-        rows = [read_run(path, reference, pricing, reviews) for path in args.runs]
+        reference, reviews = map(load_config, (args.reference, args.reviews))
+        rows = [read_run(path, reference, reviews) for path in args.runs]
         write_report(participant_path(args.out), rows)
     except (OSError, ValueError) as error:
         parser.error(str(error))
