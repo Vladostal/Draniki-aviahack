@@ -16,10 +16,10 @@ from cncplan.io.kit_loader import participant_path
 from cncplan.llm.provider import read_llm_environment
 
 if __package__:
-    from .benchmark_summary import write_summary
+    from .benchmark_summary import ruble_rate, write_summary
     from .measure_run import load_config, read_run, write_report
 else:
-    from benchmark_summary import write_summary
+    from benchmark_summary import ruble_rate, write_summary
     from measure_run import load_config, read_run, write_report
 
 
@@ -68,10 +68,11 @@ def main() -> int:
     phases = 2 if args.rerun_set or args.rerun_change else 1
     max_calls = len(args.kit) * args.repeat * phases * sum(config.max_calls_per_run for config in profiles)
     if args.max_api_calls is not None and max_calls > args.max_api_calls:
-        parser.error(f"План допускает до {max_calls} запросов Claude, лимит — {args.max_api_calls}")
+        parser.error(f"Верхняя оценка запросов Claude — {max_calls}, заданный лимит — {args.max_api_calls}")
     if max_calls and not read_llm_environment()["ANTHROPIC_API_KEY"]:
         parser.error("Для профилей Claude нужен ANTHROPIC_API_KEY в окружении или в .env")
     try:
+        ruble_rate()
         reference = load_config(args.reference)
         pricing = load_config(args.pricing)
         kits = [participant_path(kit) for kit in args.kit]
@@ -119,7 +120,8 @@ def main() -> int:
               file=sys.stderr)
         return row
 
-    print(f"План допускает до {max_calls} запросов Claude с учётом промахов кэша.", file=sys.stderr)
+    limit = "выключен" if args.max_api_calls is None else str(args.max_api_calls)
+    print(f"Верхняя оценка запросов Claude — {max_calls}. Заданный лимит — {limit}.", file=sys.stderr)
     # Профили чередуются внутри повтора, чтобы снизить влияние нагрузки на сравнение.
     for kit in kits:
         for repeat in range(1, args.repeat + 1):
