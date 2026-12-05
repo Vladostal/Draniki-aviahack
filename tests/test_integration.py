@@ -7,7 +7,6 @@ from pathlib import Path
 
 import httpx
 from anthropic import Anthropic
-from pytest import approx
 
 from cncplan.cli import main
 from cncplan.io.kit_loader import load_kit
@@ -73,6 +72,50 @@ def cli_run(tmp_path, capsys, *options):
 def read_json(path):
     """Читает JSON-файл прогона."""
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_qwen_run_and_rerun(tmp_path, capsys, monkeypatch):
+    """Запрашивает Qwen по Chat Completions, записывает токены и переиспользует пояснения."""
+    monkeypatch.setenv("QWEN_API_KEY", "qwen-test-key")
+    monkeypatch.setenv("QWEN_BASE_URL", "https://qwen.test/v1")
+    monkeypatch.setenv("QWEN_MODEL", "qwen-test-model")
+    requests = []
+
+    def respond(request):
+        assert str(request.url) == "https://qwen.test/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer qwen-test-key"
+        body = json.loads(request.content)
+        assert body["model"] == "qwen-test-model"
+        assert body["response_format"] == {"type": "json_object"}
+        requests.append(body)
+        return httpx.Response(200, json={
+            "id": "test-qwen",
+            "model": body["model"],
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"text":"Расчёт выполнен."}'}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 4, "prompt_tokens_details": {"cached_tokens": 3}},
+        })
+
+    client = httpx.Client
+    monkeypatch.setattr(provider.httpx, "Client", lambda **kwargs: client(
+        transport=httpx.MockTransport(respond), **kwargs,
+    ))
+    result = cli_run(tmp_path, capsys, "--llm", "qwen")
+    assert result["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
+    assert len(requests) == 3
+    base = Path(result["run_dir"])
+    forecast = read_json(base / "06_forecast.qwen.json")
+    assert forecast["usage"] == {"input_tokens": 7, "output_tokens": 4, "cache_read_input_tokens": 3}
+    assert "qwen-test-key" not in (base / "manifest.json").read_text(encoding="utf-8")
+    assert main(["rerun", "--base", str(base), "--set", "A05_01.M01.available=no"]) == 0
+    updated = Path(json.loads(capsys.readouterr().out)["run_dir"])
+    assert len(requests) == 4
+    assert read_json(updated / "06_forecast.qwen.json") == forecast
+    events = [json.loads(line) for line in (updated / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {event["agent"] for event in events if event["kind"] == "llm_cache_hit"} == {"A1", "A6"}
+    monkeypatch.setenv("CNCPLAN_LLM_PROVIDER", "none")
+    forecast_only = cli_run(tmp_path, capsys, "--forecast-provider", "qwen")
+    assert forecast_only["llm_status"] == {"A6": "ok"}
+    assert len(requests) == 5
 
 
 def operation_map(run):
@@ -235,32 +278,26 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     assert "diff" in {stage["stage"] for stage in read_json(next_dir / "timing.json")["stages"]}
     report_dir = tmp_path / "metrics"
     subprocess.run([sys.executable, str(collector), str(run_dir), str(next_dir), "--out", str(report_dir)], check=True)
-    initial, updated = read_json(report_dir / "metrics.json")["runs"]
+    metrics = read_json(report_dir / "metrics.json")
+    initial, updated = metrics["runs"]
     assert initial["api"]["calls"] == 3
     assert initial["api"]["tokens_total"] == 60
-    assert initial["api"]["estimated_usd"] == approx(0.000132)
+    assert initial["timing"]["wall_ms"] > 0
+    assert len(initial["api"]["durations_ms"]) == 3
     assert updated["agents"]["A1"]["api"]["reused"] == 1
-    assert updated["agents"]["A1"]["api"]["estimated_usd"] == 0
     assert updated["agents"]["A3"]["api"]["fallback"]["passed"] == 1
     a6_api = updated["agents"]["A6"]["api"]
-    assert (a6_api["calls"], a6_api["reused"], a6_api["tokens_total"], a6_api["estimated_usd"]) == (0, 1, 0, 0)
+    assert (a6_api["calls"], a6_api["reused"], a6_api["tokens_total"]) == (0, 1, 0)
     assert updated["api"]["tokens_total"] == 20
-    assert updated["api"]["estimated_usd"] == approx(0.00012)
-
-    costs = read_json(report_dir / "costs.json")
-    assert costs["currency"] == "USD"
-    base_cost, rerun_cost = costs["runs"]
-    assert base_cost["run_id"] == run_dir.name
-    assert base_cost["total_estimated_usd"] == approx(0.000132)
-    assert base_cost["agents"]["A3"]["estimated_usd"] == approx(0.00012)
-    assert base_cost["agents"]["A2"]["estimated_usd"] == 0
-    assert rerun_cost["agents"]["A6"]["cached_explanations"] == 1
-    assert rerun_cost["agents"]["A6"]["estimated_usd"] == 0
-    assert costs["average_per_run"]["saved:rerun"]["total_average_usd"] == approx(0.00012)
+    assert metrics["rerun_comparison"]["saved"]["speedup"]["n"] == 1
+    assert "estimated_usd" not in json.dumps(metrics)
+    assert not (report_dir / "costs.json").exists()
 
     summary_script = collector.with_name("benchmark_summary.py")
     subprocess.run([sys.executable, str(summary_script), str(report_dir)], check=True)
     summary = (report_dir / "summary.md").read_text(encoding="utf-8")
+    assert "Медиана времени" in summary and "Медиана запроса LLM" in summary
+    assert "Стоимость" not in summary and "₽" not in summary
     assert summary.index("Применимо правило U03.") < summary.index("OP25 назначена на M01.")
     baseline, repeated = summary.split("#### NP-03 · Пересчёт", 1)
     assert "Оценка риска рассчитана на 24 ч." in baseline
@@ -312,7 +349,8 @@ def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
 def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     """Режим auto: без ключа — заглушка, с ключом из .env — вызов Claude."""
     monkeypatch.chdir(tmp_path)
-    for name in ("ANTHROPIC_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL"):
+    for name in ("ANTHROPIC_API_KEY", "QWEN_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL",
+                 "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL"):
         monkeypatch.delenv(name, raising=False)
     env = tmp_path / ".env"
     config = "CNCPLAN_LLM_PROVIDER=auto\nCNCPLAN_NORMS_MODEL=test-haiku\n"

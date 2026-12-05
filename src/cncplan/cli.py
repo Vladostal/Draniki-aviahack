@@ -21,7 +21,7 @@ from .io.change_applier import (  # noqa: E402
     ORDER, TELEMETRY, Change, KitEditor, describe, parse_drop, parse_set, read_changes,
 )
 from .io.kit_loader import allow_control_kit, build_kit, load_kit, participant_path, source_ref  # noqa: E402
-from .llm.provider import LLM_PROVIDERS, LLMSettings, read_llm_environment  # noqa: E402
+from .llm.provider import API_PROVIDERS, LLM_PROVIDERS, QWEN_BASE_URL, QWEN_MODEL, LLMSettings, read_llm_environment  # noqa: E402
 from .orchestrator.checks import check_kit  # noqa: E402
 from .orchestrator.diff import diff_runs, render_markdown, summary_lines  # noqa: E402
 from .orchestrator.runner import (  # noqa: E402
@@ -66,7 +66,8 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим из .env")
     run.add_argument("--norms-model")
     run.add_argument("--route-model")
-    run.add_argument("--forecast-model", help="Модель Claude для пояснения A6; по умолчанию A6_LLM_MODEL или Sonnet")
+    run.add_argument("--forecast-model", help="Модель для пояснения A6")
+    run.add_argument("--forecast-provider", choices=API_PROVIDERS, help="Провайдер специально для пояснения A6")
     run.add_argument("--output", type=Path, default=Path("runs"))
     run.add_argument("--sketch", type=sketch_mode, metavar="auto|НОМЕР|none", help="Выбор операции для КЭ")
     run.add_argument("--require-ready", action="store_true", help=READY_HELP)
@@ -87,7 +88,8 @@ def parser() -> argparse.ArgumentParser:
     rerun_mode.add_argument("--dry-run", action="store_true")
     rerun_mode.add_argument("--require-ready", action="store_true", help=READY_HELP)
     rerun.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим базового прогона")
-    rerun.add_argument("--forecast-model", help="Замена модели Claude для A6 из базового прогона")
+    rerun.add_argument("--forecast-model", help="Замена модели для A6 из базового прогона")
+    rerun.add_argument("--forecast-provider", choices=API_PROVIDERS, help="Провайдер специально для пояснения A6")
     rerun.add_argument("--refresh-forecast-explanation", action="store_true",
                        help="Запросить новое пояснение A6, даже если сохранённое ещё подходит")
     rerun.add_argument("--output", type=Path)
@@ -231,16 +233,13 @@ def rerun(args: argparse.Namespace) -> int:
     except Exception:
         shutil.rmtree(run_dir)
         raise
-    llm = previous.llm
-    if args.llm:
-        llm = llm.model_copy(update={"provider": args.llm, "forecast_enabled": args.llm in {"auto", "anthropic"}})
-    if args.forecast_model:
-        llm = llm.model_copy(update={"forecast_model": args.forecast_model})
+    env = read_llm_environment()
     path, manifest = execute(
         kit, kit.order.as_of, run_dir.parent, plugins=previous.plugins, reports={}, changes=all_changes,
         base=base, run_dir=run_dir, source_inputs=previous.source_inputs, source_paths=source_paths,
         as_of_source="cli" if override else "order", control_kit_allowed=allowed,
-        llm=llm,
+        llm=llm_settings(args, env, previous.llm),
+        api_key=env["ANTHROPIC_API_KEY"], qwen_api_key=env["QWEN_API_KEY"],
         timing=timing,
         refresh_forecast_explanation=args.refresh_forecast_explanation,
         sketch=args.sketch,
@@ -260,6 +259,33 @@ def rerun(args: argparse.Namespace) -> int:
     return run_exit_code(manifest, args.require_ready)
 
 
+def llm_settings(args: argparse.Namespace, env: dict[str, str], previous: LLMSettings | None = None) -> LLMSettings:
+    """Выбирает настройки провайдеров и сохраняет модель базового прогона при rerun."""
+    defaults = LLMSettings()
+    provider = args.llm or (previous.provider if previous else env["CNCPLAN_LLM_PROVIDER"] or defaults.provider)
+    inherited = previous if previous and provider == previous.provider else None
+    qwen = provider == "qwen" or (provider == "auto" and bool(env["QWEN_API_KEY"]))
+    forecast_provider = args.forecast_provider or (inherited.forecast_provider if inherited else None)
+    forecast_qwen = forecast_provider == "qwen" or (forecast_provider is None and qwen)
+    qwen_model = env["QWEN_MODEL"] or QWEN_MODEL
+    norms = qwen_model if qwen else env["CNCPLAN_NORMS_MODEL"] or defaults.norms_model
+    route = qwen_model if qwen else env["CNCPLAN_ROUTE_MODEL"] or defaults.route_model
+    forecast = qwen_model if forecast_qwen else env["A6_LLM_MODEL"] or defaults.forecast_model
+    if inherited and (provider != "auto" or inherited.auto_uses_qwen == qwen):
+        norms, route = inherited.norms_model, inherited.route_model
+        if not args.forecast_provider or args.forecast_provider == inherited.forecast_provider:
+            forecast = inherited.forecast_model
+    return LLMSettings(
+        provider=provider, norms_model=getattr(args, "norms_model", None) or norms,
+        route_model=getattr(args, "route_model", None) or route, forecast_model=args.forecast_model or forecast,
+        forecast_provider=forecast_provider,
+        qwen_base_url=(inherited.qwen_base_url if inherited else env["QWEN_BASE_URL"] or QWEN_BASE_URL),
+        auto_uses_qwen=provider == "auto" and qwen,
+        forecast_enabled=(args.llm not in {"none", "stub"} if args.llm or not inherited else
+                          inherited.forecast_enabled or bool(args.forecast_provider)),
+    )
+
+
 def run(args: argparse.Namespace) -> int:
     """Полный прогон комплекта всеми агентами (встроенные адаптеры, переопределяемые флагами)."""
     timing = RunTiming()
@@ -275,18 +301,11 @@ def run(args: argparse.Namespace) -> int:
     if "A4" not in plugins:
         plugins.pop("A5", None)
     env = read_llm_environment()
-    defaults = LLMSettings()
     path, manifest = execute(
         kit, kit.order.as_of, args.output, plugins=plugins, reports=reports,
         as_of_source="cli" if as_of else "order", control_kit_allowed=args.allow_control_kit,
-        llm=LLMSettings(
-            provider=args.llm or env["CNCPLAN_LLM_PROVIDER"] or defaults.provider,
-            norms_model=args.norms_model or env["CNCPLAN_NORMS_MODEL"] or defaults.norms_model,
-            route_model=args.route_model or env["CNCPLAN_ROUTE_MODEL"] or defaults.route_model,
-            forecast_model=args.forecast_model or env["A6_LLM_MODEL"] or defaults.forecast_model,
-            forecast_enabled=args.llm not in {"none", "stub"},
-        ),
-        api_key=env["ANTHROPIC_API_KEY"],
+        llm=llm_settings(args, env),
+        api_key=env["ANTHROPIC_API_KEY"], qwen_api_key=env["QWEN_API_KEY"],
         timing=timing,
         sketch=args.sketch,
     )
