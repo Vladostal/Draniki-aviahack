@@ -17,35 +17,38 @@ from cncplan.contracts.route import RouteOperation
 from .content import DocInput, reason_text, status_reason
 from .sketch_geometry import FeatureViews, SketchUnavailable, StepViews
 
-KINDS = {"OP25": "step", "OP30": "pocket", "OP40": "through_hole", "OP60": "through_hole"}
+KINDS = {
+    "OP25": {"step"}, "OP30": {"pocket"}, "OP40": {"through_hole"},
+    "OP50": {"through_hole"}, "OP60": {"through_hole"}, "OP70": {"bottom_step", "counterbore"},
+}
+SURFACES = {"OP10", "OP20", "OP75"}
+SERVICES = {"OP15", "OP80"}
+SUPPORTED = KINDS.keys() | SURFACES | SERVICES
 PARAMETERS = {
     "ширина_x": "width_x", "длина_y": "length_y", "глубина_от_верха": "depth",
     "x_центра": "x", "y_центра": "y", "радиус_скруглений": "corner_radius",
     **{f"ширина_от_торца_{axis}{side}": "width" for axis in ("x", "y") for side in ("min", "max")},
     "диаметр": "dia", "x_оси": "x", "y_оси": "y",
+    "габарит_x": "part_x", "габарит_y": "part_y", "толщина_z": "part_z",
     "ra_макс": "roughness",
+    "плоскостность_макс": "flatness",
 }
 LABELS = {
     "width_x": "Ширина X", "length_y": "Длина Y", "depth": "Глубина",
     "x": "X центра", "y": "Y центра", "corner_radius": "Радиус",
     "width": "Ширина уступа", "roughness": "Ra, мкм",
     "dia": "Диаметр",
+    "part_x": "Габарит X", "part_y": "Габарит Y", "part_z": "Толщина Z",
+    "flatness": "Плоскостность",
 }
 REQUIRED = {
     "step": {"width", "depth"},
     "pocket": {"width_x", "length_y", "depth", "x", "y"},
     "through_hole": {"dia", "x", "y"},
+    "bottom_step": {"width", "depth"},
+    "counterbore": {"dia", "depth"},
 }
 BASE_AXES = {"A": "z", "B": "x", "C": "y"}
-UNSUPPORTED = {
-    "OP10": "нужна схема смены установов при обработке плоскостей",
-    "OP20": "нужна проверка рабочих участков контура и схемы установки",
-    "OP15": "перемещение не обрабатывает поверхности",
-    "OP50": "размер отверстия до развёртывания отсутствует в геометрии готовой детали",
-    "OP70": "нужны нижняя проекция и подтверждённая привязка после переустанова",
-    "OP75": "нужны размеры и участки притупления кромок по А02 и ОК",
-    "OP80": "операция технического контроля не обрабатывает поверхности",
-}
 
 
 @dataclass(frozen=True)
@@ -63,9 +66,12 @@ class SketchPage:
     """Элемент на отдельном листе КЭ с разрезом, размерами и переходами."""
 
     element: str
-    views: FeatureViews
+    views: FeatureViews | None
     dimensions: dict[str, Dimension]
     transitions: tuple[Transition, ...]
+    note: str = ""
+    setup: str = ""
+    datum_labels: str = "ABC"
 
 
 @dataclass(frozen=True)
@@ -77,6 +83,7 @@ class Sketch:
     pages: tuple[SketchPage, ...]
     views: StepViews
     bases: dict[str, str]
+    transfer: tuple[str, str] | None = None
 
     @property
     def quality(self) -> int:
@@ -120,13 +127,17 @@ def linked_features(d: DocInput, op: RouteOperation) -> list[tuple[Feature, Geom
 
 def identity(d: DocInput, op: RouteOperation) -> dict:
     """Устойчивое обозначение операции по коду A05 и элементам A02."""
-    return {"key": op.key, "op_code": op.op_code,
-            "elements": [link.element_id for _, link in linked_features(d, op)]}
+    elements = (
+        [link.element_id for _, link in linked_features(d, op)] if op.features else sorted({
+            d.kit.requirements[rid]["element_id"] for rid in op.requirement_ids if rid in d.kit.requirements
+        })
+    )
+    return {"key": op.key, "op_code": op.op_code, "elements": elements}
 
 
 def matches(d: DocInput, op: RouteOperation, target: dict) -> bool:
     """Сравнивает ручной выбор с актуальным маршрутом после смены его нумерации."""
-    if d.geometry is None or op.op_code != target.get("op_code"):
+    if d.geometry is None or op.op_code != target.get("op_code") or op.key != target.get("key"):
         return False
     try:
         return identity(d, op)["elements"] == target.get("elements")
@@ -175,6 +186,31 @@ def deviation_text(row: dict) -> str:
     return f"{nominal} ({signed[0]} / {signed[1]})"
 
 
+def dimension(d: DocInput, rid: str, role: str, actual: float | None = None) -> Dimension:
+    """Величина из A02 с проверкой поля допуска по измеренному размеру STEP."""
+    row = d.kit.requirements[rid]
+    expected = limits(row)
+    bases = row.get("reference_bases", "").split("|") if row.get("reference_bases") else []
+    if expected.nominal is None or not isfinite(expected.nominal) or not set(bases) <= BASE_AXES.keys():
+        raise SketchUnavailable(f"В строке {rid} не подтверждены численное требование или его базы.")
+    if role in {"roughness", "flatness"}:
+        unit = "um" if role == "roughness" else "mm"
+        if row["unit"] != unit or expected.upper is None:
+            raise SketchUnavailable(f"В строке {rid} не подтверждён предельный размер.")
+        value = "≤ " + decimal_text(Decimal(row["nominal_or_limit"]))
+    else:
+        if (row["unit"] != "mm" or expected.lower is None or expected.upper is None
+                or expected.lower > expected.upper or actual is None
+                or not (expected.lower - GEOMETRY_TOLERANCE_MM <= actual
+                        <= expected.upper + GEOMETRY_TOLERANCE_MM)):
+            raise SketchUnavailable(f"Размер STEP и пределы A02 расходятся либо отсутствуют в {rid}.")
+        value = deviation_text(row)
+    label = LABELS[role]
+    if role in {"x", "y"} and "оси" in row["parameter"].casefold():
+        label = f"{role.upper()} оси"
+    return Dimension(label, value, rid, "|".join(bases))
+
+
 def dimensions_for(
     d: DocInput, feature: Feature, link: GeometryLink, op: RouteOperation, card: OpCard,
     geometry: FeatureViews,
@@ -192,33 +228,18 @@ def dimensions_for(
         row = d.kit.requirements.get(rid, {})
         parameter = row.get("parameter", "").casefold()
         role = PARAMETERS.get(parameter)
-        if row.get("element_id") != link.element_id or role not in roles | {"roughness"} or role in result:
+        if parameter.startswith("глубина") and feature.kind in {"bottom_step", "counterbore"}:
+            role = "depth"
+        if row.get("element_id") != link.element_id or role not in roles | {"roughness", "x", "y"} or role in result:
             raise SketchUnavailable(f"Строку A02 {rid} нельзя однозначно нанести на профиль {link.element_id}.")
-        expected = limits(row)
-        bases = row.get("reference_bases", "").split("|") if row.get("reference_bases") else []
-        if expected.nominal is None or not isfinite(expected.nominal) or not set(bases) <= BASE_AXES.keys():
-            raise SketchUnavailable(f"В строке {rid} не подтверждены численное требование или его базы.")
-        if role == "roughness":
-            if row["unit"] != "um" or expected.upper is None:
-                raise SketchUnavailable(f"В строке {rid} не подтверждён предел Ra в мкм.")
-            value = "≤ " + decimal_text(Decimal(row["nominal_or_limit"]))
-        else:
-            actual = values[role]
-            if role in {"x", "y"} and bases != [{"x": "B", "y": "C"}[role]]:
-                raise SketchUnavailable(f"В строке {rid} не подтверждена база отсчёта координаты.")
-            if role == "width":
-                axis = geometry.axis
-                side = "min" if near(geometry.wall_at, geometry.bounds.upper[axis]) else "max"
-                if not parameter.endswith(AXES[axis] + side):
-                    raise SketchUnavailable(f"Торец уступа в строке {rid} расходится с моделью STEP.")
-            if (row["unit"] != "mm" or expected.lower is None or expected.upper is None
-                    or expected.lower > expected.upper
-                    or not (expected.lower - GEOMETRY_TOLERANCE_MM <= actual
-                            <= expected.upper + GEOMETRY_TOLERANCE_MM)):
-                raise SketchUnavailable(f"Размер STEP и пределы A02 расходятся либо отсутствуют в {rid}.")
-            value = deviation_text(row)
-        label = f"{role.upper()} оси" if feature.kind == "through_hole" and role in {"x", "y"} else LABELS[role]
-        result[role] = Dimension(label, value, rid, "|".join(bases))
+        if role in {"x", "y"} and row.get("reference_bases") != {"x": "B", "y": "C"}[role]:
+            raise SketchUnavailable(f"В строке {rid} не подтверждена база отсчёта координаты.")
+        if role == "width":
+            axis = geometry.axis
+            side = "min" if near(geometry.wall_at, geometry.bounds.upper[axis]) else "max"
+            if not parameter.endswith(AXES[axis] + side):
+                raise SketchUnavailable(f"Торец уступа в строке {rid} расходится с моделью STEP.")
+        result[role] = dimension(d, rid, role, values.get(role))
     if missing := roles - result.keys():
         labels = ", ".join(LABELS[role] for role in sorted(missing))
         raise SketchUnavailable(f"В A02 для {link.element_id} отсутствуют размеры: {labels}.")
@@ -231,11 +252,14 @@ def prepare(d: DocInput, op: RouteOperation, views: StepViews) -> Sketch:
     if op.status == "blocked" or (card and card.status == "blocked"):
         reason = reason_text(op.reason_code, card.block_reason if card else None)
         raise SketchUnavailable(f"Операция {op.seq} заблокирована ({reason}).")
-    if op.op_code not in KINDS:
-        reason = UNSUPPORTED.get(op.op_code, "тип операции не входит в набор поддерживаемых")
-        raise SketchUnavailable(f"Для операции {op.seq} ({op.op_code or op.name}) генерация КЭ не поддерживается: {reason}.")
+    if op.op_code not in SUPPORTED:
+        raise SketchUnavailable(f"Для операции {op.seq} ({op.op_code or op.name}) в справочнике нет схемы КЭ.")
     if op.status == "conditional" or (card and card.status == "conditional"):
         raise SketchUnavailable(f"Операция {op.seq} условна: {status_reason(d, op)}.")
+    from .sketch_operations import preliminary_page, service_sketch, surface_pages
+
+    if op.op_code in SERVICES:
+        return service_sketch(d, op, views)
     if (card is None or card.op_code != op.op_code or card.machine != op.machine_id
             or not card.machine or not card.setup_text
             or not card.transitions or op.status != "planned" or card.status != "planned"):
@@ -243,15 +267,27 @@ def prepare(d: DocInput, op: RouteOperation, views: StepViews) -> Sketch:
     if op.op_code not in d.kit.operations or not any(t.fixture_ids for t in card.transitions):
         raise SketchUnavailable(f"Для операции {op.seq} не подтверждено приспособление.")
     bases = datum_bases(d, views)
+    if op.op_code in SURFACES:
+        return Sketch(card, identity(d, op), surface_pages(d, op, card, views), views, bases)
     pages = []
     for feature, link in linked_features(d, op):
-        if feature.kind != KINDS[op.op_code]:
+        if feature.kind not in KINDS[op.op_code]:
             raise SketchUnavailable(f"Для {op.seq} не поддерживается такой профиль элемента {link.element_id}.")
-        geometry = views.bore(feature) if feature.kind == "through_hole" else views.flat(feature)
+        if op.op_code == "OP50":
+            pages.append(preliminary_page(d, op, card, views, feature, link))
+            continue
+        if feature.kind == "through_hole":
+            geometry = views.bore(feature)
+        elif feature.kind == "counterbore":
+            geometry = views.counterbore(feature)
+        else:
+            geometry = views.flat(feature)
         dimensions = dimensions_for(d, feature, link, op, card, geometry)
         transitions = tuple(t for t in card.transitions if set(t.requirement_refs) & set(link.requirement_ids))
         if not transitions or set(link.requirement_ids) - {rid for t in transitions for rid in t.requirement_refs}:
             raise SketchUnavailable(f"В переходах ОК не подтверждена обработка {link.element_id}.")
+        if op.op_code == "OP70":
+            transitions = tuple(t for t in card.transitions if t in transitions or t.mode is None)
         pages.append(SketchPage(link.element_id, geometry, dimensions, transitions))
     return Sketch(card, identity(d, op), tuple(pages), views, bases)
 
@@ -265,7 +301,7 @@ def eligible(d: DocInput, mode: str, previous: dict | None) -> list[Sketch]:
         if not candidates:
             raise SketchUnavailable("В итоговом маршруте нет операции развёртывания OP60.")
     elif mode == "auto":
-        candidates = [op for op in d.route.ops if op.op_code in KINDS]
+        candidates = [op for op in d.route.ops if op.op_code in KINDS.keys() | SURFACES]
         if not candidates:
             raise SketchUnavailable("В итоговом маршруте нет операций поддерживаемых типов.")
     elif mode == "previous":

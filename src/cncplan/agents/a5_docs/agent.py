@@ -51,6 +51,9 @@ def link_check(d: c.DocInput, files: list[dict]) -> list[str]:
     for card in d.cards:
         if card.ke_ref and card.ke_ref not in names:
             problems.append(f"{card.card_id}: нет карты эскизов {card.ke_ref}")
+    for seq, filename in d.scheme_links.values():
+        if filename not in names:
+            problems.append(f"Операция {seq}: нет файла схемы {filename}")
     return problems
 
 
@@ -76,10 +79,14 @@ def release_sketch(d: c.DocInput, out: Path, files: list[dict]) -> dict | None:
         except SketchUnavailable as error:
             failures.append(f"{card.seq}: {error}")
             continue
-        card.ke_ref = path.name
+        if card.op_code in {"OP15", "OP80"}:
+            d.scheme_links[card.op_code] = (card.seq, path.name)
+        else:
+            card.ke_ref = path.name
         item = describe(path, d.run_dir, "КЭ", card.card_id)
         files.append(item)
-        return {"status": "written", "path": item["path"], "seq": card.seq, "card_id": card.card_id,
+        kind = {"OP15": "transfer", "OP75": "instruction", "OP80": "inspection"}.get(card.op_code, "machining")
+        return {"status": "written", "path": item["path"], "seq": card.seq, "card_id": card.card_id, "kind": kind,
                 "target": sketch.target}
     return {"status": "unavailable", "reason": " ".join(failures)}
 
@@ -89,13 +96,14 @@ def run(ctx: "RunContext") -> Envelope[DocsReport]:
     d = c.load(ctx)
     out = ctx.run_dir / "out"
     out.mkdir(parents=True, exist_ok=True)
-    files = [describe(write_mk(d, out), ctx.run_dir, "МК")]
+    files = []
     sketch_issues = []
     try:
         sketch = release_sketch(d, out, files)
     except (OSError, RuntimeError, ValueError) as error:
         sketch = {"status": "unavailable", "reason": str(error)}
         sketch_issues.append(f"Карта эскизов не выпущена: {error}")
+    files.insert(0, describe(write_mk(d, out), ctx.run_dir, "МК"))
     for card in d.cards + d.blocked:
         kind = "ОК-заглушка" if card.status == "blocked" else "ОК"
         files.append(describe(write_ok(d, card, out), ctx.run_dir, kind, card.card_id))

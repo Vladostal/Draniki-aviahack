@@ -93,6 +93,11 @@ def build(d: c.DocInput) -> str:
                      "Тшт, мин", "Связанная карта"], mk_rows, links={6: 6}, classes=classes),
               notes(c.mk_notes(d))]
 
+    if scheme := d.scheme_links.get("OP15"):
+        seq, filename = scheme
+        parts.append(f'<p class="note">Операция {escape(seq)} · '
+                     f'<a href="{escape(filename)}">Схема перемещения (PDF)</a></p>')
+
     for card in d.cards + d.blocked:
         docx_name = file_name(card.card_id, card.op_code, card.status == "blocked")
         sketch_link = (f' · <a href="{escape(card.ke_ref)}">Карта эскизов PDF</a>' if card.ke_ref else "")
@@ -108,6 +113,8 @@ def build(d: c.DocInput) -> str:
     if d.inspection:
         card = d.inspection
         docx_name = file_name(card.card_id, card.op_code)
+        scheme = d.scheme_links.get("OP80")
+        sketch_link = (f' · <a href="{escape(scheme[1])}">Эскиз технического контроля (PDF)</a>' if scheme else "")
         flagged = ["warn" if line.result == "Подлежит измерению" and line.instrument_ok is not True else ""
                    for line in card.lines]
         blocked = " — ЗАБЛОКИРОВАНО" if card.status == "blocked" else ""
@@ -117,7 +124,7 @@ def build(d: c.DocInput) -> str:
                   table(["№ пер.", "Элемент и параметр", "Критерий годности", "Метод и средство",
                          "Результат / заключение"], c.tk_rows(card), classes=flagged),
                   notes(c.tk_notes(d, card)),
-                  f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a> · '
+                  f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a>{sketch_link} · '
                   f'<a href="#МК">к МК</a></p>']
 
     forecast_rows = list(c.a07_02_rows(d).values())

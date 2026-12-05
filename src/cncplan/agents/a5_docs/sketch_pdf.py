@@ -167,11 +167,11 @@ def scale_of(part) -> float:
     raise SketchUnavailable("Деталь не помещается на поле эскиза в доступных масштабах.")
 
 
-def base_point(lines, axis: int, fraction: float) -> float:
+def base_point(lines, axis: int, fraction: float, level: float = 0) -> float:
     """Выбирает место выноски на реальном ребре соответствующей базы."""
     intervals = [(min(first[1 - axis], last[1 - axis]), max(first[1 - axis], last[1 - axis]))
                  for first, last in ((line[0], line[-1]) for line in lines)
-                 if all(near(point[axis], 0) for point in (first, last))]
+                 if all(near(point[axis], level) for point in (first, last))]
     if not intervals or all(near(low, high) for low, high in intervals):
         raise SketchUnavailable("На выбранном виде не подтверждено ребро для обозначения базы.")
     low, high = max(intervals, key=lambda limits: (limits[1] - limits[0], limits[0]))
@@ -179,23 +179,27 @@ def base_point(lines, axis: int, fraction: float) -> float:
 
 
 def draw_geometry(sheet: Sheet, sketch: Sketch, page: SketchPage, divisor: float):
-    """Рисует вид +Z с разметкой плоскости рассечения и профиль с выделенными гранями."""
+    """Рисует вид со стороны обработки и разрез с выделенными гранями."""
     view = page.views
+    if view is None:
+        draw_transfer(sheet, sketch)
+        return
     size = sketch.views.part.size()
     scale = 1 / divisor
     top = Viewport(40, 87, scale)
     sec = Viewport(40, 48, scale)
     right, upper = top.point(*size[:2])
-    sheet.text(12, 176, "Вид сверху (+Z)", 11, bold=True)
-    sheet.paths([top.project(edge) for edge in view.outlines], ACCENT, 0.52, fill=True)
-    # Видимые рёбра сохраняются поверх заливки, в том числе отверстие в дне кармана.
+    sheet.text(12, 176, "Вид сверху (+Z)" if view.side > 0 else "Вид снизу (−Z)", 11, bold=True)
+    if view.fill:
+        sheet.paths([top.project(edge) for edge in view.outlines], ACCENT, 0.52, fill=True)
     sheet.paths([top.project(edge) for edge in view.top], INK, 0.18)
     sheet.paths([top.project(edge) for edge in view.outlines], ACCENT, 0.50)
+    base_y = 0 if view.side > 0 else size[1]
     if view.axis == 0:
-        cut = top.point(0, view.cut)[1]
+        cut = top.point(0, view.cut if view.side > 0 else size[1] - view.cut)[1]
         sheet.line(top.x - 4, cut, right + 4, cut, RULE, 0.18, (3, 1, 0.6, 1))
-        sheet.arrow(top.x - 4, cut, 0, -1)
-        sheet.arrow(right + 4, cut, 0, -1)
+        sheet.arrow(top.x - 4, cut, 0, -view.side)
+        sheet.arrow(right + 4, cut, 0, -view.side)
         sheet.text(top.x - 6, cut + 3, "I", 8)
         sheet.text(right + 3, cut + 3, "I", 8)
     else:
@@ -205,41 +209,60 @@ def draw_geometry(sheet: Sheet, sketch: Sketch, page: SketchPage, divisor: float
         sheet.arrow(cut, upper + 4, 1, 0)
         sheet.text(cut + 2, top.y - 5, "I", 8)
         sheet.text(cut + 2, upper + 2, "I", 8)
-    sheet.datum(*top.point(0, base_point(view.top, 0, 0.75)), -9, 0, "B")
-    sheet.datum(*top.point(base_point(view.top, 1, 0.80), 0), 0, -4, "C")
+    if "B" in page.datum_labels:
+        sheet.datum(*top.point(0, base_point(view.top, 0, 0.75)), -9, 0, "B")
+    if "C" in page.datum_labels:
+        sheet.datum(*top.point(base_point(view.top, 1, 0.80, base_y), base_y), 0, -4 * view.side, "C")
     sheet.text(12, 76, f"Разрез I–I ({'XY'[view.axis]}–Z)", 11, bold=True)
     sheet.hatch(view.section, sec, size[view.axis], size[2])
     sheet.paths([sec.project(edge) for edge in view.section])
     sheet.paths([sec.project(edge) for edge in view.machined], ACCENT, 0.74)
-    sheet.datum(*sec.point(base_point(view.section, 1, 0.5), 0), 0, -5, "A")
+    if "A" in page.datum_labels:
+        sheet.datum(*sec.point(base_point(view.section, 1, 0.5), 0), 0, -5, "A")
 
     dim = {key: item.value for key, item in page.dimensions.items()}
-    xmin, ymin = top.point(*view.bounds.lower[:2])
-    xmax, ymax = top.point(*view.bounds.upper[:2])
-    level = view.bounds.lower[2]
+    low, high = view.bounds.lower, view.bounds.upper
+    xmin, ymin = top.point(low[0], low[1] if view.side > 0 else size[1] - high[1])
+    xmax, ymax = top.point(high[0], high[1] if view.side > 0 else size[1] - low[1])
+    level = low[2] if view.side > 0 else high[2]
     depth_right, floor = sec.point(view.bounds.upper[view.axis], level)
     section_right, section_top = sec.point(size[view.axis], size[2])
+    if "part_x" in dim:
+        sheet.horizontal(top.x, right, upper + 6, upper, upper, dim["part_x"])
+    if "part_y" in dim:
+        sheet.vertical(top.y, upper, right + 7, right, right, dim["part_y"], rotated=True)
+    if "part_z" in dim:
+        sheet.vertical(sec.y, section_top, section_right + 7,
+                       sec.point(base_point(view.section, 1, 0.9), 0)[0],
+                       sec.point(base_point(view.section, 1, 0.9, size[2]), size[2])[0], dim["part_z"])
     if "depth" in dim:
-        entry = view.wall_at if view.wall_at is not None else view.bounds.upper[view.axis]
-        top_reference, _ = sec.point(entry, level)
-        sheet.vertical(floor, section_top, section_right + 7, depth_right, top_reference, dim["depth"])
+        ref_at = view.wall_at if view.wall_at is not None else view.bounds.upper[view.axis]
+        reference, _ = sec.point(ref_at, level)
+        limits = (floor, section_top, depth_right, reference) if view.side > 0 else (sec.y, floor, reference, depth_right)
+        sheet.vertical(limits[0], limits[1], section_right + 7, limits[2], limits[3], dim["depth"])
     if "width" in dim:
         left, _ = sec.point(view.bounds.lower[view.axis], level)
         sheet.horizontal(left, depth_right, section_top + 6, floor, floor, dim["width"])
         return
 
     center_x, center_y = (0.5 * (xmin + xmax), 0.5 * (ymin + ymax))
-    sheet.line(center_x, center_y - 2.5, center_x, center_y + 2.5, RULE, 0.18)
-    sheet.line(center_x - 2.5, center_y, center_x + 2.5, center_y, RULE, 0.18)
-    sheet.horizontal(top.x, center_x, upper + 12, upper, center_y, dim["x"])
-    sheet.vertical(top.y, center_y, top.x - 18, top.x, center_x, dim["y"], rotated=True)
+    if {"x", "y", "dia"} & dim.keys():
+        sheet.line(center_x, center_y - 2.5, center_x, center_y + 2.5, RULE, 0.18)
+        sheet.line(center_x - 2.5, center_y, center_x + 2.5, center_y, RULE, 0.18)
+    if "x" in dim:
+        sheet.horizontal(top.x, center_x, upper + 12, upper, center_y, dim["x"])
+    if "y" in dim:
+        ends = (top.y, center_y, top.x, center_x) if view.side > 0 else (center_y, upper, center_x, top.x)
+        sheet.vertical(ends[0], ends[1], top.x - 18, ends[2], ends[3], dim["y"], rotated=True)
     if "dia" in dim:
         left, _ = sec.point(view.bounds.lower[0], level)
         axis = (left + depth_right) / 2
         sheet.line(axis, sec.y - 2, axis, section_top + 3, RULE, 0.16, (2.5, 0.7, 0.5, 0.7))
-        sheet.horizontal(left, depth_right, section_top + 7, section_top, section_top, f"Ø{dim['dia']}")
-    else:
+        entry = section_top if view.side > 0 else sec.y
+        sheet.horizontal(left, depth_right, section_top + 7, entry, entry, f"Ø{dim['dia']}")
+    if "width_x" in dim:
         sheet.horizontal(xmin, xmax, upper + 5, ymax, ymax, dim["width_x"])
+    if "length_y" in dim:
         sheet.vertical(ymin, ymax, right + 7, xmax, xmax, dim["length_y"], rotated=True)
     if "corner_radius" in dim:
         x, y = min(
@@ -249,6 +272,20 @@ def draw_geometry(sheet: Sheet, sketch: Sketch, page: SketchPage, divisor: float
         x, y = top.point(x, y)
         sheet.line(x, y, x - 5, top.y - 3, RULE, 0.16)
         sheet.text(x - 6, top.y - 4, f"R{dim['corner_radius']}", 8, align="right")
+
+
+def draw_transfer(sheet: Sheet, sketch: Sketch) -> None:
+    """Чертит маршрут передачи без привязки к планировке цеха."""
+    source, destination = sketch.transfer
+    sheet.text(12, 176, "Маршрут передачи детали", 11, bold=True)
+    for x, label, value in ((15, "Передаёт", source), (125, "Принимает", destination)):
+        sheet.c.setStrokeColor(RULE)
+        sheet.c.rect(x, 101, 57, 34, stroke=1, fill=0)
+        sheet.text(x + 28.5, 125, label, 10, align="center")
+        sheet.text(x + 28.5, 110, value, 14, align="center", bold=True)
+    sheet.line(72, 118, 125, 118, ACCENT, 0.5)
+    sheet.arrow(124, 118, -1, 0)
+    sheet.text(98, 122, sketch.card.machine, 10, align="center")
 
 
 def write(d: DocInput, sketch: Sketch, out: Path) -> Path:
@@ -268,40 +305,49 @@ def write(d: DocInput, sketch: Sketch, out: Path) -> Path:
         sheet.text(12, 196, "Карта эскизов", 19, bold=True)
         sheet.text(285, 197, f"КЭ-{card.seq}  ·  Лист {index} из {len(sketch.pages)}", 10, align="right")
         sheet.text(12, 187, f"{part}   •   Операция {card.seq} / {card.op_code}   •   {card.op_name}", 11, bold=True)
-        sheet.text(285, 187, f"Масштаб 1:{number}   |   Связанная ОК {card.card_id}", 10, align="right")
+        scale = f"Масштаб 1:{number}" if page.views else "Без масштаба"
+        sheet.text(285, 187, f"{scale}   |   {card.card_id}", 10, align="right")
         sheet.line(12, 183, 285, 183, RULE)
         sheet.line(198, 43, 198, 179, RULE, 0.16)
         draw_geometry(sheet, sketch, page, divisor)
-        sheet.text(205, 176, f"Элемент {page.element} · размеры в мм", 11, bold=True)
-        sheet.text(205, 167, "Параметр", 9, bold=True)
-        sheet.text(247, 167, "Номинал и откл.", 9, bold=True, align="center")
-        sheet.text(285, 167, "A02 / базы", 9, bold=True, align="right")
+        sheet.text(205, 176, page.element, 11, bold=True)
+        control = card.op_code == "OP80"
+        if page.dimensions:
+            sheet.text(205, 167, "Параметр", 9, bold=True)
+            sheet.text(244, 167, "Критерий" if control else "Размер, мм", 9, bold=True, align="center")
+            sheet.text(285, 167, "A02 / СИ" if control else "Источник / базы", 8.5, bold=True, align="right")
         for i, dimension in enumerate(page.dimensions.values()):
             y = 160 - i * 6.8
             sheet.line(205, y + 3.8, 285, y + 3.8, RULE, 0.13)
             sheet.text(205, y, dimension.label)
-            sheet.text(244, y, dimension.value, align="center", bold=True)
+            sheet.text(244, y, dimension.value, 8.5, align="center", bold=True)
             source = dimension.requirement_id + (f" / {dimension.bases}" if dimension.bases else "")
-            sheet.text(285, y, source, align="right")
-        sheet.line(205, 105, 216, 105, ACCENT, 0.7)
-        sheet.text(219, 104, "Обрабатываемые поверхности")
-        sheet.text(205, 96, "Базы по A02", 9, bold=True)
-        for i, (letter, rid) in enumerate(sketch.bases.items()):
+            sheet.text(285, y, source, 8.5, align="right")
+        if page.views and (page.views.outlines or page.views.machined):
+            sheet.line(205, 105, 216, 105, ACCENT, 0.7)
+            legend = "Область контроля" if control else "Контур обработки" if not page.views.fill else "Обрабатываемые поверхности"
+            sheet.text(219, 104, legend)
+        shown_bases = {letter: rid for letter, rid in sketch.bases.items() if letter in page.datum_labels}
+        if shown_bases:
+            sheet.text(205, 96, "Базы по A02", 9, bold=True)
+        for i, (letter, rid) in enumerate(shown_bases.items()):
             axis = {"A": "Z", "B": "X", "C": "Y"}[letter]
             sheet.text(205, 90 - i * 5, f"{letter}   {axis} = 0   ·   {rid}")
-        sheet.text(205, 70, "Переходы по связанной ОК", 9, bold=True)
+        sheet.text(205, 70, "Переходы по МК и A05_03" if sketch.transfer else "Переходы операции", 9, bold=True)
         for i, transition in enumerate(page.transitions):
             sheet.multiline(205, 64 - i * 9, f"{transition.tr_no} / {transition.tid}  {transition.text}",
                             columns=46, count=2)
         if len(page.transitions) > 2:
             raise SketchUnavailable("На листе КЭ не помещается перечень переходов элемента.")
         sheet.line(12, 38, 285, 38, RULE)
-        sheet.multiline(12, 32, f"Базы и закрепление ({card.card_id}): {card.setup_text}", columns=158, count=3)
-        sheet.multiline(12, 18, f"Источники: {d.kit.path('step').name} · {d.kit.path('A02').name} "
-                               "· A07_01 (форма КЭ) · U02 (предельные размеры)", count=2)
-        note = ("Цилиндрическая поверхность на разрезе соответствует готовому отверстию."
-                if "dia" in page.dimensions else "Показан профиль готовой детали.")
-        sheet.text(12, 8, f"Примечание. {note} Места прижимов уточняются при наладке.", 8)
+        setup_label = "Оснастка" if sketch.transfer else "Базы и закрепление"
+        sheet.multiline(12, 32, f"{setup_label} ({card.card_id}): {page.setup or card.setup_text}", columns=158, count=3)
+        sources = ("МК · A05_03 · A06_01" if sketch.transfer else
+                   f"{d.kit.path('step').name} · {d.kit.path('A02').name} · A07_01 · A05_03 · A06_01")
+        sheet.multiline(12, 18, f"Источники: {sources}", count=2)
+        note = page.note or ("" if sketch.transfer else "Показан профиль готовой детали. Места прижимов уточняются при наладке.")
+        if note:
+            sheet.multiline(12, 8, note, columns=174, size=8, count=2)
         canvas.showPage()
     canvas.save()
     path = out / filename
