@@ -18,9 +18,9 @@ STATUSES = {
 }
 PHASES = {"run": "Базовый", "rerun": "Пересчёт"}
 EXPLANATIONS = {
-    "A1": ("Нормативы", "01_norms.anthropic.json"),
-    "A3": ("Выбор маршрута", "03_route.anthropic.json"),
-    "A6": ("Прогноз риска", "06_forecast.anthropic.json"),
+    "A1": ("Нормативы", "01_norms"),
+    "A3": ("Выбор маршрута", "03_route"),
+    "A6": ("Прогноз риска", "06_forecast"),
 }
 DEFAULT_USD_RUB = Decimal("83.3782")
 CBR_SOURCE = "https://www.cbr.ru/currency_base/daily/?UniDbQuery.Posted=True&UniDbQuery.To=05.12.2026"
@@ -84,10 +84,11 @@ def explanation_lines(root: Path, suite: Path, rows: list[dict]) -> list[str]:
         local_dir = suite / "runs" / original_dir.name
         run_dir = local_dir if local_dir.is_dir() else original_dir
         notes = []
-        for agent, (title, filename) in EXPLANATIONS.items():
-            path = run_dir / filename
+        for agent, (title, stem) in EXPLANATIONS.items():
+            candidates = (run_dir / f"{stem}.{provider}.json" for provider in ("qwen", "anthropic"))
+            path = next((candidate for candidate in candidates if candidate.is_file()), None)
             api = row["agents"].get(agent, {}).get("api", {})
-            if not path.is_file():
+            if path is None:
                 if api.get("calls") or api.get("reused"):
                     notes += [f"**{agent} — {title}.** Файл пояснения отсутствует.", ""]
                 continue
@@ -118,7 +119,7 @@ def explanation_lines(root: Path, suite: Path, rows: list[dict]) -> list[str]:
         if notes:
             repeat = f" · повтор {row['repeat']}" if row.get("repeat") else ""
             lines += [f"#### {row['part_id'] or run_dir.name} · {PHASES[row['phase']]} · {row.get('profile', 'сохранённый')}{repeat}", "", *notes]
-    return ["### Пояснения Claude по прогонам", "", *lines] if lines else []
+    return ["### Пояснения LLM по прогонам", "", *lines] if lines else []
 
 
 def write_summary(root: Path, *, exit_code: int = 0, latest: bool = False) -> Path:
@@ -143,7 +144,7 @@ def write_summary(root: Path, *, exit_code: int = 0, latest: bool = False) -> Pa
         calls = sum(entry["calls"] for entry in api)
         spend = rub(total_cost(api), rate) if rows else "—"
         console.append(f"{title} — {len(rows)} прогонов, {calls} запросов, {spend}")
-        lines += [f"## {title}", "", f"Записано прогонов — **{len(rows)}**. Запросов Claude — **{calls}**. Расход — **{spend}**.",
+        lines += [f"## {title}", "", f"Записано прогонов — **{len(rows)}**. Запросов LLM — **{calls}**. Расход — **{spend}**.",
                   "", duration_medians(rows), "",
                   "| Деталь | Профиль | Этап | Результат | Эталон маршрута | Время | Токены | Стоимость |",
                   "|---|---|---|---|---|---:|---:|---:|"]
@@ -169,10 +170,10 @@ def write_summary(root: Path, *, exit_code: int = 0, latest: bool = False) -> Pa
         lines += explanation_lines(root, path.parent, rows)
     if all_runs:
         api = [row["api"] for row in all_runs]
-        lines[2:2] = [f"**Всего {len(all_runs)} прогонов · {sum(entry['calls'] for entry in api)} запросов Claude · "
+        lines[2:2] = [f"**Всего {len(all_runs)} прогонов · {sum(entry['calls'] for entry in api)} запросов LLM · "
                       f"{rub(total_cost(api), rate)}**", "", duration_medians(all_runs), "",
                       f"Курс для пересчёта — 1 USD = {format(rate, 'f').replace('.', ',')} ₽. {source}", "",
-                      "Стоимость оценена по токенам Anthropic. Если расход указан как неизвестный, "
+                      "Стоимость оценена по токенам и тарифам провайдера. Если расход указан как неизвестный, "
                       "для запроса не хватило данных о токенах или тарифе.", ""]
     elif not console:
         lines += ["Сохранённых отчётов пока нет.", ""]

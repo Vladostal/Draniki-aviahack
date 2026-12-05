@@ -15,6 +15,8 @@ from pathlib import Path
 
 from cncplan.contracts.forecast import format_risk
 from cncplan.io.kit_loader import load_kit, source_ref
+from cncplan.llm.facts import forecast_facts
+from cncplan.llm.provider import API_KEYS, LLM_PROVIDERS, QWEN_BASE_URL, QWEN_MODEL, explain_qwen, read_llm_environment
 
 from .agent import forecast_kit
 from .load import machine_ids
@@ -35,8 +37,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--machines", help="станки через запятую (без --kit); по умолчанию — все станки из A08")
     p.add_argument("--split", default=DEFAULT_SPLIT, help="граница основной проверки U09 (без --kit)")
     p.add_argument("--out", type=Path, default=Path("runs/a6"))
-    p.add_argument("--llm", choices=["none", "anthropic"], default="anthropic",
-                   help="По умолчанию пояснения Claude для A07_02 при наличии ANTHROPIC_API_KEY")
+    p.add_argument("--llm", choices=LLM_PROVIDERS,
+                   help="Режим пояснений для A07_02, по умолчанию из .env или окружения")
     return p
 
 
@@ -57,20 +59,34 @@ def main(argv=None) -> int:
         env = envelope(rep, [source_ref(path) for path in [a.a08, a.a09] + files[1:]])
     rep = env.payload
     explain = None
-    if a.llm == "anthropic":
+    env_vars = read_llm_environment()
+    mode = a.llm or env_vars["CNCPLAN_LLM_PROVIDER"] or "auto"
+    if mode == "auto":
+        mode = next((provider for provider in ("qwen", "anthropic") if env_vars[API_KEYS[provider]]), "none")
+    if mode in API_KEYS and not env_vars[API_KEYS[mode]]:
+        print(f"A6: заполните {API_KEYS[mode]} для текстового пояснения. Используется локальное пояснение.",
+              file=sys.stderr)
+    elif mode == "anthropic":
         from anthropic import Anthropic
-
-        from cncplan.llm.provider import read_llm_environment
 
         from .llm_text import explain_with_anthropic
 
-        env_vars = read_llm_environment()
-        if key := env_vars["ANTHROPIC_API_KEY"]:
-            with Anthropic(api_key=key, timeout=20.0, max_retries=0) as client:
-                explain = explain_with_anthropic(rep, client=client, model=env_vars["A6_LLM_MODEL"] or None)
-        else:
-            print("A6: заполните ANTHROPIC_API_KEY для пояснения Claude. Используется локальное пояснение.",
-                  file=sys.stderr)
+        with Anthropic(api_key=env_vars["ANTHROPIC_API_KEY"], timeout=20.0, max_retries=0) as client:
+            explain = explain_with_anthropic(rep, client=client, model=env_vars["A6_LLM_MODEL"] or None)
+    elif mode == "qwen":
+        explain = {}
+        for facts in forecast_facts(rep)["forecasts"]:
+            if facts["risk"] is None:
+                continue
+            result = explain_qwen(
+                env_vars["QWEN_MODEL"] or QWEN_MODEL, "Кратко опиши готовую оценку риска и ключевые факторы.",
+                facts, api_key=env_vars["QWEN_API_KEY"], base_url=env_vars["QWEN_BASE_URL"] or QWEN_BASE_URL,
+            )
+            if result.status == "ok" and result.text:
+                explain[facts["machine_id"]] = "[LLM] " + result.text
+            else:
+                print(f"A6: для {facts['machine_id']} использовано локальное пояснение ({result.reason}).",
+                      file=sys.stderr)
     paths = write_outputs(env, a.out, explain)
     for f in rep.forecasts:
         print(f"{f.machine_id}  risk={format_risk(f.risk)}  level={f.level}  status={f.status}  "
