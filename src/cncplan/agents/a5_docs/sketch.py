@@ -1,5 +1,6 @@
 """Карта эскизов для чистового отверстия: вид из STEP и пределы годности из A02."""
 
+import os
 from pathlib import Path
 
 from OCP.BRepAdaptor import BRepAdaptor_Curve
@@ -26,17 +27,35 @@ ACCENT = HexColor("#08746a")
 MUTED = HexColor("#47596b")
 
 
+def font_candidates() -> list[Path]:
+    """Пути к кириллическим шрифтам по порядку: переменная окружения, затем папки Linux, Windows и macOS.
+
+    В rl_config.TTFSearchPath нет `/System/Library/Fonts/Supplemental`, где macOS хранит Arial,
+    а Windows может стоять не на диске C:, поэтому эти папки добавлены явно.
+    """
+    override = os.environ.get("CNCPLAN_SKETCH_FONT")
+    folders = [
+        *rl_config.TTFSearchPath,
+        "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/truetype/liberation",
+        str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"),
+        "/System/Library/Fonts/Supplemental", "/Library/Fonts",
+    ]
+    names = ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "arial.ttf", "Arial.ttf")
+    found = [Path(override)] if override else []
+    found += [Path(folder).expanduser() / name for folder in folders for name in names]
+    return found
+
+
 def register_font() -> None:
     """Встраивает установленный кириллический шрифт, доступный при печати офлайн."""
     if FONT in pdfmetrics.getRegisteredFontNames():
         return
-    for folder in rl_config.TTFSearchPath:
-        for name in ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "arial.ttf"):
-            path = Path(folder) / name
-            if path.is_file():
-                pdfmetrics.registerFont(TTFont(FONT, str(path)))
-                return
-    raise ValueError("Для карты эскизов нужен DejaVu Sans, Liberation Sans или Arial.")
+    for path in font_candidates():
+        if path.is_file():
+            pdfmetrics.registerFont(TTFont(FONT, str(path)))
+            return
+    raise ValueError("Для карты эскизов нужен DejaVu Sans, Liberation Sans или Arial "
+                     "(или путь к TTF в переменной CNCPLAN_SKETCH_FONT).")
 
 
 def visible_edges(shape):

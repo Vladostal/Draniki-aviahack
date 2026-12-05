@@ -443,3 +443,16 @@ def test_summary_limitations_cover_all_areas(tmp_path, capsys):
     second = Path(json.loads(capsys.readouterr().out)["run_dir"])
     summary = docx_text(second / "out" / "Сводка_исходных_данных.docx")
     assert f"удалена строка {dropped}" in summary and "{'" not in summary
+
+
+def test_sketch_font_search_covers_macos_and_windows(monkeypatch, tmp_path):
+    """Шрифт карты эскизов ищется в папках macOS и Windows, переменная окружения — первой."""
+    from cncplan.agents.a5_docs.sketch import font_candidates
+
+    custom = tmp_path / "custom.ttf"
+    monkeypatch.setenv("CNCPLAN_SKETCH_FONT", str(custom))
+    monkeypatch.setenv("WINDIR", "D:/Win")
+    paths = [path.as_posix() for path in font_candidates()]
+    assert paths[0] == custom.as_posix()
+    assert "/System/Library/Fonts/Supplemental/Arial.ttf" in paths
+    assert "D:/Win/Fonts/arial.ttf" in paths
