@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from datetime import date, time
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
@@ -12,7 +13,9 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, Field, ValidationError
 
 FACT_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9])(?P<code>[A-Z]{1,6}-?\d+[A-Z]?)(?![A-Za-z0-9])"
+    r"(?<![\d.])(?P<date>\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})(?!\d)"
+    r"(?:(?:T|[ \u00a0]+(?:в[ \u00a0]+)?)(?P<clock>\d{1,2}:\d{2}(?::\d{2})?)(?P<zone>Z|[+-]\d{2}:\d{2})?)?"
+    r"|(?<![A-Za-z0-9])(?P<code>[A-Z]{1,6}-?\d+[A-Z]?)(?![A-Za-z0-9])"
     r"|(?P<number>[-+−]?\d+(?:[.,]\d+)?)"
 )
 LLM_PROVIDERS = ("none", "auto", "stub", "anthropic")
@@ -74,10 +77,24 @@ def read_llm_environment() -> dict[str, str]:
 
 
 def fact_tokens(text: str) -> set[str]:
-    """Коды (M01, OP30, RQ-05) и числа текста: пояснение не должно вводить новых."""
+    """Извлекает проверяемые числа, коды и даты в едином формате."""
     tokens = set()
     for match in FACT_TOKEN.finditer(text):
-        if code := match.group("code"):
+        if stamp := match.group("date"):
+            try:
+                day = date(*map(int, reversed(stamp.split(".")))) if "." in stamp else date.fromisoformat(stamp)
+                raw_clock = match.group("clock")
+                clock = time(*map(int, raw_clock.split(":"))) if raw_clock else None
+            except ValueError:
+                tokens.add(f"invalid_date:{match[0]}")
+                continue
+            tokens.add(f"date:{day.isoformat()}")
+            if clock is not None:
+                local_stamp = f"{day.isoformat()}T{clock.isoformat()}"
+                tokens.add(f"datetime:{local_stamp}")
+                if zone := match.group("zone"):
+                    tokens.add(f"datetime:{local_stamp}{'+00:00' if zone == 'Z' else zone}")
+        elif code := match.group("code"):
             tokens.add(code)
         else:
             number = match.group("number").replace(",", ".").replace("−", "-")

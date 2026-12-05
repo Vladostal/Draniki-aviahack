@@ -178,6 +178,7 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     """Пояснения Claude (заглушка HTTP) и их переиспользование при rerun."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only-key")
     requests = []
+    a6_reply = "По состоянию на 28.11.2026 в 09:00. Оценка риска рассчитана на 24 ч."
 
     def respond(request):
         """Поддельный ответ API сообщений."""
@@ -190,7 +191,7 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
         model = body["model"]
         prompt = body["messages"][0]["content"]
         if prompt.startswith("Кратко опиши готовые оценки риска"):
-            text = "Оценка риска рассчитана на 24 ч."
+            text = a6_reply
         elif prompt.startswith("Объясни, какие группы нормативных правил"):
             text = "Применимо правило U03."
         elif any(item["messages"][0]["content"].startswith("Объясни выбор оборудования") for item in requests):
@@ -257,6 +258,15 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     assert rerun_cost["agents"]["A6"]["estimated_usd"] == 0
     assert costs["average_per_run"]["saved:rerun"]["total_average_usd"] == approx(0.00012)
 
+    summary_script = collector.with_name("benchmark_summary.py")
+    subprocess.run([sys.executable, str(summary_script), str(report_dir)], check=True)
+    summary = (report_dir / "summary.md").read_text(encoding="utf-8")
+    assert summary.index("Применимо правило U03.") < summary.index("OP25 назначена на M01.")
+    baseline, repeated = summary.split("#### NP-03 · Пересчёт", 1)
+    assert "Оценка риска рассчитана на 24 ч." in baseline
+    assert "Пояснение из кэша." in repeated and "UNKNOWN_FACT_TOKEN" in repeated
+    assert "Оценка риска рассчитана на 24 ч." in repeated
+
     def rerun_with_new_a6(*flags):
         """Запрашивает пересчёт и проверяет, что отправлен новый запрос A6."""
         before = len(requests)
@@ -272,6 +282,18 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     facts = runner.forecast_facts
     monkeypatch.setattr(runner, "forecast_facts", lambda report: facts(report) | {"data_type": report.data_type})
     assert rerun_with_new_a6()["prompt_sha256"] != cached["prompt_sha256"]
+    a6_reply = "По состоянию на 28.11.2026 в 09:01 риск составляет 99.1234."
+    fallback = rerun_with_new_a6("--refresh-forecast-explanation")
+    assert fallback["status"] == "fallback" and fallback["reason"] == "UNKNOWN_FACT_TOKEN"
+    assert "M01 — риск отказа" in fallback["text"] and "99.1234" not in fallback["text"]
+
+
+def test_fact_guard_compares_the_whole_timestamp():
+    facts = provider.fact_tokens("2026-11-28T09:00:00+03:00")
+    assert provider.fact_tokens("28.11.2026 в 09:00") <= facts
+    assert provider.fact_tokens("2026-11-28 09:00+03:00") <= facts
+    for wrong in ("11.11.2026 в 09:00", "28.11.2026 09:01", "2026-11-28T09:00:00+00:00"):
+        assert provider.fact_tokens(wrong) - facts
 
 
 def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
