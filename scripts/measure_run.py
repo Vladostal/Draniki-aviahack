@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
+from statistics import mean
 from urllib.parse import unquote, urlsplit
 from zipfile import BadZipFile
 
@@ -220,6 +221,9 @@ def inspect_run(path: Path, *, reference: dict | None = None, reviews: dict | No
     envelopes = {agent: json_optional(path / filename) for agent, filename in FILES.items()}
     payloads = {agent: item.get("payload", {}) for agent, item in envelopes.items()}
     checks = json_optional(path / "invariants.json")
+    questions_path = path / "questions.json"
+    questions = json_optional(questions_path)
+    readiness = manifest.get("readiness")
     check_map = {item["check_id"]: item for item in checks}
     all_invariants = bool(check_map) and all(item["ok"] for item in check_map.values())
     agents = {}
@@ -332,6 +336,9 @@ def inspect_run(path: Path, *, reference: dict | None = None, reviews: dict | No
     }]
     return {
         "run_dir": str(path), "status": status, "validated": ok, "route_matches_reference": expected_ok,
+        "readiness": readiness,
+        "questions_by_severity": (dict(Counter(question["severity"] for question in questions))
+                                  if questions_path.is_file() else None),
         "phase": "rerun" if manifest.get("reused_from") else "run",
         "base_run_dir": manifest.get("reused_from"),
         "part_id": json_optional(path / "00_kit.json").get("order", {}).get("part_id"),
@@ -380,6 +387,10 @@ def route_repeats(rows: list[dict], *, across_profiles: bool = False) -> list[di
 
 
 def summarize(rows: list[dict]) -> dict:
+    readiness = [row["readiness"] for row in rows if row.get("readiness")]
+    questions = [row["questions_by_severity"] for row in rows if row.get("questions_by_severity") is not None]
+    wall = [row.get("command_wall_ms", row["timing"].get("wall_ms")) for row in rows]
+    wall = [value for value in wall if value is not None]
     agents = {}
     for agent in AGENT_NAMES:
         items = [row["agents"][agent] for row in rows]
@@ -410,7 +421,20 @@ def summarize(rows: list[dict]) -> dict:
                                          sum(row["route_matches_reference"] is not None for row in rows)),
         "statuses": dict(Counter(row["status"] for row in rows)),
         "route_reproducibility": route_repeats(rows),
-        "wall_ms": distribution(row.get("command_wall_ms", row["timing"].get("wall_ms")) for row in rows),
+        "readiness": {
+            "observed": len(readiness),
+            "statuses": dict(Counter(item["status"] for item in readiness)),
+            "reasons_by_run": dict(Counter(code for item in readiness
+                                          for code in {reason["code"] for reason in item["reasons"]})),
+        },
+        "questions": {
+            "observed": len(questions),
+            "runs_with_questions": fraction(sum(bool(item) for item in questions), len(questions)),
+            "per_run": distribution(sum(item.values()) for item in questions),
+            "by_severity": {severity: sum(item.get(severity, 0) for item in questions)
+                            for severity in sorted({severity for item in questions for severity in item})},
+        },
+        "wall_ms": {**distribution(wall), "mean": mean(wall) if wall else None},
         "process_cpu_ms": distribution(row["timing"].get("process_cpu_ms") for row in rows),
         "process_peak_rss_bytes": distribution(row["timing"].get("process_peak_rss_bytes") for row in rows),
         "time_to_route_ms": distribution(row["timing"].get("milestones_ms", {}).get("verified_route") for row in rows),
