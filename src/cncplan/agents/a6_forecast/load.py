@@ -145,6 +145,15 @@ def cut_events(events: list[Event], as_of: int) -> list[Event]:
     return out
 
 
+def active_failure_id(events: list[Event], machine: str, as_of: int) -> str | None:
+    """Возвращает номер события A09 для отказа, активного на момент прогноза."""
+    for event in events:
+        if (event.type == "FAILURE" and event.machine_id == machine and event.start <= as_of
+                and (event.end is None or as_of < event.end)):
+            return event.event_id
+    return None
+
+
 def machine_ids(*paths: Path) -> set[str]:
     """Станки, у которых есть строки в файлах формата A08."""
     return {r["machine_id"] for path in paths for r in read_u06(path)}
