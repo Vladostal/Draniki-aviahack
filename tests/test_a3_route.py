@@ -4,12 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
+from docx import Document
 
 from cncplan.agents import a1_norms, a3_route
 from cncplan.contracts.forecast import ForecastReport, MachineForecast
 from cncplan.contracts.geometry import Dimensions, Feature, GeometryLink, GeometryReport
 from cncplan.contracts.route import Infeasibility
-from cncplan.io.kit_loader import load_kit
+from cncplan.io.kit_loader import load_kit, source_ref
 from cncplan.llm.facts import route_facts
 from cncplan.llm.provider import fact_tokens
 from cncplan.orchestrator.checks import check_route
@@ -21,6 +22,21 @@ KINDS = {"Сквозное отверстие": "through_hole", "Глухой к
 def kit_of(team: int = 3):
     """Комплект команды; копия, чтобы тест мог менять справочники в памяти."""
     return load_kit(KITS / f"Команда_{team}").model_copy(deep=True)
+
+
+def test_changed_rule_with_same_id_requires_review(tmp_path):
+    kit = kit_of()
+    document = Document(kit.path("A04"))
+    original = next(p for p in document.paragraphs if p.text.startswith("U03."))
+    original.text = "U03. SYNTHETIC: применить другую политику выбора оборудования."
+    revised = tmp_path / "A04_SYNTHETIC.docx"
+    document.save(revised)
+    kit.files["A04"] = source_ref(revised)
+
+    result = a1_norms.run(kit)
+    assert any(rule.rule_id == "U03" for rule in result.payload.unencoded)
+    assert all(rule.rule_id != "U03" for rule in result.payload.rules)
+    assert any(q.qid == "A1-changed-U03" and q.severity == "warn" for q in result.questions)
 
 
 def synthetic_geometry(kit) -> GeometryReport:
@@ -224,6 +240,29 @@ def test_a4_feature_refusal_moves_or_splits_elements():
     assert_transfers(plan)
 
 
+def test_complementary_refusals_split_independent_elements():
+    """SYNTHETIC: ни один станок не берёт всю группу, но каждый элемент можно обработать."""
+    kit = set_available(kit_of(), M01="no")
+    geometry = synthetic_geometry(kit)
+    hole = fid_of(geometry, "H01")
+    original = ops(route(kit, geometry))["OP40"].features
+    remaining = set(original) - {hole}
+    assert remaining
+    plan = route(kit, geometry, refusals=[
+        Infeasibility(op_code="OP40", machine_id="M02", reason_code="TEST", features=[hole]),
+        Infeasibility(op_code="OP40", machine_id="M03", reason_code="TEST", features=sorted(remaining)),
+    ])
+
+    groups = [op for op in plan.ops if op.op_code == "OP40"]
+    assert {op.machine_id: set(op.features) for op in groups} == {"M02": remaining, "M03": {hole}}
+    assert len({op.key for op in groups}) == len(groups) == 2
+    assert all(op.status == "conditional" and op.reason_code == "SPLIT_NORM_REVIEW" for op in groups)
+    assert any(q.qid == "A3-SPLIT_NORM_REVIEW" for q in plan.questions)
+    by_key = ops(plan)
+    assert by_key["OP50"].machine_id == by_key["OP60"].machine_id
+    assert_transfers(plan)
+
+
 def test_unsupported_and_new_kind_are_named_without_crash():
     """Неподдержанный и новый тип элемента дают именованную позицию и вопрос без падения."""
     kit = kit_of()
@@ -256,7 +295,7 @@ def test_transfer_inserted_across_blocked_position():
 
 @pytest.mark.parametrize("kind", ["counterbore", "bottom_step"])
 def test_bottom_element_off_axis_gets_op70_with_warning(kind):
-    """Элемент снизу не на оси из A05_03: OP70 назначается без якоря и с неблокирующим вопросом."""
+    """Элемент снизу вне оси из A05_03: OP70 условна до подтверждения привязки."""
     kit = kit_of()
     geometry = synthetic_geometry(kit)
     axis = next(f for f in geometry.features if f.fid == fid_of(geometry, "H01")).position
@@ -264,13 +303,20 @@ def test_bottom_element_off_axis_gets_op70_with_warning(kind):
     off = add_element(kit, geometry, "X02", kind, {"x": axis["x"] + 30, "y": axis["y"]}, ["-Z"])
     plan = route(kit, geometry)
     op70 = ops(plan)["OP70"]
-    assert op70.status == "planned" and {aligned, off} <= set(op70.features)
+    assert op70.status == "conditional" and op70.reason_code == "SETUP_UNCONFIRMED"
+    assert {aligned, off} <= set(op70.features)
     assert not [op for op in plan.ops if op.status == "blocked"]
     question = next(q for q in plan.questions if q.qid == "A3-ANCHOR-OP70")
     assert question.severity == "warn" and question.affected_ops == [op70.seq]
     assert off in question.text and aligned not in question.text and "не соосен оси H01" in question.text
     assert "переустанова" in question.what_to_clarify and "ОК технического контроля" in question.default_assumed
     assert_questions_filled(plan)
+    # Если A4 вынесла в блокировку только элемент без оси, у оставшейся операции есть привязка.
+    refusals = [Infeasibility(op_code="OP70", machine_id=m, reason_code="TEST", features=[off])
+                for m in ("M01", "M02", "M03")]
+    after_split = route(kit, geometry, refusals=refusals)
+    assert ops(after_split)["OP70"].status == "planned"
+    assert all(q.qid != "A3-ANCHOR-OP70" for q in after_split.questions)
     # Якорь соосного элемента сохраняется: блокировка операции оси делает OP70 условной.
     axis_op = next(op.op_code for op in plan.ops if op.op_code and fid_of(geometry, "H01") in op.features)
     refusals = [Infeasibility(op_code=axis_op, machine_id=m, reason_code="TEST") for m in ("M01", "M02", "M03")]

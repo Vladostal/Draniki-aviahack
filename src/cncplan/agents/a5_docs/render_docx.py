@@ -12,7 +12,7 @@ from cncplan.agents.a4_process.models import InspectionCard, OpCard
 from cncplan.agents.a4_process.tables import fmt
 
 from . import content as c
-from .docx_forms import add_text, fill_header, fill_rows, save, section_document, set_cell
+from .docx_forms import add_file_link, add_text, fill_header, fill_rows, save, section_document, set_cell
 
 MK_TITLE = "Маршрутная карта МК"
 OK_TITLE = "Операционная карта ОК"
@@ -42,6 +42,8 @@ def write_ok(d: c.DocInput, card: OpCard, out: Path) -> Path:
     fill_rows(doc.tables[0], c.ok_rows(card))
     for note in c.ok_notes(card):
         add_text(doc, note, size=9)
+    if card.ke_ref:
+        add_file_link(doc, f"Карта эскизов — {card.ke_ref}", card.ke_ref)
     name = file_name(card.card_id, card.op_code, card.status == "blocked")
     return save(doc, out / name, f"{card.card_id} {d.kit.order.part_id}", d.as_of)
 

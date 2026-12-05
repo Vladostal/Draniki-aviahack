@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from cncplan.contracts.forecast import format_risk
@@ -51,7 +52,8 @@ def main(argv=None) -> int:
             p.error("укажите --kit или все три аргумента --a08, --a09, --as-of")
         files = [a.a08] + ([a.telemetry] if a.telemetry else [])
         machines = a.machines.split(",") if a.machines else sorted(machine_ids(*files))
-        rep = run_a6(a.a08, a.a09, a.as_of, machines, split=a.split, new_readings=a.telemetry)
+        rep = run_a6(a.a08, a.a09, a.as_of, machines, split=a.split, new_readings=a.telemetry,
+                     calc_time=datetime.now(timezone.utc))
         env = envelope(rep, [source_ref(path) for path in [a.a08, a.a09] + files[1:]])
     rep = env.payload
     explain = None

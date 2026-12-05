@@ -10,8 +10,10 @@ import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 TZ = timezone(timedelta(hours=3))  # UTC+03:00 по U06
 HOUR = 3600
@@ -83,6 +85,8 @@ class Telemetry:
 
     def series(self) -> dict[str, Series]:
         """Раскладывает строки по станкам и сортирует каждую серию по времени."""
+        import numpy as np
+
         out: dict[str, Series] = {}
         by: dict[str, list[dict]] = {}
         for r in self.rows:

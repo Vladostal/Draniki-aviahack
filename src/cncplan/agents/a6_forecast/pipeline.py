@@ -102,11 +102,11 @@ def levels_text(levels: dict) -> str:
 
 
 def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, split: str = DEFAULT_SPLIT,
-           new_readings: Path | None = None, calc_time: str | None = None) -> ForecastReport:
+           new_readings: Path | None = None, calc_time: datetime | str | None = None) -> ForecastReport:
     """Прогноз риска нового FAILURE в (as_of, as_of+24ч] для каждого станка из machines.
 
     Берутся только строки A08 с timestamp ≤ as_of и события A09 с started_at ≤ as_of (U09).
-    Валидационная модель учится на точках с t+24ч ≤ split и проверяется на t ≥ split;
+    Валидационная модель учится на точках с t+24ч < split и проверяется на t ≥ split;
     прогноз выдаёт модель, переобученная на всех размеченных точках. Если проверить модель
     нечем, риск не выдаётся: станки получают status insufficient_data и вопрос технологу.
     """
@@ -140,11 +140,10 @@ def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, 
     pts = build_points(series, events, series_ids, labels_until)
 
     # ---- валидационная модель (только train до границы) ----
-    train, val = split_points(pts, split_s, train_inclusive=True)
-    train_strict, _ = split_points(pts, split_s, train_inclusive=False)
+    train, val = split_points(pts, split_s)
     metrics: dict = {"n_train": len(train), "n_val": len(val), "n_val_pos": int(sum(p.y for p in val)),
-                     "n_train_strict_lt_split": len(train_strict),
-                     "n_pos_train_strict_lt_split": int(sum(p.y for p in train_strict)),
+                     "n_train_strict_lt_split": len(train),
+                     "n_pos_train_strict_lt_split": int(sum(p.y for p in train)),
                      "events_val": _count_events(val, events) if val else 0}
     validation = _train(train) if val else None
     problem = None
@@ -159,7 +158,7 @@ def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, 
     if validation:
         C, table, vlevels, vpipe = validation
         vinfo = _model_info(vpipe, names, C, table, train, events,
-                            f"t+24ч <= {split}; валидация t >= {split} и t+24ч <= конца покрытия A09")
+                            f"t+24ч < {split}; валидация t >= {split} и t+24ч <= конца покрытия A09")
         Xv, yv = xy(val)
         pv = vpipe.predict_proba(Xv)[:, 1]
         high = pv >= vlevels["high"]
@@ -205,12 +204,11 @@ def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, 
     levels["summary"] = levels_text(levels)
 
     # ---- прогнозы ----
-    calc = calc_time or as_of_txt
     horizon_end = fmt_ts(as_of_s + H)
     trained = {p.machine for p in lab}
     forecasts, questions = [], []
     for m in machines:
-        forecast, q = _forecast_machine(m, series.get(m), events, as_of_s, calc, horizon_end, series_ids, names,
+        forecast, q = _forecast_machine(m, series.get(m), events, as_of_s, calc_time, horizon_end, series_ids, names,
                                         ipipe, levels.get("inference_model"), trained, problem)
         forecasts.append(forecast)
         if q:
@@ -257,12 +255,12 @@ def _assumptions(dtype: str | None, levels: dict, problem: str | None) -> list[s
     if problem:
         out.append(f"Модель не проверена ({problem}): риск не выдаётся, уровни unknown.")
     out += [
-        "Граница train: t+24ч <= split (U09); строгий вариант t+24ч < split приведён в metrics (…_strict_lt_split).",
+        "Граница train: t+24ч < split (U09); то же правило применяется внутри временного CV.",
         "Метрики относятся к валидационной модели (обучена до split); прогноз выдаёт refit-модель inference_model.",
         "Если operating_hours_h уменьшается (например, на стыке истории и новых показаний), это фиксируется как "
         "разрыв ряда наработки: приращение через стык считается пропуском, остальные признаки не меняются; "
         "абсолютная наработка в признаки не входит.",
-        "calc_time по умолчанию равно as_of (детерминизм); ended_at после as_of скрывается.",
+        "Время расчёта передаёт вызывающая команда. Момент отсечки as_of задаёт Задание или CLI.",
         "Топ-факторы — вклады coef×z в логит LR, а не физическая причина отказа.",
         "Сеть и LLM в расчёте риска не участвуют.",
     ]
@@ -277,9 +275,10 @@ def _active_failure_id(events: list[Event], m: str, t: int) -> str | None:
     return None
 
 
-def _forecast_machine(m: str, s: Series | None, events: list[Event], as_of_s: int, calc: str, horizon_end: str,
-                      series_ids: list[str], names: list[str], pipe, levels: dict | None, trained: set[str],
-                      problem: str | None) -> tuple[MachineForecast, Question | None]:
+def _forecast_machine(
+    m: str, s: Series | None, events: list[Event], as_of_s: int, calc: datetime | str | None, horizon_end: str,
+    series_ids: list[str], names: list[str], pipe, levels: dict | None, trained: set[str], problem: str | None,
+) -> tuple[MachineForecast, Question | None]:
     """Прогноз одного станка и вопрос технологу, если риск не рассчитан или есть оговорка."""
     as_of = fmt_ts(as_of_s)
     base = dict(machine_id=m, calc_time=calc, as_of=as_of, horizon_h=HORIZON_H, horizon_end=horizon_end)

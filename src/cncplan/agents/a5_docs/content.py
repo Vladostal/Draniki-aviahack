@@ -51,6 +51,8 @@ REASON_RU = {
     "PREDECESSOR_BLOCKED": "заблокирована предшествующая операция",
     "HIGH_RISK": "высокий риск отказа станка на 24 ч (A6), назначение условное — решение за технологом",
     "RISK_UNCONFIRMED": "риск отказа станка не оценён (A6), назначение условное",
+    "SETUP_UNCONFIRMED": "база или ось привязки после переустанова требует подтверждения технологом",
+    "SPLIT_NORM_REVIEW": "элементы назначены раздельно, установы и нормы групп требуют подтверждения",
     # A3 ↔ A4 и раннер
     "BANNED_BY_A4": "пара «операция — станок» отклонена агентом A4 при проверке переходов",
     "REJECTED_BY_A4": "пара «операция — станок» отклонена агентом A4 при проверке переходов",
@@ -347,13 +349,17 @@ def mk_notes(d: DocInput) -> list[str]:
     """Итоги МК: время партии, заблокированные операции, правила."""
     total = d.route.total_planned_minutes
     batch = d.route.batch_size
-    notes = [f"Итого на партию {batch} шт.: Σ(Тпз + партия × Тшт) = {fmt(round(total, 1))} мин "
-             f"(≈ {fmt(round(total / 60, 1))} ч). Тпз и Тшт — A05_02, партия — Задание."]
     blocked = [op for op in d.route.ops if op.status == "blocked"]
+    conditional = [op for op in d.route.ops if status_of(d, op) == "conditional"]
+    if blocked:
+        label = f"Время на готовую партию {batch} шт. не определено. Сумма назначенных операций"
+    else:
+        label = f"{'Условная норма' if conditional else 'Итого'} на партию {batch} шт."
+    notes = [f"{label}: Σ(Тпз + партия × Тшт) = {fmt(round(total, 1))} мин "
+             f"(≈ {fmt(round(total / 60, 1))} ч). Тпз и Тшт — A05_02, партия — Задание."]
     if blocked:
         notes.append("Не обоснованы и в итог времени не входят: " + "; ".join(
             f"{op_label(d, op)} — {reason_text(op.reason_code)}" for op in blocked))
-    conditional = [op for op in d.route.ops if status_of(d, op) == "conditional"]
     if conditional:
         notes.append("Назначены условно: " + "; ".join(
             f"{op_label(d, op)} на {op.machine_id} — {status_reason(d, op)}" for op in conditional))
@@ -418,8 +424,6 @@ def ok_notes(card: OpCard) -> list[str]:
     if card.t_pz and card.t_sht:
         notes.append(f"Тпз {fmt(card.t_pz.value)} мин на партию, Тшт {fmt(card.t_sht.value)} мин "
                      f"(A05_02 {card.op_code}).")
-    if card.ke_ref:
-        notes.append(f"Эскиз: {card.ke_ref}.")
     notes.extend([card.rules_line, card.sources_line])
     return [n for n in notes if n]
 
@@ -448,8 +452,8 @@ def tk_rows(card: InspectionCard) -> list[list[Cell]]:
     rows = []
     for line in card.lines:
         method_src = line.instrument_note or None
-        if line.instrument_ok is False:
-            method_src = f"ВНИМАНИЕ: {line.instrument_note}"
+        if line.result == "Подлежит измерению" and line.instrument_ok is not True:
+            method_src = f"Требуется подтверждение СИ. {line.instrument_note}".strip()
         rows.append([
             (line.line_no, None),
             (f"{line.element_label}: {line.parameter}", f"A02 {line.requirement_id}"),

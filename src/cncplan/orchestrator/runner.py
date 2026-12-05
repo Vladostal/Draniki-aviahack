@@ -1,6 +1,7 @@
 """Параллельный старт A1/A2/A6, согласование A3/A4 и выпуск результата."""
 
 import json
+import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -20,11 +21,14 @@ from cncplan.contracts.geometry import GeometryReport
 from cncplan.contracts.norms import NormsReport
 from cncplan.contracts.route import DocsReport, Infeasibility, ProcessPlan, RoutePlan
 from cncplan.io.change_applier import AppliedChange
-from cncplan.io.kit_loader import Kit, participant_path, source_ref
+from cncplan.io.kit_loader import Kit, build_kit, participant_path, source_ref
 from cncplan.llm.facts import forecast_facts, norms_facts, route_facts
 from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, explanation_prompt, read_llm_environment
 
-from .checks import check_forecast, check_geometry, check_kit, check_route
+from .checks import (
+    Readiness, assess_readiness, check_documents, check_forecast, check_geometry,
+    check_inspection_coverage, check_kit, check_route,
+)
 from .timing import RunTiming, milliseconds
 
 FILES = {
@@ -32,6 +36,7 @@ FILES = {
     "A3": "03_route.json", "A4": "04_process.json", "A5": "05_docs.json",
 }
 MODELS = {"A2": GeometryReport, "A4": ProcessPlan, "A5": DocsReport, "A6": ForecastReport}
+SAVED_MODELS = MODELS | {"A1": NormsReport, "A3": RoutePlan}
 # Встроенные адаптеры: `cncplan run --kit X` без флагов запускает все шесть агентов.
 DEFAULT_PLUGINS = {
     "A2": "cncplan.agents.a2_geometry.agent:run",
@@ -67,7 +72,9 @@ class Manifest(BaseModel):
     as_of: AwareDatetime
     as_of_source: Literal["order", "cli"] = "order"
     telemetry: Path | None = None
+    telemetry_snapshot: str | None = None
     source_inputs: dict[str, SourceRef] = Field(default_factory=dict)
+    input_snapshots: dict[str, str] = Field(default_factory=dict)
     input_hashes: dict[str, str]
     reports: dict[str, SourceRef] = Field(default_factory=dict)
     fingerprints: dict[str, str] = Field(default_factory=dict)
@@ -77,11 +84,17 @@ class Manifest(BaseModel):
     reused_from: Path | None = None
     control_kit_allowed: bool = False
     status: str
+    readiness: Readiness | None = None
     agents: dict[str, str] = Field(default_factory=dict)
     issues: list[str] = Field(default_factory=list)
     outputs: dict[str, str] = Field(default_factory=dict)
+    output_hashes: dict[str, str] = Field(default_factory=dict)
     llm: LLMSettings = Field(default_factory=LLMSettings)
     llm_status: dict[str, str] = Field(default_factory=dict)
+    sketch: str = "finish"
+    sketch_target: dict | None = None
+    sketch_result: dict | None = None
+    documents_from: Path | None = None
 
 
 def save(path: Path, value: BaseModel | dict | list) -> None:
@@ -91,11 +104,44 @@ def save(path: Path, value: BaseModel | dict | list) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def snapshot_inputs(
+    originals: dict[str, SourceRef], run_dir: Path, source_paths: dict[str, Path] | None,
+) -> dict[str, SourceRef]:
+    """Копирует исходный комплект по кодам файлов и проверяет его хеши."""
+    snapshots = {}
+    for index, (key, original) in enumerate(sorted(originals.items()), start=1):
+        source = source_paths[key] if source_paths is not None else participant_path(Path(original.file))
+        target = run_dir / "inputs" / "original" / f"{index:02d}" / Path(original.file).name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        snapshot = source_ref(target)
+        if snapshot.sha256 != original.sha256:
+            raise ValueError(f"{key}: исходный файл изменился при копировании. Запустите расчёт повторно.")
+        snapshots[key] = snapshot
+    return snapshots
+
+
+def snapshot_telemetry(kit: Kit, run_dir: Path) -> Kit:
+    """Сохраняет полученную телеметрию в составе прогона и сверяет исходный хеш."""
+    original = kit.files.get("telemetry")
+    if original is None:
+        return kit
+    path = kit.path("telemetry")
+    target = run_dir / "inputs" / "telemetry" / path.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, target)
+    snapshot = source_ref(target)
+    if snapshot.sha256 != original.sha256:
+        raise ValueError(f"Файл телеметрии {path.name} изменился при копировании. Запустите расчёт повторно.")
+    return kit.model_copy(update={"files": kit.files | {"telemetry": snapshot}})
+
+
 def code_hash() -> str:
-    """Хеш исходного кода пакета и uv.lock (версии библиотек): rerun разрешён только той же версией."""
+    """Хеш кода, ресурсов КЭ и uv.lock: rerun разрешён только той же версией."""
     root = Path(__file__).resolve().parents[1]
     digest = sha256()
-    for path in sorted(root.rglob("*.py")):
+    resources = (root / "agents" / "a5_docs" / "fonts").glob("*.ttf")
+    for path in sorted([*root.rglob("*.py"), *resources]):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(sha256(path.read_bytes()).digest())
     lock = root.parents[1] / "uv.lock"
@@ -108,7 +154,6 @@ def fingerprint(agent: str, kit: Kit, as_of: datetime) -> str:
     """Отпечаток входов агента A2/A6: хеши его файлов, для A6 ещё момент прогноза и список станков."""
     data: dict = {key: kit.files[key].sha256 for key in AGENT_INPUTS[agent] if key in kit.files}
     if agent == "A6":
-        # Импорт ленивый: модуль A6 тянет numpy/sklearn.
         from cncplan.agents.a6_forecast.agent import forecast_machines
 
         data["as_of"] = as_of.isoformat()
@@ -126,6 +171,26 @@ def load_envelope(path: Path, agent: str) -> Envelope:
         raise ValueError(f"{agent} ({path}): результат не соответствует контракту: {error}") from error
 
 
+def rebase_cached_sources(result: Envelope, kit: Kit) -> Envelope:
+    """Источники переиспользованного результата указывают на снимки текущего прогона."""
+    paths = {(ref.sha256, Path(ref.file).name): ref.file for ref in kit.files.values()}
+
+    def rebase(value):
+        if isinstance(value, list):
+            for entry in value:
+                rebase(entry)
+        elif isinstance(value, dict):
+            file, digest = value.get("file"), value.get("sha256")
+            if isinstance(file, str) and isinstance(digest, str):
+                value["file"] = paths.get((digest, Path(file).name), file)
+            for entry in value.values():
+                rebase(entry)
+
+    payload = result.model_dump(mode="json")
+    rebase(payload)
+    return validated_result(result.agent, payload)
+
+
 def validated_result(agent: str, value: BaseModel | dict) -> Envelope:
     """Приводит результат агента к Envelope и проверяет, что он от нужного агента."""
     if isinstance(value, BaseModel):
@@ -134,7 +199,7 @@ def validated_result(agent: str, value: BaseModel | dict) -> Envelope:
         raise ValueError(f"{agent}: ожидается JSON-объект результата")
     if "payload" not in value:
         value = {"agent": agent, "version": "external", "payload": value}
-    result = Envelope[MODELS[agent]].model_validate(value)
+    result = Envelope[SAVED_MODELS[agent]].model_validate(value)
     if result.agent != agent:
         raise ValueError(f"{agent}: получен результат другого агента ({result.agent})")
     return result
@@ -169,13 +234,33 @@ def new_run_dir(root: Path) -> Path:
     return run_dir
 
 
+def validate_refusals(plan: RoutePlan, refusals: list[Infeasibility]) -> list[Infeasibility]:
+    """Привязывает отказ к назначенной позиции и сохраняет область действия после разделения."""
+    verified = []
+    for refusal in refusals:
+        features = set(refusal.features)
+        matches = [
+            op for op in plan.ops if op.op_code == refusal.op_code and op.machine_id == refusal.machine_id
+            and (refusal.operation_key is None or refusal.operation_key == op.key)
+            and features <= set(op.features)
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"A4: отказ {refusal.op_code}@{refusal.machine_id} не соответствует одной позиции маршрута")
+        op, = matches
+        verified.append(refusal.model_copy(update={
+            "operation_key": op.key,
+            "features": refusal.features or (op.features if op.key != op.op_code else []),
+        }))
+    return verified
+
+
 def block_refused(route: Envelope[RoutePlan], refusals: list[Infeasibility]) -> Envelope[RoutePlan]:
     """После исчерпания итераций A3↔A4 блокирует операции, от которых A4 всё ещё отказывается."""
-    reasons = {(item.op_code, item.machine_id): item for item in refusals}
+    reasons = {item.operation_key: item for item in validate_refusals(route.payload, refusals)}
     plan = route.payload.model_copy(deep=True)
     questions = []
     for op in plan.ops:
-        refusal = reasons.get((op.op_code, op.machine_id))
+        refusal = reasons.get(op.key)
         if refusal is None:
             continue
         machine = op.machine_id
@@ -212,9 +297,11 @@ def execute(
     reports: dict[str, Path], changes: list[AppliedChange] | None = None,
     base: Path | None = None, llm: LLMSettings | None = None, api_key: str | None = None,
     run_dir: Path | None = None, source_inputs: dict[str, SourceRef] | None = None,
+    source_paths: dict[str, Path] | None = None,
     as_of_source: Literal["order", "cli"] = "order", control_kit_allowed: bool = False,
     timing: RunTiming | None = None,
     refresh_forecast_explanation: bool = False,
+    sketch: str | None = None,
 ) -> tuple[Path, Manifest]:
     """Сохраняет самостоятельный прогон с валидированными результатами.
 
@@ -231,17 +318,38 @@ def execute(
     if "A5" in plugins and "A4" not in plugins:
         raise ValueError("Для подключения A5 требуется адаптер A4")
     previous = read_manifest(base) if base is not None else None
+    sketch_target = None
+    if sketch is None and previous is not None:
+        sketch = previous.sketch
+        if sketch not in ("finish", "auto", "none"):
+            sketch, sketch_target = "previous", previous.sketch_target
+    if sketch not in (None, "finish", "none") and "A5" not in plugins:
+        raise ValueError("Для выпуска КЭ требуется агент A5")
+    if sketch is None:
+        sketch = "finish" if plugins.get("A5") == DEFAULT_PLUGINS["A5"] else "none"
 
     run_dir = run_dir or new_run_dir(root)
+    original_files = source_inputs or kit.files
+    snapshots = snapshot_inputs(original_files, run_dir, source_paths)
+    kit = kit.model_copy(update={"files": {
+        key: snapshots[key] if key in snapshots and snapshots[key].sha256 == ref.sha256 else ref
+        for key, ref in kit.files.items()
+    }})
+    kit = snapshot_telemetry(kit, run_dir)
+    telemetry = kit.path("telemetry") if "telemetry" in kit.files else None
     manifest = Manifest(
         kit=kit.folder, common=kit.common, as_of=as_of, as_of_source=as_of_source, code_sha256=code_hash(),
-        telemetry=kit.path("telemetry") if "telemetry" in kit.files else None,
-        source_inputs=source_inputs or kit.files,
+        telemetry=telemetry,
+        telemetry_snapshot=telemetry.relative_to(run_dir.resolve()).as_posix() if telemetry is not None else None,
+        source_inputs=original_files,
+        input_snapshots={key: Path(ref.file).relative_to(run_dir.resolve()).as_posix()
+                         for key, ref in snapshots.items()},
         input_hashes={name: ref.sha256 for name, ref in kit.files.items()},
         reports={agent: source_ref(path) for agent, path in reports.items()},
         fingerprints={agent: fingerprint(agent, kit, as_of) for agent in AGENT_INPUTS},
         plugins=plugins, changes=changes or [], reused_from=base, status="running", llm=llm,
         control_kit_allowed=control_kit_allowed, issues=check_kit(kit),
+        sketch=sketch, sketch_target=sketch_target,
     )
     results = {}
 
@@ -257,10 +365,13 @@ def execute(
         save(run_dir / FILES[agent], envelope)
         manifest.outputs[agent] = FILES[agent]
         digest = sha256((run_dir / FILES[agent]).read_bytes()).hexdigest()
+        manifest.output_hashes[agent] = digest
         event(agent, kind, file=FILES[agent], sha256=digest)
 
-    def record_explanation(agent: str, task: str, facts: dict, provider: str, reuse: bool = False) -> None:
-        """Сохраняет LLM-пояснение агента (или берёт его из базы при rerun)."""
+    def get_explanation(agent: str, task: str, facts: dict, provider: str,
+                        reuse: bool = False) -> tuple[ClaudeResult | None, bool, float, float | None]:
+        """Получает пояснение из API, заглушки или совпадающего базового прогона."""
+        started = perf_counter_ns()
         filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         model = llm.model_for(agent)
         result = None
@@ -277,21 +388,29 @@ def execute(
         reused = result is not None
         requested = provider == "anthropic" and not reused
         if requested and not api_key:
-            manifest.llm_status[agent] = "missing_api_key"
-            event(agent, "llm", status="missing_api_key", api_requested=False, model=model)
-            return
-        started = perf_counter_ns()
+            return None, False, milliseconds(started, perf_counter_ns()), None
+        api_started = perf_counter_ns()
         if result is None:
             result = explain(model, task, facts, api_key=api_key if requested else None)
-        api_ms = milliseconds(started, perf_counter_ns()) if requested else None
+        finished = perf_counter_ns()
+        return result, reused, milliseconds(started, finished), milliseconds(api_started, finished) if requested else None
+
+    def record_explanation(agent: str, result: ClaudeResult | None, reused: bool,
+                           duration_ms: float, api_ms: float | None) -> None:
+        """Сохраняет пояснение и длительность его получения в общем журнале."""
+        if result is None:
+            manifest.llm_status[agent] = "missing_api_key"
+            event(agent, "llm", status="missing_api_key", api_requested=False, model=llm.model_for(agent))
+            return
+        filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         save(run_dir / filename, result)
         manifest.outputs[f"{agent}_claude"] = filename
         manifest.llm_status[agent] = result.status
         event(
             agent, "llm_cache_hit" if reused else "llm", provider=result.provider,
-            model=model, status=result.status, reason=result.reason,
-            api_requested=requested, api_ms=api_ms, response_model=result.response_model,
-            usage=result.usage if requested else None,
+            model=result.model, status=result.status, reason=result.reason, duration_ms=duration_ms,
+            api_requested=api_ms is not None, api_ms=api_ms, response_model=result.response_model,
+            usage=result.usage if api_ms is not None else None,
         )
 
     def initial(agent: str) -> tuple[Envelope, str]:
@@ -302,16 +421,21 @@ def execute(
         if agent == "A1":
             # A1 считается всегда: правила и причины применимости строятся по данным комплекта.
             manifest.agents[agent] = "пересчёт" if previous is not None else "расчёт"
-            return a1_norms.run(kit), "recomputed" if previous is not None else "output"
-        same_inputs = (
-            previous is not None and previous.fingerprints.get(agent) == manifest.fingerprints[agent]
-            and (base / FILES[agent]).is_file()
-        )
-        if same_inputs:
-            manifest.agents[agent] = "из базового прогона (входы не изменились)"
-            return load_envelope(base / FILES[agent], agent), "cache_hit"
+            return a1_norms.run(kit, sketch=manifest.sketch != "none" and "A5" in plugins), (
+                "recomputed" if previous is not None else "output"
+            )
+        same_inputs = previous is not None and previous.fingerprints.get(agent) == manifest.fingerprints[agent]
+        if same_inputs and base is not None:
+            path = base / FILES[agent]
+            expected = previous.output_hashes.get(agent)
+            if expected and path.is_file() and sha256(path.read_bytes()).hexdigest() == expected:
+                manifest.agents[agent] = "из базового прогона (входы не изменились)"
+                return rebase_cached_sources(load_envelope(path, agent), kit), "cache_hit"
         kind = "recomputed" if previous is not None else "output"
-        manifest.agents[agent] = "пересчёт (изменились входы)" if previous is not None else "расчёт"
+        if same_inputs:
+            manifest.agents[agent] = "пересчёт (не подтверждён файл базового результата)"
+        else:
+            manifest.agents[agent] = "пересчёт (изменились входы)" if previous is not None else "расчёт"
         spec = plugins.get(agent, DEFAULT_PLUGINS[agent])
         return plugin_result(agent, spec, RunContext(kit, as_of, run_dir)), kind
 
@@ -323,6 +447,10 @@ def execute(
     save(run_dir / "00_kit.json", {
         "order": kit.order.model_dump(mode="json"),
         "files": {name: ref.model_dump(mode="json") for name, ref in kit.files.items()},
+        "relative_files": {
+            name: path.relative_to(run_dir.resolve()).as_posix()
+            for name in kit.files if (path := kit.path(name)).is_relative_to(run_dir.resolve())
+        },
         "machines": {key: machine.model_dump(mode="json") for key, machine in kit.machines.items()},
     })
     save(run_dir / "changeset.json", [item.model_dump(mode="json") for item in manifest.changes])
@@ -363,13 +491,10 @@ def execute(
                 process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
             record_result("A4", process)
             save(run_dir / f"04_process.iter{iteration}.json", process)
-            refusals = process.payload.infeasible
+            refusals = validate_refusals(route.payload, process.payload.infeasible)
             if not refusals:
                 break
             newly_banned = {(item.op_code, item.machine_id) for item in refusals}
-            assigned = {(op.op_code, op.machine_id) for op in route.payload.ops if op.machine_id}
-            if newly_banned - assigned:
-                raise ValueError("A4: отклонённая пара отсутствует в текущем маршруте")
             rejected.extend(refusals)
             event("A4", "replan", iteration=iteration, refusals=[item.model_dump() for item in refusals])
             if iteration == MAX_ITERATIONS:
@@ -407,38 +532,54 @@ def execute(
             timing.mark("verified_route")
 
         if active_provider != "none" and manifest.status != "invalid":
-            record_explanation(
-                "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
-                norms_facts(results["A1"].payload), active_provider, reuse=same_norms(base, results["A1"]),
-            )
-            record_explanation(
-                "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
-                route_facts(route.payload), active_provider,
-            )
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                a1_text = pool.submit(
+                    get_explanation, "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
+                    norms_facts(results["A1"].payload), active_provider, reuse=same_norms(base, results["A1"]),
+                )
+                a3_text = pool.submit(
+                    get_explanation, "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
+                    route_facts(route.payload), active_provider,
+                )
+                record_explanation("A1", *a1_text.result())
+                record_explanation("A3", *a3_text.result())
         if llm.forecast_enabled:
-            record_explanation(
+            forecast_text = get_explanation(
                 "A6", "Кратко опиши готовые оценки риска и ключевые факторы. Если оценки нет, укажи статус. "
                 "Не называй причины отказа и не рекомендуй выбор станка.",
                 forecast_facts(forecast), "anthropic", reuse=not refresh_forecast_explanation,
             )
+            record_explanation("A6", *forecast_text)
         if any(status != "missing_api_key" for status in manifest.llm_status.values()):
             timing.mark("explanations_finished")
 
         if "A5" in plugins and manifest.status != "invalid":
+            assert process is not None  # A5 подключается только при наличии A4.
             event("A5", "started")
             (run_dir / "out").mkdir()
             # A5 читает manifest.json из папки прогона: сохраняем актуальное состояние до выпуска.
             save(run_dir / "manifest.json", manifest)
             with timing.stage("A5"):
-                result = plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy()))
-            record_result("A5", result)
+                docs = plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy()))
+            record_result("A5", docs)
             timing.mark("documents_saved")
+            manifest.sketch_result = getattr(docs.payload, "sketch", None)
+            if manifest.sketch_result and manifest.sketch_result.get("target"):
+                manifest.sketch_target = manifest.sketch_result["target"]
+            checks.extend((check_inspection_coverage(kit, process.payload), check_documents(run_dir, docs.payload)))
+            save(run_dir / "invariants.json", [check.model_dump() for check in checks])
+            if any(not check.ok for check in checks):
+                manifest.status = "invalid"
+        elif manifest.sketch != "none" and manifest.status == "invalid":
+            manifest.sketch_result = {"status": "unavailable", "reason": "Проверка итогового маршрута не пройдена."}
         for agent in ("A3", "A4", "A5"):
             if agent in results:
                 manifest.agents[agent] = "расчёт"
-        save(run_dir / "questions.json", [
-            question.model_dump() for result in results.values() for question in result.questions
-        ])
+        questions = [question for result in results.values() for question in result.questions]
+        manifest.readiness = assess_readiness(
+            kit, route.payload, process.payload if process else None, questions, checks, docs_generated="A5" in results,
+        )
+        save(run_dir / "questions.json", [question.model_dump() for question in questions])
     except Exception as error:
         manifest.status = "failed"
         event("runner", "failed", message=str(error))
@@ -450,6 +591,64 @@ def execute(
     return run_dir, manifest
 
 
+def release_documents(base: Path, root: Path, op: str, *, control_kit_allowed: bool = False) -> tuple[Path, Manifest]:
+    """Повторно выпускает только A5 по проверенным снимкам и итоговым результатам."""
+    base = participant_path(base)
+    manifest = read_manifest(base)
+    if manifest.status not in {"complete", "blocked"} or manifest.documents_from or "A5" not in manifest.outputs:
+        raise ValueError("Для КЭ нужен завершённый прогон с итоговыми документами A5.")
+    if manifest.code_sha256 != code_hash():
+        raise ValueError("Код изменился. Выполните базовый прогон этой версией.")
+    root = participant_path(root)
+    if root.is_relative_to(base):
+        raise ValueError("Укажите папку выпуска вне исходного прогона.")
+    kit_path = participant_path(base / "00_kit.json")
+    saved_kit = json.loads(kit_path.read_text(encoding="utf-8"))
+    paths = {key: Path(item["file"]) for key, item in saved_kit["files"].items()}
+    for key, name in saved_kit.get("relative_files", {}).items():
+        target = participant_path(base / name)
+        if not target.is_relative_to(base / "inputs"):
+            raise ValueError(f"{key}: снимок вне папки входных файлов.")
+        paths[key] = target
+    if {key: source_ref(path).sha256 for key, path in paths.items()} != manifest.input_hashes:
+        raise ValueError("Файлы действующего комплекта изменились после расчёта. Выполните новый прогон.")
+    as_of = manifest.as_of if manifest.as_of_source == "cli" else None
+    kit = build_kit(manifest.kit, manifest.common, paths, as_of)
+    results = {}
+    for agent in ("A1", "A2", "A3", "A4", "A6"):
+        path = participant_path(base / FILES[agent])
+        if sha256(path.read_bytes()).hexdigest() != manifest.output_hashes.get(agent):
+            raise ValueError(f"{agent}: изменился файл результата базового прогона.")
+        results[agent] = rebase_cached_sources(load_envelope(path, agent), kit)
+    check_geometry(kit, results["A2"].payload)
+    run_dir = new_run_dir(root)
+    manifest = manifest.model_copy(update={
+        "documents_from": base, "sketch": op, "sketch_result": None, "sketch_target": None,
+        "agents": {"A5": "повторный выпуск"}, "outputs": {}, "output_hashes": {},
+        "input_snapshots": {}, "telemetry_snapshot": None,
+        "control_kit_allowed": control_kit_allowed,
+    })
+    save(run_dir / "manifest.json", manifest)
+    try:
+        result = plugin_result("A5", manifest.plugins["A5"], RunContext(kit, manifest.as_of, run_dir, results))
+        validation = check_documents(run_dir, result.payload)
+        if not validation.ok:
+            raise ValueError(" ".join(validation.details))
+        manifest.sketch_result = getattr(result.payload, "sketch", None)
+        if manifest.sketch_result:
+            manifest.sketch_target = manifest.sketch_result.get("target")
+        path = run_dir / FILES["A5"]
+        save(path, result)
+        manifest.outputs["A5"] = FILES["A5"]
+        manifest.output_hashes["A5"] = sha256(path.read_bytes()).hexdigest()
+    except Exception:
+        manifest.status = "failed"
+        raise
+    finally:
+        save(run_dir / "manifest.json", manifest)
+    return run_dir, manifest
+
+
 def same_norms(base: Path | None, current: Envelope) -> bool:
     """Совпадает ли результат A1 с базовым прогоном: только тогда LLM-пояснение A1 берётся из базы."""
     if base is None:
@@ -458,7 +657,7 @@ def same_norms(base: Path | None, current: Envelope) -> bool:
     if not path.is_file():
         return False
     previous = Envelope[NormsReport].model_validate_json(path.read_text(encoding="utf-8"))
-    return previous.payload.model_dump(mode="json") == current.payload.model_dump(mode="json")
+    return norms_facts(previous.payload) == norms_facts(current.payload)
 
 
 def read_manifest(run_dir: Path) -> Manifest:
@@ -510,5 +709,8 @@ def chain_summary(run_dir: Path, manifest: Manifest) -> list[str]:
             f"вопросов: {questions}"
         )
     lines.append(f"Статус: {manifest.status}; замечаний к входам: {len(manifest.issues)}")
+    if manifest.readiness is not None:
+        lines.append(f"Готовность к исполнению: {manifest.readiness.status}")
+        lines.extend(f"  {item.code}: {', '.join(item.details)}" for item in manifest.readiness.reasons)
     lines.extend(f"  ! {issue}" for issue in manifest.issues)
     return lines

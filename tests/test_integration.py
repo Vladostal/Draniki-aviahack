@@ -187,15 +187,17 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
         assert body["output_config"]["format"]["type"] == "json_schema"
         assert body["output_config"]["effort"] == "low"
         assert body["max_tokens"] == 1600
-        requests.append(body)
         model = body["model"]
         prompt = body["messages"][0]["content"]
         if prompt.startswith("Кратко опиши готовые оценки риска"):
             text = "Оценка риска рассчитана на 24 ч."
+        elif prompt.startswith("Объясни, какие группы нормативных правил"):
+            text = "Применимо правило U03."
+        elif any(item["messages"][0]["content"].startswith("Объясни выбор оборудования") for item in requests):
+            text = "Для уступа нужна фреза Ø999."
         else:
-            text = {1: "Применимо правило U03.", 2: "OP25 назначена на M01."}.get(
-                len(requests), "Для уступа нужна фреза Ø999.",
-            )
+            text = "OP25 назначена на M01."
+        requests.append(body)
         return httpx.Response(200, headers={"request-id": "req_test"}, json={
             "id": f"msg_{len(requests)}", "type": "message", "role": "assistant", "model": model,
             "content": [{"type": "text", "text": json.dumps({"text": text})}],
@@ -209,7 +211,7 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     result = cli_run(tmp_path, capsys, "--llm", "anthropic", "--forecast-model", "claude-haiku-5-5")
     run_dir = Path(result["run_dir"])
     assert result["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
-    assert [item["model"] for item in requests] == ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert sorted(item["model"] for item in requests) == ["claude-haiku-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]
     forecast_prompt = requests[2]["messages"][0]["content"]
     assert '"horizon_h": 24' in forecast_prompt
     assert '"machine_id": "M01"' in forecast_prompt
@@ -315,7 +317,7 @@ def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
     updated = json.loads(capsys.readouterr().out)
     assert updated["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
-    assert calls == ["test-haiku", "claude-sonnet-5-5", "claude-sonnet-5-5"]
+    assert sorted(calls) == ["claude-sonnet-5-5", "claude-sonnet-5-5", "test-haiku"]
     assert "env-test-key" not in (Path(updated["run_dir"]) / "manifest.json").read_text(encoding="utf-8")
 
     env.write_text("CNCPLAN_LLM_PROVIDER=none\nA6_LLM_MODEL=test-forecast\nANTHROPIC_API_KEY=env-test-key\n",

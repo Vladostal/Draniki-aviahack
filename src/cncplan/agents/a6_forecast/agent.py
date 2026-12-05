@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,7 +14,6 @@ from cncplan.contracts.forecast import ForecastReport
 from cncplan.io.kit_loader import Kit
 
 from .load import machine_ids
-from .pipeline import run_a6
 from .report import envelope, write_outputs
 
 if TYPE_CHECKING:
@@ -34,8 +33,11 @@ def forecast_machines(kit: Kit) -> list[str]:
 
 def forecast_kit(kit: Kit, as_of: datetime | str) -> Envelope[ForecastReport]:
     """Прогноз по комплекту на момент as_of; sources — A08, A09 и новые показания из kit.files."""
+    from .pipeline import run_a6
+
     rep = run_a6(kit.path("A08"), kit.path("A09"), as_of, forecast_machines(kit),
-                 new_readings=kit.path("telemetry") if "telemetry" in kit.files else None)
+                 new_readings=kit.path("telemetry") if "telemetry" in kit.files else None,
+                 calc_time=datetime.now(timezone.utc))
     keys = ["A08", "A09"] + (["telemetry"] if "telemetry" in kit.files else [])
     return envelope(rep, [kit.files[key].model_copy() for key in keys])
 

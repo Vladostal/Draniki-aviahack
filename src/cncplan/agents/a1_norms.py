@@ -1,6 +1,7 @@
 """A1. Выбирает применимые пункты из выданного документа A04."""
 
 import re
+from hashlib import sha256
 
 from docx import Document
 
@@ -18,6 +19,16 @@ RULE_AREAS = {
 }
 RULE_CHECKS = {"U03": "machine_eligible", "U04": "sequence_and_control"}
 FORECAST_RULES = {"N07", "U07", "U08", "U09", "U10"}
+# Версии текста A04, под которые реализованы критические политики. Пробелы и регистр игнорируются.
+IMPLEMENTED_RULES = {
+    "U01": "eb04b9e07d03478ff9477e417a4d02abbf06fe80db2ef520e60acfb0d7b2f98b",
+    "U02": "b49f85f6737572adce8f578e9eb5aaf118de0799f72246d4a7bd807a76e4f139",
+    "U03": "c7ae9fcf911c3152052afc2a8456faf1b1a267cad1232f648b533db57dedd6d2",
+    "U04": "ce555a607ae9c302ca463fee44d2cb466ed2e2fdf9041ef0828fcafae5c8436f",
+    "U06": "897295568adcf0e0003d54aebaa0a35539681f18f29f10abd5de18b3e3a89c46",
+    "U08": "4f2b993ca0115567a35257093602759dd279292af5d04138ae54aebecc49d5c8",
+    "U09": "b27257f980307445f4d1a304fa84511f28a2345ca72bc97b4e66c97da4da2bf7",
+}
 
 
 def applicability(rule_id: str, kit: Kit, sketch: bool) -> tuple[bool, str]:
@@ -96,12 +107,22 @@ def run(kit: Kit, *, sketch: bool = False) -> Envelope[NormsReport]:
                 default_assumed=f"Пункт {rule_id} не применяется к расчёту.",
             ))
             continue
+        expected = IMPLEMENTED_RULES.get(rule_id)
+        if expected and sha256(" ".join(text.casefold().split()).encode()).hexdigest() != expected:
+            unencoded.append(Rule(**fields, status="unencoded", reason="Изменился текст реализованного правила"))
+            questions.append(Question(
+                qid=f"A1-changed-{rule_id}", origin_agent="A1", severity="warn",
+                text=f"Текст {rule_id} отличается от версии A04, по которой реализован расчёт.",
+                what_to_clarify=f"Подтвердить применимость текущего алгоритма к новой редакции {rule_id}.",
+                default_assumed="Документы выпущены по прежней политике и требуют проверки.",
+            ))
+            continue
         applicable, reason = applicability(rule_id, kit, sketch)
         if applicable:
             rules.append(Rule(**fields, status="applicable", reason=reason))
         else:
             not_applicable.append(Rule(**fields, status="not_applicable", reason=reason))
-    for rule_id in sorted({"U01", "U02", "U03", "U04", "U06", "U08", "U09"} - seen):
+    for rule_id in sorted(IMPLEMENTED_RULES.keys() - seen):
         questions.append(Question(
             qid=f"A1-missing-{rule_id}", origin_agent="A1", severity="blocker",
             text=f"В A04 отсутствует необходимый пункт {rule_id}.",
@@ -109,6 +130,6 @@ def run(kit: Kit, *, sketch: bool = False) -> Envelope[NormsReport]:
             default_assumed="Прогон останавливается до исправления A04.",
         ))
     return Envelope[NormsReport](
-        agent="A1", version="0.2", sources=[source], questions=questions,
+        agent="A1", version="0.3", sources=[source], questions=questions,
         payload=NormsReport(rules=rules, not_applicable=not_applicable, unencoded=unencoded),
     )

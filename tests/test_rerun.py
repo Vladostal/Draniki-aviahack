@@ -59,9 +59,10 @@ def ops(run_dir: Path) -> dict[str, dict]:
 def base(tmp_path_factory) -> Path:
     """Базовый прогон NP-03 одной командой без флагов адаптеров (все шесть агентов)."""
     root = tmp_path_factory.mktemp("runs")
-    code, result, err = cli("run", "--kit", KIT, "--llm", "none", "--output", root)
+    code, result, err = cli("run", "--kit", KIT, "--llm", "none", "--output", root, "--require-ready")
     assert code == 0, err
     assert result["status"] == "complete", err
+    assert result["readiness"] == {"status": "ready", "reasons": []}, err
     return Path(result["run_dir"])
 
 
@@ -120,6 +121,58 @@ def test_rerun_machine_unavailable(base, tmp_path):
     assert Path(result["diff_md"]).parent == run_dir
     assert "M02 → M01" in Path(result["diff_md"]).read_text(encoding="utf-8")
     assert "Сравнение с базовым прогоном" in err
+    assert result["readiness"]["status"] == "ready"
+
+
+@pytest.mark.parametrize(("changes", "status", "code", "reason"), [
+    (["--set", "A05_01.M02.available=no", "--as-of", "2026-11-20T15:00:00+03:00"],
+     "complete", "review_required", "conditional_operations"),
+    (["--set", "A05_01.M01.available=no", "--set", "A05_01.M02.available=no",
+      "--set", "A05_01.M03.available=no"], "blocked", "blocked", "blocked_operations"),
+    (["--set", "A06_01.INS-04.description=Нутромер 10.01…12 мм, шаг 0.001 мм"],
+     "complete", "review_required", "technologist_review"),
+    (["--set", "A06_01.INS-04.description=SYNTHETIC без диапазона и шага"],
+     "complete", "review_required", "technologist_review"),
+])
+def test_require_ready_uses_post_document_assessment(base, tmp_path, changes, status, code, reason):
+    """Строгий CLI сохраняет пакет и причины для условного или заблокированного расчёта."""
+    rc, result, err = cli("rerun", "--base", base, "--output", tmp_path, "--require-ready", *changes)
+    assert rc == 3, err
+    assert result["status"] == status and result["readiness"]["status"] == code
+    findings = {item["code"]: item["details"] for item in result["readiness"]["reasons"]}
+    assert findings[reason]
+    if "INS-04" in changes[-1]:
+        assert "A4-SI-RQ-25" in findings[reason]
+    run_dir = Path(result["run_dir"])
+    assert (run_dir / "out" / "МК.docx").is_file()
+    diff = read_json(run_dir / "diff.json")
+    assert diff["readiness"] == {"before": "ready", "after": code}
+    if status == "blocked":
+        assert diff["total_minutes"]["after"] is None and diff["partial_minutes"]["after"] > 0
+        assert "Время на готовую партию" in " ".join(
+            paragraph.text for paragraph in Document(run_dir / "out" / "МК.docx").paragraphs
+        )
+
+
+def test_invalid_artifact_overrides_complete_status(monkeypatch, tmp_path):
+    """SYNTHETIC: A5 сообщил об успешном выпуске, но содержимое одного документа изменилось."""
+    from cncplan.agents.a5_docs import agent
+
+    original_run = agent.run
+
+    def corrupt_route_card(ctx):
+        """Меняет МК после фиксации её SHA-256 в отчёте A5."""
+        result = original_run(ctx)
+        route_card = next(item for item in result.payload.files if item["kind"] == "МК")
+        (ctx.run_dir / route_card["path"]).write_text("SYNTHETIC", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(agent, "run", corrupt_route_card)
+    rc, result, err = cli("run", "--kit", KIT, "--output", tmp_path, "--llm", "none")
+    assert rc == 1, err
+    assert result["status"] == "invalid" and result["readiness"]["status"] == "blocked"
+    assert any(item["code"] == "documents_verified" and "SHA-256" in str(item["details"])
+               for item in result["readiness"]["reasons"])
 
 
 def test_rerun_spindle_limit_reaches_a4(base, tmp_path):
@@ -574,3 +627,47 @@ def test_relative_telemetry_path_saved_absolute(base, tmp_path, monkeypatch):
     change = next(item for item in result if item["table"] != "order")
     assert Path(change["value"]).is_absolute()
     assert Path(change["value"]) == (tmp_path / "chg" / "tele.csv").resolve()
+
+
+def test_telemetry_replay_preserves_input_bytes(base, tmp_path):
+    """SYNTHETIC: изменение внешнего файла после rerun не меняет исторический снимок следующего запуска."""
+    telemetry = tmp_path / "SYNTHETIC_A08.csv"
+    original = load_kit(KIT).path("A08").read_bytes()
+    telemetry.write_bytes(original)
+    first, _, _ = rerun(base, tmp_path, "--telemetry", telemetry)
+    manifest = read_json(first / "manifest.json")
+    assert (first / manifest["telemetry_snapshot"]).read_bytes() == original
+    telemetry.write_text("SYNTHETIC invalid after capture", encoding="utf-8")
+    followup, _, _ = rerun(first, tmp_path, "--set", "A05_01.M02.available=no")
+    updated = read_json(followup / "manifest.json")
+    assert updated["input_hashes"]["telemetry"] == manifest["input_hashes"]["telemetry"]
+    assert (followup / updated["telemetry_snapshot"]).read_bytes() == original
+    assert "cache_hit" in kinds(followup, "A6")
+
+
+def test_changed_cached_result_is_recomputed(base, tmp_path):
+    """Изменённый JSON A2 повторно вычисляется при совпавших входах."""
+    copy = tmp_path / "base_copy"
+    shutil.copytree(base, copy)
+    path = copy / "02_geometry.json"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    updated, _, _ = rerun(copy, tmp_path, "--set", "A05_01.M02.available=no")
+    assert "recomputed" in kinds(updated, "A2")
+    assert "cache_hit" in kinds(updated, "A6")
+
+
+def test_rerun_uses_relocated_input_snapshots(base, tmp_path):
+    """Манифест и снимки запускаются после переноса без доступа к исходной папке."""
+    copy = tmp_path / "moved_run"
+    shutil.copytree(base, copy)
+    path = copy / "manifest.json"
+    manifest = read_json(path)
+    for ref in manifest["source_inputs"].values():
+        ref["file"] = str(tmp_path / "originals_not_available" / Path(ref["file"]).name)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    updated, result, _ = rerun(copy, tmp_path, "--set", "A05_01.M02.available=no")
+    assert result["readiness"]["status"] == "ready"
+    assert {"cache_hit"} <= kinds(updated, "A2") & kinds(updated, "A6")
+    for name in ("02_geometry.json", "06_forecast.json"):
+        assert all(Path(ref["file"]).is_relative_to(updated / "inputs")
+                   for ref in read_json(updated / name)["sources"])

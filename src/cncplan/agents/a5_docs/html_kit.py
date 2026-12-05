@@ -95,19 +95,21 @@ def build(d: c.DocInput) -> str:
 
     for card in d.cards + d.blocked:
         docx_name = file_name(card.card_id, card.op_code, card.status == "blocked")
+        sketch_link = (f' · <a href="{escape(card.ke_ref)}">Карта эскизов PDF</a>' if card.ke_ref else "")
         parts += [f'<h2 id="{anchor(card.card_id)}">Операционная карта {escape(card.card_id)}'
                   f'{" — ЗАБЛОКИРОВАНО" if card.status == "blocked" else ""}</h2>',
                   header(["Деталь", "№ операции", "Станок", "Установ и базы"], c.ok_header(d, card)),
                   table(["№ пер.", "Содержание перехода", "Оснастка и инструмент", "Режимы n / F / ap",
                          "Требование и контроль"], c.ok_rows(card)),
                   notes(c.ok_notes(card)),
-                  f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a> · '
+                  f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a>{sketch_link} · '
                   f'<a href="#МК">к МК</a></p>']
 
     if d.inspection:
         card = d.inspection
         docx_name = file_name(card.card_id, card.op_code)
-        flagged = ["warn" if line.instrument_ok is False else "" for line in card.lines]
+        flagged = ["warn" if line.result == "Подлежит измерению" and line.instrument_ok is not True else ""
+                   for line in card.lines]
         blocked = " — ЗАБЛОКИРОВАНО" if card.status == "blocked" else ""
         parts += [f'<h2 id="{anchor(card.card_id)}">Операционная карта технического контроля '
                   f'{escape(card.card_id)}{blocked}</h2>',
