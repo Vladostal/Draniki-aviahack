@@ -81,15 +81,12 @@ export function Forecast({ forecast, machines: runMachines = [] }: ForecastProps
     <>
       <div className="block-head">
         <h2>Прогноз отказов</h2>
-        {/* Пометка синтетических данных (правило 7): по-русски и исходным словом */}
+        {/* Пометка SYNTHETIC (правило 7) — в документах A07_02 и 06_forecast.json; на экране её нет по решению команды */}
         <Facts
           className="block-line" id="forecast-line"
           items={[
             'Риск отказа за 24 ч',
             commonEnd ? `С ${moment(forecast.as_of)} до ${moment(commonEnd)}` : `От ${moment(forecast.as_of)}`,
-            forecast.data_type && (forecast.data_type === 'SYNTHETIC'
-              ? <>Синтетические данные <b className="fc-data">SYNTHETIC</b></>
-              : <>Данные <b className="fc-data">{forecast.data_type}</b></>),
           ]}
         />
       </div>

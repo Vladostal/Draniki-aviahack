@@ -40,14 +40,29 @@ describe('GraphStage', () => {
     expect(screen.getByTestId('timer').textContent).toBe('1,57');
   });
 
-  it('перезапуск: A2 и A6 из базового прогона приглушены, A1 пересчитан', () => {
+  it('перезапуск: A2 и A6 из базового прогона помечены cached, A1 пересчитан', () => {
     const { container } = render(<GraphStage {...props(rerun)} />);
     expect(st('A2')).toBe('cached');
     expect(st('A6')).toBe('cached');
     expect(st('A1')).toBe('done');
     expect(container.querySelectorAll('.g-label[data-cached="on"]')).toHaveLength(2);
-    // Кэш виден цветом узла и трубы, без подписи
+    // Что результат из базы, говорит диктор и aria-label, а не надпись на сцене
     expect(container.textContent).not.toContain('из базового прогона');
+  });
+
+  it('живой перезапуск: A2 и A6 из базы передают в маршрут вместе с A1 — три посылки и три свежие трубы', () => {
+    vi.useFakeTimers();
+    const evs = rerun.events;
+    const { container } = render(<GraphStage {...props(rerun, { stage: 'running', events: evs.slice(0, 6), run: null })} />);
+    // Такт 1 — старт A1, A2, A6; такт 2 через 650 мс — их результаты одним тактом
+    act(() => { vi.advanceTimersByTime(10); });
+    expect(['A1', 'A2', 'A6'].map(st)).toEqual(['running', 'running', 'running']);
+    act(() => { vi.advanceTimersByTime(700); });
+    expect([st('A1'), st('A2'), st('A6')]).toEqual(['done', 'cached', 'cached']);
+    expect(container.querySelectorAll('.g-parcel')).toHaveLength(3);
+    for (const id of ['A1-A3', 'A2-A3', 'A6-A3']) {
+      expect(container.querySelector(`.g-edge[data-edge="${id}"] .g-flow`)?.getAttribute('data-fresh')).toBe('on');
+    }
   });
 
   it('возврат A4 → A3: дуга подписана, A3 и A4 на второй итерации', () => {

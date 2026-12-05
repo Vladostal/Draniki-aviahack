@@ -14,19 +14,28 @@ const facts = (el: Element | null | undefined) => [...(el?.querySelectorAll('.fa
 describe('Hero', () => {
   afterEach(cleanup);
 
-  it('перезапуск: что изменено, итог одной строкой, три числа без документов и проверок', () => {
+  it('перезапуск: что изменено, итог одной строкой, числа без документов и проверок', () => {
     const { container } = render(<Hero stage="done" run={run} kits={[]} mock job={null} failure={null} />);
     expect(container.querySelector('.pill-s')).toBeNull();
     expect(container.querySelector('.hero-title')?.textContent).toBe('Техпроцесс NP-03');
     expect(facts(container.querySelector('#hero-line'))).toEqual(['Перезапуск', 'M02 выключен', 'Данные образца']);
     expect(facts(screen.getByTestId('hero-result'))).toEqual(['8 операций перенесено M02 → M01']);
     // Знаков-разделителей в строках нет
-    expect(container.querySelector('#hero-line')?.textContent).not.toMatch(/[;:,·—]/);
-    expect(screen.getByTestId('metrics').childElementCount).toBe(3);
+    expect(container.querySelector('#hero-line')?.textContent).not.toMatch(/[;:,·–]/);
+    expect(screen.getByTestId('metrics').childElementCount).toBe(4);
     expect(screen.getByTestId('metric-ops').textContent).toBe('10операций');
     expect(screen.getByTestId('metric-minutes').textContent).toBe('545,6минна партию 24 шт');
+    // Справки info — не вопросы, но число совпадает с строками «к сведению» в Вопросы_технологу.docx
     expect(screen.getByTestId('metric-questions').textContent).toBe('0вопросов технологу');
+    expect(screen.getByTestId('metric-assumptions').textContent).toBe('2принятых допущения');
     expect(screen.queryByTestId('hero-checks')).toBeNull();
+  });
+
+  it('без справок info числа допущений нет', () => {
+    const plain: RunSummary = { ...run, questions: run.questions.filter((q) => q.severity !== 'info') };
+    render(<Hero stage="done" run={plain} kits={[]} mock job={null} failure={null} />);
+    expect(screen.queryByTestId('metric-assumptions')).toBeNull();
+    expect(screen.getByTestId('metrics').childElementCount).toBe(3);
   });
 
   it('базовый прогон с блокировками: момент прогноза, статус словом, замечания проверок строкой', () => {
@@ -43,7 +52,9 @@ describe('Hero', () => {
     expect(screen.getByTestId('metric-ops').textContent).toBe('10операций');
     expect(screen.getByTestId('metric-blocked').className).toContain('bad');
     expect(screen.getByTestId('metric-blocked').textContent).toBe('1операция заблокирована');
-    expect(screen.getByTestId('metrics').childElementCount).toBe(4);
+    // Заблокированная операция: времени на партию нет — вместо числа прочерк и подпись словами
+    expect(screen.getByTestId('metric-minutes').textContent).toBe('–время на партию 24 шт не определено');
+    expect(screen.getByTestId('metrics').childElementCount).toBe(5);
     expect(screen.getByTestId('hero-checks').textContent).toBe('Пройдено проверок 3 из 4');
   });
 

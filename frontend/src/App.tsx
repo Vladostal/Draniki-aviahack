@@ -13,6 +13,10 @@ import { Banner, type BannerError } from './components/Banner';
 import { SCREENS, screenFromHash, type ScreenId, type ScreenTab } from './screens';
 import { Header } from './components/Header';
 import { AgentStage, vizFromSearch } from './components/viz/AgentStage';
+import { PartStage } from './components/part/PartStage';
+import { OpBrief } from './components/part/OpBrief';
+import { UploadKit } from './components/UploadKit';
+import { Assistant } from './components/Assistant';
 import { Hero } from './components/Hero';
 import { DiffView, type DiffViewProps } from './components/DiffView';
 import { RouteMap } from './components/RouteMap';
@@ -332,6 +336,23 @@ export default function App() {
     void runJob('run', { kit: kitId, as_of: null });
   };
 
+  /** Свой комплект принят сервером: он в списке, выбран и сразу считается на экране «Расчёт». */
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const onUploaded = async (kit: Kit) => {
+    setUploadOpen(false);
+    try {
+      const list = await api.getKits();
+      kitsRef.current = list;
+      setKits(list);
+    } catch {
+      kitsRef.current = [...kitsRef.current, kit];
+      setKits(kitsRef.current);
+    }
+    setKitId(kit.id);
+    setScreen('run');
+    void runJob('run', { kit: kit.id, as_of: null });
+  };
+
   const onRerun = (body: RerunRequest) => {
     const current = runRef.current;
     if (!current) return;
@@ -367,6 +388,11 @@ export default function App() {
   };
 
   const onSelectOp = (key: string) => { selectedRef.current = key; setSelectedOp(key); };
+  /** Анимация маршрута дошла до позиции seq: схема и карточка операции идут за ней. */
+  const onAnimStep = (seq: string) => {
+    const next = (run?.route?.ops || []).find((o) => o.seq === seq);
+    if (next) onSelectOp(opKey(next));
+  };
 
   // Старт страницы: комплекты, история, прогон из #run=<id> или последний.
   useEffect(() => {
@@ -430,7 +456,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [setScreen]);
 
-  const kitPart = kits.find((k) => k.id === kitId)?.part;
   // Сцена: во время расчёта и после ошибки — живой журнал, после завершения — журнал прогона
   const stageEvents = stage === 'running' || stage === 'failed' ? liveEvents : (stage === 'done' && run?.events) || NO_EVENTS;
   const isRerun = stage === 'running' ? job?.kind === 'rerun' : Boolean(run?.base);
@@ -454,11 +479,14 @@ export default function App() {
   return (
     <>
       <Header
-        kits={kits} kitId={kitId} onKitChange={setKitId} part={(stage === 'running' ? job?.part : run?.part) || kitPart || '—'}
+        kits={kits} kitId={kitId} onKitChange={setKitId}
         // Пока граф доигрывает живой расчёт (Hero: «Идёт расчёт»), новый расчёт не запускаем
         busy={busy || (stage === 'done' && showing)} onRun={onRun}
         tabs={tabs} screen={screen} onScreen={setScreen}
+        onUpload={api.mock ? undefined : () => setUploadOpen(true)}
       />
+      <UploadKit open={uploadOpen} api={api} onClose={() => setUploadOpen(false)} onUploaded={(kit) => { void onUploaded(kit); }} />
+      <Assistant api={api} run={stage === 'done' ? run : null} />
 
       <main id="main" data-screen={screen}>
         <div className="wrap">
@@ -478,13 +506,19 @@ export default function App() {
           />
         </section>
 
-        {/* Маршрут: карта операций и выбранная операция, ниже риск станков, по которому выбирали станок */}
+        {/* Маршрут: карта операций; под ней 3D-обработка детали и выбранная операция; ниже риск станков */}
         <div className="screen" id="route-screen" hidden={!on('route') || !run}>
           <section className="wrap block result" id="route-block">
             {run && (
               <>
-                <RouteMap run={run} selectedOp={selectedOp} onSelectOp={onSelectOp} />
-                <OpDetail op={op} questions={run.questions} />
+                <RouteMap run={run} selectedOp={selectedOp} onSelectOp={onSelectOp} compact />
+                <div className="route-work">
+                  <PartStage
+                    api={api} run={run} selectedSeq={op?.seq ?? null} onStep={onAnimStep}
+                    aside={<OpBrief op={op} questions={run.questions} />}
+                    fallback={<OpDetail op={op} questions={run.questions} />}
+                  />
+                </div>
               </>
             )}
           </section>

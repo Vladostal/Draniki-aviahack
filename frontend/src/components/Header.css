@@ -8,7 +8,6 @@
   font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 40px; line-height: 1; letter-spacing: -0.01em;
 }
 /* Деталь — тем же шрифтом, цветом акцента: видно при прокрутке, какая деталь открыта */
-.brand-part { color: var(--color-accent-700); }
 
 .kit-field { position: relative; }
 .kit-select {
@@ -61,3 +60,12 @@
 .theme-toggle:hover { background: var(--color-neutral-300); }
 .theme-toggle:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .theme-toggle svg { width: 22px; height: 22px; }
+
+/* Логотип перед названием */
+.brand { align-items: center; }
+.brand-logo { width: 40px; height: 40px; flex: none; display: block; }
+
+/* «+» своего комплекта — та же круглая кнопка, что у темы; во время расчёта не нажимается */
+.kit-add { margin-left: -4px; }
+.kit-add:disabled { opacity: 0.5; cursor: not-allowed; }
+.kit-add svg { stroke-width: 2.5; }

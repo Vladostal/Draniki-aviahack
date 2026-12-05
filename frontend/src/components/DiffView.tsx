@@ -9,7 +9,7 @@
 import { Fragment, type ReactNode } from 'react';
 import type { BeforeAfter, Diff, DiffCard, DiffChangedOp, DiffQuestion, RunStatus } from '../types';
 import {
-  FIELD_RU, SEVERITY_RU, STATUS_RU, cap, docFileLabel, fieldValue, labeled, num, plural, questionParts, reasonRu, ruText,
+  DASH, FIELD_RU, SEVERITY_RU, STATUS_RU, cap, docFileLabel, fieldValue, labeled, num, plural, questionParts, reasonRu, ruText,
   showKey, textLines,
 } from '../format';
 import { Icon } from '../icons';
@@ -83,7 +83,7 @@ function moveReason(reason: string | null, changes: readonly string[]): string {
 }
 
 /** Риск без кода станка в начале (станок уже виден в переносе): «M02 1.3e-07 (low)» → «1,3 × 10⁻⁷ (низкий)». */
-const riskRu = (text: string | null): string => ruText((text || '').replace(/^[A-Z]\d+\s+/, '')) || '—';
+const riskRu = (text: string | null): string => ruText((text || '').replace(/^[A-Z]\d+\s+/, '')) || DASH;
 
 /** Переносы между станками и прочие изменившиеся поля операций (время по операциям — только в итоговом числе). */
 function splitChanges(changed: readonly DiffChangedOp[]): { moves: Move[]; other: OtherField[] } {
@@ -178,8 +178,11 @@ export function DiffView({ diff, title, before, after, runId }: DiffViewProps) {
   const forecast = diff.forecast || [];
   const docs = diff.docs || { added: [], removed: [] };
   const tm = diff.total_minutes || { before: null, after: null };
-  const dMin = (tm.after ?? 0) - (tm.before ?? 0);
-  const minText = Math.abs(dMin) < 0.05 ? '±0' : `${dMin > 0 ? '+' : '−'}${num(Math.abs(dMin), 1)}`;
+  // Время партии нет у стороны с заблокированной операцией (сервер: full_batch_minutes = null) — разницу не считаем
+  const known = tm.before !== null && tm.after !== null;
+  const dMin = known ? (tm.after as number) - (tm.before as number) : 0;
+  const minText = !known ? DASH : Math.abs(dMin) < 0.05 ? '±0' : `${dMin > 0 ? '+' : '−'}${num(Math.abs(dMin), 1)}`;
+  const minSide = (v: number | null) => (v === null ? 'не определено' : num(v, 1));
   const st = diff.status || { before: null, after: null };
   const changes = (diff.changes || []).map(changeRu);
   const docRun = runId || (diff.after || '').split(/[\\/]/).filter(Boolean).pop() || '';
@@ -223,7 +226,7 @@ export function DiffView({ diff, title, before, after, runId }: DiffViewProps) {
     extra.push(
       <Section key="forecast" title="Прогноз">
         {forecast.map((f) => (
-          <Row key={f.machine_id} label={f.machine_id} items={[<>{ruText(f.before) || '—'}<Arrow />{ruText(f.after) || '—'}</>]} />
+          <Row key={f.machine_id} label={f.machine_id} items={[<>{ruText(f.before) || DASH}<Arrow />{ruText(f.after) || DASH}</>]} />
         ))}
       </Section>,
     );
@@ -271,8 +274,8 @@ export function DiffView({ diff, title, before, after, runId }: DiffViewProps) {
                 />
               )}
               <DiffMetric
-                testId="diff-minutes" n={minText} label="мин на партию"
-                note={<>{num(tm.before, 1)}<Arrow />{num(tm.after, 1)}</>}
+                testId="diff-minutes" n={minText} label={known ? 'мин на партию' : 'время на партию'}
+                note={<>{minSide(tm.before)}<Arrow />{minSide(tm.after)}</>}
               />
               {cards.count > 0 && (
                 <DiffMetric
@@ -308,9 +311,9 @@ export function DiffView({ diff, title, before, after, runId }: DiffViewProps) {
                   <div key={m.key} className="move" style={stagger(i)}>
                     <Facts className="move-ops" items={m.ops} />
                     <div className="move-what">
-                      <span className="old">{m.before || '—'}</span>
+                      <span className="old">{m.before || DASH}</span>
                       <Icon name="arrow" />
-                      <span className="new">{m.after || '—'}</span>
+                      <span className="new">{m.after || DASH}</span>
                     </div>
                     {(reason || risk) && (
                       <Facts

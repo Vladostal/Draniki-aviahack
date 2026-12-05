@@ -25,7 +25,7 @@ const CANDIDATE_REASON_RU: Record<string, string> = {
 };
 
 /** Причина исключения станка: короткое слово по коду, иначе пояснение A3 без кодов в скобках. */
-function rejectText(c: Candidate): string {
+export function rejectText(c: Candidate): string {
   const word = c.reason_code ? CANDIDATE_REASON_RU[c.reason_code] ?? reasonRu(c.reason_code) : null;
   if (word) return word;
   return ruText(c.detail).replace(/\s*\([A-Z][A-Z0-9_]+\)/g, '');
@@ -41,7 +41,7 @@ function questionFor(op: RouteOp, questions: readonly Question[]): Question | un
  * «Замены нет: M01 (…)» у A3 значит «других допустимых станков нет» — пишем «Единственный допустимый станок M01».
  * Часть «исключены: M02 — недоступен…» не повторяем: исключённые станки с причиной видны карточками ниже.
  */
-function whyLines(op: RouteOp, shown: readonly Candidate[], questions: readonly Question[]): string[] {
+export function whyLines(op: RouteOp, shown: readonly Candidate[], questions: readonly Question[]): string[] {
   if (op.status === 'blocked') {
     const q = questionFor(op, questions);
     const ask = textLines(q?.what_to_clarify || q?.text);

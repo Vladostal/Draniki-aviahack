@@ -50,6 +50,25 @@ export interface Kit {
   path: string;
   /** Обозначение детали по имени STEP-файла. */
   part: string | null;
+  /** Комплект загружен оператором через интерфейс (POST /api/kits), а не взят из data/. */
+  uploaded?: boolean;
+}
+
+/** Вид файла комплекта: 3D-модель, требования, задание или справочник цеха (web/uploads.py). */
+export type KitFileKind = 'step' | 'A02' | 'order' | 'A05_01' | 'A05_02' | 'A05_03' | 'A06_01' | 'A06_02' | 'A08' | 'A09';
+
+/** Шаблон CSV для оператора (GET /api/templates). */
+export interface KitTemplate {
+  name: string;
+  kind: KitFileKind;
+  title: string;
+  required: boolean;
+}
+
+/** Файл для POST /api/kits: имя и содержимое в base64. */
+export interface UploadFile {
+  name: string;
+  content: string;
 }
 
 /* ---------- GET /api/runs ---------- */
@@ -389,4 +408,93 @@ export interface Job {
 /** Тело ответа с ошибкой (400/403/404/409/415/500). */
 export interface ApiError {
   error: string;
+}
+
+/* ---------- 3D-модель детали (GET /api/kits/<id>/model, /api/runs/<id>/model; web/model3d.py) ---------- */
+
+/** Оси детали в системе баз A/B/C. */
+export type Axis = 'x' | 'y' | 'z';
+
+/** Точка или вектор: x, y, z, мм. */
+export type Vec3 = [number, number, number];
+
+/** Сетка треугольников: координаты вершин подряд (x, y, z, мм от баз A/B/C) и тройки индексов. */
+export interface Mesh {
+  positions: number[];
+  indices: number[];
+}
+
+/** Элемент A2 (F001…) и объём, который снимается при его обработке. */
+export interface ModelFeature {
+  fid: string;
+  kind: string;
+  /** Снимаемый объём; null — OCC не смог его выделить, элемент только подписывается. */
+  mesh: Mesh | null;
+  bounds: { lower: Vec3; upper: Vec3 };
+  /** Стороны доступа: +Z, -Z, +X … */
+  access_dirs: string[];
+}
+
+/** Операция маршрута для анимации: что она снимает. */
+export interface ModelStep {
+  seq: string;
+  op_code: string;
+  name: string | null;
+  machine_id: string | null;
+  status: string;
+  /** Элементы, назначенные операции. */
+  features: string[];
+  /** Элементы, которые операция снимает впервые (у развёртывания после сверления — пусто). */
+  cut: string[];
+  /** Оси, по которым операция снимает припуск заготовки. */
+  axes: Axis[];
+  /** Вид шага для анимации (web/model3d.py step_kind); у старого сервера нет. */
+  kind?: 'cut' | 'finish' | 'edges' | 'inspect' | 'move' | 'blocked';
+}
+
+/** 3D-модель детали: деталь, снимаемые объёмы элементов, заготовка и шаги маршрута. */
+export interface PartModel {
+  sha256: string;
+  bbox: Record<Axis, number>;
+  /** Заготовка из задания; origin — нижний угол в системе баз (припуск поровну с двух сторон). */
+  blank: { size: Record<Axis, number>; origin: Vec3 } | null;
+  part: Mesh;
+  features: ModelFeature[];
+  notes: string[];
+  /** Пусто у модели комплекта (до расчёта). */
+  steps: ModelStep[];
+}
+
+/* ---------- Помощник технолога (POST /api/assistant; cncplan/assistant) ---------- */
+
+/** Реплика диалога с помощником. */
+export interface AssistantMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** Запрос помощника к базе прогона и что он вернул (показывается в «Откуда данные»). */
+export interface AssistantQuery {
+  sql: string;
+  columns: string[];
+  rows: unknown[][];
+  row_count: number;
+  truncated: boolean;
+}
+
+/** Документ, переведённый помощником в другой формат. */
+export interface AssistantFile {
+  name: string;
+  url: string;
+  format: string;
+}
+
+/** Ответ помощника: текст, запросы, файлы; blocked — ответ не прошёл проверку чисел и не показан. */
+export interface AssistantReply {
+  answer: string;
+  queries: AssistantQuery[];
+  files: AssistantFile[];
+  mode: 'llm' | 'offline';
+  blocked: boolean;
+  unverified: string[];
 }

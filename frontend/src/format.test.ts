@@ -19,8 +19,8 @@ describe('числа', () => {
     expect(num(1.5)).toBe('1,5');
     expect(num(545.64, 1)).toBe('545,6');
     expect(plain(num(1234.5))).toBe('1 234,5');
-    expect(num(null)).toBe('—');
-    expect(num(undefined)).toBe('—');
+    expect(num(null)).toBe('–');
+    expect(num(undefined)).toBe('–');
     expect(fixed(1, 2)).toBe('1,00');
     expect(fixed(0.1461, 2)).toBe('0,15');
   });
@@ -39,7 +39,7 @@ describe('числа', () => {
     expect(seconds(1.57)).toBe('1,57');
     expect(seconds(12.345)).toBe('12,3');
     expect(seconds(0.003)).toBe('<0,01');
-    expect(seconds(null)).toBe('—');
+    expect(seconds(null)).toBe('–');
   });
 
   it('риск: степень десяти меньше 0,001', () => {
@@ -49,7 +49,7 @@ describe('числа', () => {
     expect(risk(0.05)).toBe('0,05');
     expect(risk(0.1234)).toBe('0,123');
     expect(risk(0)).toBe('0');
-    expect(risk(null)).toBe('—');
+    expect(risk(null)).toBe('–');
     expect(riskParts(0.5)).toEqual({ mantissa: '0,5', exponent: null });
   });
 
@@ -57,7 +57,7 @@ describe('числа', () => {
     expect(factorValue(0.12345)).toBe('0,123');
     expect(factorValue(42.37)).toBe('42,4');
     expect(factorValue(512.6)).toBe('513');
-    expect(factorValue(null)).toBe('—');
+    expect(factorValue(null)).toBe('–');
   });
 
   it('значение признака с единицей по ключу', () => {
@@ -71,6 +71,11 @@ describe('числа', () => {
 });
 
 describe('текст бэкенда', () => {
+  it('длинное тире на экране заменено коротким', () => {
+    expect(ruText('FX01 — Тиски; для остальных — середина')).toBe('FX01 – Тиски; для остальных – середина');
+    expect(ruText('чистовая: n — 2/3, F — 1/3 диапазона')).toBe('чистовая: n – 2/3, F – 1/3 диапазона');
+  });
+
   it('e-нотация, запятая и уровни по-русски', () => {
     expect(ruText('M01 2.1e-07 (low)')).toBe('M01 2,1 × 10⁻⁷ (низкий)');
     expect(ruText('Ø6.6 мм, риск 0.05 medium')).toBe('Ø6,6 мм, риск 0,05 средний');
@@ -104,8 +109,8 @@ describe('текст бэкенда', () => {
     expect(fieldValue('t_batch', 91.6)).toBe('91,6');
     expect(fieldValue('status', 'blocked')).toBe('заблокирована');
     expect(fieldValue('requirement_ids', ['RQ-1', 'RQ-2'])).toBe('RQ-1 RQ-2');
-    expect(fieldValue('requirement_ids', [])).toBe('—');
-    expect(fieldValue('reason_code', null)).toBe('—');
+    expect(fieldValue('requirement_ids', [])).toBe('–');
+    expect(fieldValue('reason_code', null)).toBe('–');
   });
 
   it('русские формы', () => {
@@ -118,7 +123,7 @@ describe('текст бэкенда', () => {
 
   it('моменты и время прогона', () => {
     expect(moment('2026-11-28T09:00:00+03:00')).toBe('28.11.2026 09:00');
-    expect(moment(null)).toBe('—');
+    expect(moment(null)).toBe('–');
     expect(runTime({ id: '20261205T051539-c926cb50', created: null })).toBe('05.12 08:15:39');
     expect(runTime({ id: 'x', created: '2026-12-05T05:54:24+00:00' })).toBe('05.12 08:54:24');
   });

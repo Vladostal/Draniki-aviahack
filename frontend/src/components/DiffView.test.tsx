@@ -28,7 +28,8 @@ const blockedDiff: Diff = {
     { key: 'OP10', seq: '010', op_code: 'OP10', name: 'Подготовка', changes: { t_batch: { before: 91.6, after: 180 } },
       risk: { before: 'M02 1.3e-07 (low)', after: 'M02 1.3e-07 (low)' }, reason: null },
   ],
-  total_minutes: { before: 545.6, after: 1007 },
+  // Сервер (full_batch_minutes): у прогона с заблокированной операцией времени партии нет
+  total_minutes: { before: 545.6, after: null },
   blocked: [{
     seq: '060', op_code: null, name: 'Элемент H04 (сквозное отверстие, +Z/-Z): нет строки справочника',
     reason_code: 'RESOURCE_MISSING', features: ['F005'],
@@ -82,7 +83,7 @@ describe('DiffView', () => {
       ['Поля', 'рабочее место', 'риск', 'станок'],
     ]);
     // Ни в одной строке нет склейки через «;» и « — »
-    expect(container.textContent).not.toMatch(/;| — |·/);
+    expect(container.textContent).not.toMatch(/;| – |·/);
     expect(container.querySelector('.pill-s, .chip-op')).toBeNull();
     expect(screen.queryByTestId('diff-blocked')).toBeNull();
   });
@@ -113,7 +114,10 @@ describe('DiffView', () => {
     expect(container.textContent).not.toMatch(/RESOURCE_MISSING|\[blocker\]|\.docx|10\.015/);
     // Нулевые числа скрыты: переносов нет; время, карты и вопросы есть
     expect(screen.queryByTestId('diff-moved')).toBeNull();
-    expect(screen.getByTestId('diff-minutes').querySelector('.metric-n')?.textContent).toBe('+461,4');
+    // После блокировки партия не будет изготовлена: разницы во времени нет, «было → не определено»
+    expect(screen.getByTestId('diff-minutes').querySelector('.metric-n')?.textContent).toBe('–');
+    expect(screen.getByTestId('diff-minutes').textContent).toContain('545,6');
+    expect(screen.getByTestId('diff-minutes').textContent).toContain('не определено');
     expect(screen.getByTestId('diff-cards').querySelector('.metric-n')?.textContent).toBe('2');
     expect(screen.getByTestId('diff-questions').querySelector('.metric-n')?.textContent).toBe('+1');
     const subs = [...container.querySelectorAll('.diff-sub')].map((p) => p.textContent);
@@ -128,7 +132,7 @@ describe('DiffView', () => {
     const q = container.querySelector('.diff-section:nth-of-type(3) .facts, .diff-list .facts.tx-bad') as HTMLElement;
     expect(q.className).toContain('tx-bad');
     expect(facts(q)).toEqual(['+ 060 Элемент H04', 'Нет строки справочника']);
-    expect(container.textContent).not.toMatch(/;| — |·/);
+    expect(container.textContent).not.toMatch(/;| – |·/);
     const links = [...screen.getByTestId('diff-docs').querySelectorAll('a')];
     expect(links.map((a) => a.textContent)).toEqual(['ОК-060 заблокирована', 'ОК-070 OP75']);
     expect(links[1].getAttribute('href')).toBe(`/runs/20261205T071918-86712015/out/${encodeURIComponent('ОК-070_OP75.docx')}`);

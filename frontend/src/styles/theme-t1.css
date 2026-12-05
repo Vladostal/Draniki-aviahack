@@ -1,0 +1,74 @@
+/* Тема в айдентике Т1. Эталон снят с сайта t1.ru (публичного брендбука нет):
+   графит #2A2D30 — основной текст, циан #1DAFF7 — фирменный акцент, светлый циан #A6E4FA,
+   серые #62636B, #82858E, #AEB1B7, #D0D2D5, #EBEBEB; шрифт ALS Hauss 400/500; кнопки-«таблетки»,
+   заголовки с плотным трекингом, без градиентов.
+   Что улучшено относительно сайта:
+   - палитра монотонная: один голубой на всё (узлы, кнопки, числа, ссылки) и графит вторым голосом
+     («допустимо», «текущий», «в работе», «перепланирование»). Оттенки голубого различаются только заливками 100–400;
+   - циан #1DAFF7 на белом даёт 2,5:1, поэтому в светлой теме голубой на шаг глубже (#0B8FD6, 3,4:1).
+     В тёмной теме чистый #1DAFF7 читается на графите с запасом;
+   - тревога (высокий риск, станок недоступен, ошибка) — чистый красный без оранжевого, а не фирменный акцент;
+   - ALS Hauss коммерческий и в репозиторий не кладётся: офлайн-замена — Golos Text (OFL), близкий гротеск
+     с кириллицей. Если ALS Hauss установлен в системе, браузер возьмёт его первым.
+   Шкалы 100–900: 100 ближе всего к фону, 900 дальше всего; в тёмной теме шкалы перевёрнуты по светлоте. */
+
+:root {
+  /* ---------- Т1 день ---------- */
+  color-scheme: light;
+  --color-bg: #ffffff;
+  --color-surface: #f0f3f6;
+  --color-text: #2a2d30;
+  --color-divider: color-mix(in srgb, #2a2d30 14%, transparent);
+  --color-accent: #0b8fd6;
+  --color-accent-2: #62636b;
+
+  --color-neutral-100: #f7f8fa; --color-neutral-200: #eceef1; --color-neutral-300: #d0d2d5; --color-neutral-400: #aeb1b7; --color-neutral-500: #8e9199; --color-neutral-600: #6f727b; --color-neutral-700: #565961; --color-neutral-800: #3e4146; --color-neutral-900: #2a2d30;
+  --color-accent-100: #ebf7fe; --color-accent-200: #d5eefc; --color-accent-300: #a6dcf6; --color-accent-400: #5cbdea; --color-accent-500: #0b8fd6; --color-accent-600: #0b8fd6; --color-accent-700: #0b8fd6; --color-accent-800: #0877b4; --color-accent-900: #075c8c;
+  /* Второй голос — графит Т1 */
+  --color-accent-2-100: #f3f4f6; --color-accent-2-200: #e6e8eb; --color-accent-2-300: #d0d2d5; --color-accent-2-400: #aeb1b7; --color-accent-2-500: #82858e; --color-accent-2-600: #62636b; --color-accent-2-700: #45484e; --color-accent-2-800: #2a2d30; --color-accent-2-900: #1a1c1f;
+  /* Тревога: фон карточки (100–200) и цвет слова (700) */
+  --color-alert-100: #fdeded; --color-alert-200: #fadada; --color-alert-700: #c62828;
+  /* Внимание (средний риск): фон карточки */
+  --color-warn-100: #fff5e0;
+
+  --deep: #2a2d30; --deep-2: #3e4146; --deep-3: #565961;
+  --on-deep: #ffffff; --on-deep-soft: #d0d2d5; --on-deep-accent: #a6e4fa;
+  --deep-mark: #1daff7; --on-mark: #2a2d30; --paper: #ffffff; --paper-ink: #2a2d30;
+  --chart-a: var(--color-accent-600); --chart-b: var(--color-accent-2-600);
+  --chart-muted: var(--color-neutral-600); --chart-track: var(--color-neutral-200);
+
+  --color-danger: #d32f2f; --color-success: #16804f; --color-warning: #9a5a00; --shadow-ink: #2a2d30;
+
+  /* Шрифт Т1: ALS Hauss, если установлен; офлайн — Golos Text. Заголовки 500, как на t1.ru */
+  --font-heading: "ALS Hauss", "ALS-Hauss", "Golos Text", system-ui, sans-serif;
+  --font-body: "ALS Hauss", "ALS-Hauss", "Golos Text", system-ui, sans-serif;
+  --font-heading-weight: 500;
+
+  /* Скругления строже, чем в Pitch Kit: у Т1 карточки почти прямоугольные, кнопки — таблетки */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+}
+
+html[data-palette="t1-dark"] {
+  /* ---------- Т1 ночь: графит и чистый циан ---------- */
+  color-scheme: dark;
+  --color-bg: #121417; --color-surface: #1c1f23; --color-text: #f2f4f7;
+  --color-divider: color-mix(in srgb, #f2f4f7 14%, transparent);
+  --color-accent: #1daff7; --color-accent-2: #9a9da5;
+  --color-neutral-100: #17191c; --color-neutral-200: #202327; --color-neutral-300: #2a2d30; --color-neutral-400: #3e4248; --color-neutral-500: #5c6069; --color-neutral-600: #82858e; --color-neutral-700: #aeb1b7; --color-neutral-800: #d0d2d5; --color-neutral-900: #ebebeb;
+  --color-accent-100: #0b2230; --color-accent-200: #0c3044; --color-accent-300: #0d4766; --color-accent-400: #0f6c9f; --color-accent-500: #1daff7; --color-accent-600: #1daff7; --color-accent-700: #1daff7; --color-accent-800: #5cc6f9; --color-accent-900: #a6e4fa;
+  --color-accent-2-100: #1c1f23; --color-accent-2-200: #26292e; --color-accent-2-300: #34383e; --color-accent-2-400: #4a4e56; --color-accent-2-500: #6b6f78; --color-accent-2-600: #9a9da5; --color-accent-2-700: #c4c6cb; --color-accent-2-800: #e0e2e5; --color-accent-2-900: #f2f4f7;
+  --color-alert-100: #2b1416; --color-alert-200: #3d1a1d; --color-alert-700: #ff6161;
+  --color-warn-100: #2a2110;
+  --deep: #1c1f23; --deep-2: #2a2d30; --deep-3: #3e4248;
+  --on-deep: #f2f4f7; --on-deep-soft: #d0d2d5; --on-deep-accent: #a6e4fa;
+  --deep-mark: #1daff7; --on-mark: #121417; --paper: #f7f8fa; --paper-ink: #17191c;
+  --chart-a: var(--color-accent-600); --chart-b: var(--color-accent-2-600);
+  --chart-muted: var(--color-neutral-600); --chart-track: var(--color-neutral-300);
+  --color-danger: #ff5c5c; --color-success: #4fd897; --color-warning: #ffc14d; --shadow-ink: #000000;
+  --shadow-sm: 0 1px 2px color-mix(in srgb, #000 45%, transparent);
+  --shadow-md: 0 3px 10px color-mix(in srgb, #000 50%, transparent);
+  --shadow-lg: 0 12px 32px color-mix(in srgb, #000 60%, transparent);
+}

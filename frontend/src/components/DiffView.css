@@ -22,7 +22,7 @@
 .move-what .old { color: var(--color-neutral-700); text-decoration: line-through; text-decoration-thickness: 3px; }
 .move-what .new { color: var(--color-accent-700); }
 .move-what .bad { color: var(--color-danger); font-size: 0.8em; }
-.move.blocked { background: var(--color-accent-200); }
+.move.blocked { background: var(--color-alert-100); }
 .move-what .ico { width: 34px; height: 34px; color: var(--color-accent-2-700); }
 .move-why { grid-column: 1 / -1; margin: 0; font-size: var(--t-note); color: var(--color-neutral-800); }
 .diff-sub { margin: 28px 0 var(--label-gap); font-size: var(--t-body); font-weight: 700; }

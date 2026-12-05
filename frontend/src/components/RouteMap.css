@@ -47,3 +47,7 @@
   .r-path.draw { animation: none; }
   .r-nodes .r-g circle.r-node { transition: none; }
 }
+
+/* Компактная схема над 3D-моделью: меньше поля, узлы и столбики мельче, подписи того же размера */
+.route.compact { padding: 12px 24px 8px; }
+.route.compact .r-lane-id { font-size: 24px; }

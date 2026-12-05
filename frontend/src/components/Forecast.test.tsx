@@ -25,8 +25,9 @@ describe('Forecast', () => {
     // Горизонт у всех станков общий — один раз в строке над карточками; синтетика — по-русски и исходным словом.
     // Строка — отдельными фактами, без запятых и скобок
     expect(facts(container.querySelector('#forecast-line')))
-      .toEqual(['Риск отказа за 24 ч', 'С 28.11.2026 09:00 до 29.11.2026 09:00', 'Синтетические данные SYNTHETIC']);
-    expect(container.querySelector('#forecast-line .fc-data')?.textContent).toBe('SYNTHETIC');
+      .toEqual(['Риск отказа за 24 ч', 'С 28.11.2026 09:00 до 29.11.2026 09:00']);
+    // Пометка SYNTHETIC остаётся в документах A07_02, на экране её нет
+    expect(container.querySelector('#forecast-line .fc-data')).toBeNull();
     expect(container.textContent?.match(/29\.11\.2026/g)).toHaveLength(1);
     // Подпись фактора: части через запятую — строками через <br>, без самой запятой
     const rows = [...m01.querySelectorAll('.factor-row')]

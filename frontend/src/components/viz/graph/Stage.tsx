@@ -53,7 +53,7 @@ function nodeView(steps: readonly FlowStep[], agent: AgentId, failedStage: boole
   if (!cur) return { st: 'idle', sub: null };
   switch (cur.kind) {
     case 'running': return failedStage ? { st: 'stopped', sub: 'остановлен' } : { st: 'running', sub: iterSub };
-    // Из кэша: узел приглушён цветом, без подписи (пояснение — в диктор и aria-label)
+    // Из базового прогона: узел и передача выглядят как у пересчитанного (GraphStage.css), пояснение — в диктор и aria-label
     case 'cache_hit': return { st: 'cached', sub: null };
     case 'replan': return { st: 'replan', sub: iterSub };
     case 'replan_limit': return { st: 'failed', sub: 'предел итераций' };
