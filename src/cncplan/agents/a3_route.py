@@ -1,9 +1,8 @@
 """A3. Сопоставление элементов с операциями и выбор рабочего места."""
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
-from itertools import product
 from math import isclose
 import re
 
@@ -16,6 +15,7 @@ from cncplan.io.kit_loader import Kit, Machine
 
 ORDER = ("OP10", "OP20", "OP25", "OP30", "OP40", "OP50", "OP60", "OP70", "OP75", "OP80")
 FINISH_PAIR = ("OP50", "OP60")
+SPLITTABLE_OPS = {"OP25", "OP30", "OP40"}
 SERVICE_OPS = {"OP15", "OP80"}
 RISK_ORDER = {"low": 0, "medium": 1, "unknown": 2, "high": 3}
 # Граф предшествования: операция → операции, которые формируют её базы
@@ -59,6 +59,7 @@ class OperationNeed:
     anchors: list[str] = field(default_factory=list)
     # Элементы, назначенные без оси привязки из A05_03: fid → почему ось не подошла.
     unanchored: dict[str, str] = field(default_factory=dict)
+    assignment_key: str | None = None
 
 
 def number(value: Decimal) -> str:
@@ -441,8 +442,34 @@ def apply_feature_refusals(
     return split
 
 
+def split_by_feasibility(
+    need: OperationNeed, candidates: list[Candidate], refusals: list[Infeasibility], links: dict[str, set[str]],
+) -> list[OperationNeed]:
+    """Разделяет независимые элементы, когда ни один станок не принимает их вместе."""
+    if need.code not in SPLITTABLE_OPS or len(need.features) < 2:
+        return [need]
+    allowed = {entry.machine: set(need.features) for entry in candidates if entry.verdict == "feasible"}
+    for refusal in refusals:
+        if refusal.op_code == need.code and refusal.machine_id in allowed:
+            allowed[refusal.machine_id].difference_update(refusal.features)
+    groups = defaultdict(list)
+    for fid in sorted(need.features):
+        machines = tuple(sorted(machine for machine, features in allowed.items() if fid in features))
+        groups[machines].append(fid)
+    feasible = [set(machines) for machines in groups if machines]
+    if len(feasible) < 2 or set.intersection(*feasible):
+        return [need]
+    return [
+        replace(
+            need, features=features, requirements=set().union(*(links[fid] for fid in features)),
+            assignment_key=f"{need.code}:elements:{','.join(features)}",
+        )
+        for features in groups.values()
+    ]
+
+
 def assignments(candidates: dict[str, list[Candidate]], *, use_risk: bool) -> dict[str, str | None]:
-    """Перебор назначений: число high, сумма уровней, число перемещений, сумма рисков, ID (U03, U04).
+    """Лучшее назначение для каждого последнего станка, с неизменным приоритетом U03/U04.
 
     Сначала уровень риска (U03), потом меньше перемещений между станками; оценки риска A6
     сравниваются только между вариантами с равными уровнями и числом перемещений.
@@ -459,24 +486,25 @@ def assignments(candidates: dict[str, list[Candidate]], *, use_risk: bool) -> di
         groups.append((codes, sorted(allowed) or [None]))
 
     by_machine = {(code, c.machine): c for code, entries in candidates.items() for c in entries}
-
-    def score(choices: tuple[str | None, ...]) -> tuple:
-        """Лексикографический ключ варианта: чем меньше, тем лучше."""
-        chosen = [
-            by_machine[code, machine]
-            for (codes, _), machine in zip(groups, choices)
-            for code in codes
-            if machine is not None
-        ]
-        workplaces = [machine for machine in choices if machine is not None]
-        transfers = sum(left != right for left, right in zip(workplaces, workplaces[1:]))
-        high = sum(c.level == "high" for c in chosen) if use_risk else 0
-        levels = sum(RISK_ORDER.get(c.level, 0) for c in chosen) if use_risk else 0
-        risks = sum(c.risk or 0 for c in chosen) if use_risk else 0.0
-        return high, levels, transfers, risks, tuple(machine or "" for machine in choices)
-
-    chosen = min(product(*(options for _, options in groups)), key=score)
-    return {code: machine for (codes, _), machine in zip(groups, chosen) for code in codes}
+    Score = tuple[int, int, int, Decimal, tuple[str, ...]]
+    states: dict[str | None, Score] = {None: (0, 0, 0, Decimal(0), ())}
+    for codes, options in groups:
+        next_states: dict[str | None, Score] = {}
+        for machine in options:
+            chosen = [by_machine[code, machine] for code in codes] if use_risk and machine else []
+            high = sum(c.level == "high" for c in chosen)
+            levels = sum(RISK_ORDER.get(c.level, 0) for c in chosen)
+            risk = sum((Decimal(str(c.risk)) for c in chosen if c.risk is not None), Decimal(0))
+            for previous, score in states.items():
+                last = machine or previous
+                transfer = int(previous is not None and machine is not None and previous != machine)
+                candidate = (score[0] + high, score[1] + levels, score[2] + transfer, score[3] + risk,
+                             (*score[4], machine or ""))
+                if last not in next_states or candidate < next_states[last]:
+                    next_states[last] = candidate
+        states = next_states
+    assignments = min(states.values())[4]
+    return {code: machine or None for (codes, _), machine in zip(groups, assignments) for code in codes}
 
 
 def risk_label(candidate: Candidate) -> str:
@@ -593,6 +621,9 @@ def make_operation(
     elif any(fid in need.unanchored for fid in need.features):
         status = "conditional"
         reason = "SETUP_UNCONFIRMED"
+    elif need.assignment_key is not None:
+        status = "conditional"
+        reason = "SPLIT_NORM_REVIEW"
     sources = [kit.files["order"].at("Партия")] if op and machine else []
     if op:
         sources.append(kit.files["A05_02"].at(op.operation_id))
@@ -816,25 +847,28 @@ def run(
     pending = defaultdict(list)
     all_needs = operation_needs(kit, geometry)
     has_pair = {"OP50", "OP60"} <= {need.code for need in all_needs}
-    for need in all_needs:
-        needs.append(need)
-        if need.code is None:
+    for original in all_needs:
+        if original.code is None:
+            needs.append(original)
             continue
-        candidates = make_candidates(kit, need.code, geometry, forecasts, banned)
-        candidate_lists[need.code] = candidates
-        for fid in sorted(apply_feature_refusals(need, candidates, partial)):
-            if fid in split_needs:
-                continue
-            items = [item for item in partial if item.op_code == need.code and fid in item.features]
-            split = OperationNeed(
-                None, [fid], links[fid], "REJECTED_BY_A4",
-                "; ".join(f"{item.machine_id}: {item.reason_code}, {item.text or 'без пояснения'}" for item in items),
-            )
-            split_needs[fid] = (need.code, split)
-            # Вынесенный элемент пары OP50/OP60 ставится после OP60, чтобы не разрывать общий установ.
-            pending["OP60" if has_pair and need.code in FINISH_PAIR else need.code].append(split)
-        if need.code != "OP50" or not has_pair:
-            needs.extend(pending.pop(need.code, []))
+        options = make_candidates(kit, original.code, geometry, forecasts, banned)
+        for need in split_by_feasibility(original, options, partial, links):
+            needs.append(need)
+            candidates = options.copy()
+            candidate_lists[need.assignment_key or need.code] = candidates
+            for fid in sorted(apply_feature_refusals(need, candidates, partial)):
+                if fid in split_needs:
+                    continue
+                items = [item for item in partial if item.op_code == need.code and fid in item.features]
+                split = OperationNeed(
+                    None, [fid], links[fid], "REJECTED_BY_A4",
+                    "; ".join(f"{item.machine_id}: {item.reason_code}, {item.text or 'без пояснения'}" for item in items),
+                )
+                split_needs[fid] = (need.code, split)
+                # Вынесенный элемент пары OP50/OP60 ставится после OP60, чтобы не разрывать общий установ.
+                pending["OP60" if has_pair and need.code in FINISH_PAIR else need.code].append(split)
+            if need.code != "OP50" or not has_pair:
+                needs.extend(pending.pop(need.code, []))
     # Вынесенный элемент пары OP50/OP60 убирается из обеих операций.
     for fid, (code, split) in split_needs.items():
         for need in needs:
@@ -843,7 +877,7 @@ def run(
                 need.requirements -= links[fid]
     candidate_lists["OP15"] = make_candidates(kit, "OP15", geometry, forecasts, banned)
 
-    ordered_codes = [need.code for need in needs if need.code is not None]
+    ordered_codes = [need.assignment_key or need.code for need in needs if need.code is not None]
     production = {code: candidate_lists[code] for code in ordered_codes}
     chosen = assignments(production, use_risk=True)
     baseline = assignments(production, use_risk=False)
@@ -854,7 +888,7 @@ def run(
     for need in needs:
         code = need.code
         if code:
-            key, name = code, None
+            key, name = need.assignment_key or code, None
         elif need.reason_code == "REJECTED_BY_A4":
             source = split_needs[need.features[0]][0]
             key, name = f"refused:{source}:{need.features[0]}", describe.title(need, f"{source} отклонена A4")
@@ -865,7 +899,7 @@ def run(
             key, name = f"unlinked:{min(need.requirements)}", describe.title(need, "элемент не найден в STEP")
         pair = dict(zip(FINISH_PAIR, reversed(FINISH_PAIR))).get(code)
         current = make_operation(
-            kit, need, key, chosen.get(code), candidate_lists.get(code, []), baseline.get(code), rule_ids, name,
+            kit, need, key, chosen.get(key), candidate_lists.get(key, []), baseline.get(key), rule_ids, name,
             partner=production.get(pair),
         )
         by_key[key] = need
@@ -893,6 +927,17 @@ def run(
     if predecessor := propagate_blocking(route, by_key):
         questions.append(predecessor)
     questions.extend(risk_questions(route))
+    divided = [op for op in route if by_key[op.key].assignment_key and op.status != "blocked"]
+    if divided:
+        questions.append(Question(
+            qid="A3-SPLIT_NORM_REVIEW", origin_agent="A3", severity="warn",
+            text="A4 подтвердила возможность обработки групп элементов по отдельности. Для "
+                 + ", ".join(f"{op.seq} {op.op_code}" for op in divided)
+                 + " требуется подтвердить установы и нормы времени, поскольку A05_02 описывает целую операцию.",
+            affected_ops=[op.seq for op in divided],
+            what_to_clarify="Как изменятся Тпз, Тшт и условия базирования для каждой группы элементов.",
+            default_assumed="Назначения условны. Сумма норм показывает оценку по строкам A05_02.",
+        ))
     result = RoutePlan(
         ops=route, iteration=iteration, batch_size=kit.order.batch_size, questions=questions,
         total_planned_minutes=round(sum(op.t_batch or 0 for op in route), 6),

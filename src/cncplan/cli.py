@@ -127,6 +127,25 @@ def run_exit_code(manifest: Manifest, require_ready: bool) -> int:
     return 0
 
 
+def base_inputs(base: Path, manifest: Manifest) -> dict[str, Path]:
+    """Проверяет переносимые снимки входов; старые манифесты ссылаются на оригиналы."""
+    inputs = {}
+    for key, ref in manifest.source_inputs.items():
+        if manifest.input_snapshots:
+            if key not in manifest.input_snapshots:
+                raise ValueError(f"В базовом прогоне нет снимка {key}.")
+            path = participant_path(base / manifest.input_snapshots[key])
+            if not path.is_relative_to(base / "inputs" / "original"):
+                raise ValueError(f"Снимок {key} находится вне папки исходных входов.")
+        else:
+            path = participant_path(Path(ref.file))
+        if source_ref(path).sha256 != ref.sha256:
+            raise ValueError(f"Файл входа {key} изменился после базового прогона. "
+                             "Восстановите файл или выполните новый run.")
+        inputs[key] = path
+    return inputs
+
+
 def rerun(args: argparse.Namespace) -> int:
     """Пересчёт базового прогона с изменёнными условиями; результат — новый прогон и diff."""
     base = participant_path(args.base)
@@ -137,20 +156,19 @@ def rerun(args: argparse.Namespace) -> int:
         raise ValueError("Для повторного расчёта нужен завершённый базовый прогон")
     if previous.code_sha256 != code_hash():
         raise ValueError("Код изменился. Выполните новый базовый прогон этой версией.")
-    originals = {key: Path(ref.file) for key, ref in previous.source_inputs.items()}
-    changed = sorted(
-        key for key, ref in previous.source_inputs.items() if source_ref(originals[key]).sha256 != ref.sha256
-    )
-    if changed:
-        raise ValueError(
-            f"Исходные файлы комплекта изменились после базового прогона: {', '.join(changed)}. "
-            "Верните исходные файлы и передайте новую версию через --change <файл>, "
-            "или выполните новый run и сравните прогоны командой cncplan diff."
-        )
-
+    source_paths = base_inputs(base, previous)
+    originals = source_paths.copy()
+    if previous.telemetry_snapshot:
+        snapshot = participant_path(base / previous.telemetry_snapshot)
+        if not snapshot.is_relative_to(base / "inputs" / "telemetry"):
+            raise ValueError("Снимок телеметрии находится вне папки входов базового прогона.")
+        if source_ref(snapshot).sha256 != previous.input_hashes.get(TELEMETRY):
+            raise ValueError("Снимок телеметрии базового прогона изменился.")
+        originals[TELEMETRY] = snapshot
     editor = KitEditor(originals)
     for change in previous.changes:
-        editor.apply(change)
+        if change.table != TELEMETRY or not previous.telemetry_snapshot:
+            editor.apply(change)
     changes: list[Change] = []
     for path in args.change:
         changes.extend(read_changes(path, editor))
@@ -183,7 +201,7 @@ def rerun(args: argparse.Namespace) -> int:
         raise
     path, manifest = execute(
         kit, kit.order.as_of, run_dir.parent, plugins=previous.plugins, reports={}, changes=all_changes,
-        base=base, run_dir=run_dir, source_inputs=previous.source_inputs,
+        base=base, run_dir=run_dir, source_inputs=previous.source_inputs, source_paths=source_paths,
         as_of_source="cli" if override else "order", control_kit_allowed=allowed,
         llm=previous.llm.model_copy(update={"provider": args.llm or previous.llm.provider}),
     )

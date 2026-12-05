@@ -8,7 +8,7 @@ from pathlib import Path
 from cncplan.contracts.common import Envelope, SourceRef
 from cncplan.contracts.forecast import ForecastReport, format_risk
 
-AGENT_VERSION = "a6-0.2.1"
+AGENT_VERSION = "a6-0.2.2"
 LEVEL_RU = {"low": "низкий", "medium": "средний", "high": "высокий", "unknown": "не определён"}
 
 

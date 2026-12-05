@@ -2,11 +2,13 @@
 
 from datetime import datetime
 from hashlib import sha256
+from math import isfinite
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from cncplan.agents.a4_process.tables import limits
 from cncplan.contracts.common import Question
 from cncplan.contracts.forecast import ForecastReport
 from cncplan.contracts.geometry import GeometryReport
@@ -37,7 +39,7 @@ class Readiness(BaseModel):
 
 
 def assess_readiness(
-    route: RoutePlan, process: ProcessPlan | None, questions: list[Question],
+    kit: Kit, route: RoutePlan, process: ProcessPlan | None, questions: list[Question],
     checks: list[Check], *, docs_generated: bool,
 ) -> Readiness:
     """Выводит готовность из проверок, фактических назначений и вопросов технологу."""
@@ -67,10 +69,39 @@ def assess_readiness(
     reasons = []
     if conditional:
         reasons.append(ReadinessFinding(code="conditional_operations", details=sorted(conditional)))
+    if process is not None and (unverified := unverified_measurements(kit, process)):
+        reasons.append(ReadinessFinding(code="unverified_measurements", details=unverified))
     warnings = [question.qid for question in questions if question.severity == "warn"]
     if warnings:
         reasons.append(ReadinessFinding(code="technologist_review", details=warnings))
     return Readiness(status="review_required" if reasons else "ready", reasons=reasons)
+
+
+def unverified_measurements(kit: Kit, process: ProcessPlan) -> list[str]:
+    """Проверяет статус СИ, пределы и происхождение числовых строк ОК ТК независимо от вопросов A4."""
+    measurements = []
+    for line in process.inspection_card.get("lines") or []:
+        requirement = line["requirement_id"]
+        row = kit.requirements[requirement]
+        expected = limits(row)
+        if not expected.numeric:
+            continue
+        bounds = [line.get(k) for k in ("lower", "upper") if line.get(k) is not None]
+        sources = line.get("sources") or []
+        instrument = row.get("measurement_id")
+        trace = {(source.get("sha256"), source.get("row_key")) for source in sources if isinstance(source, dict)}
+        if (
+            line.get("instrument_ok") is not True or not instrument or instrument not in kit.resources
+            or line.get("instrument_id") != instrument
+            or not line.get("criterion_text") or not bounds
+            or (line.get("lower"), line.get("upper")) != (expected.lower, expected.upper)
+            or any(type(value) not in {int, float} or not isfinite(value) for value in bounds)
+            or (len(bounds) == 2 and bounds[0] > bounds[1])
+            or (kit.files["A02"].sha256, requirement) not in trace
+            or (kit.files["A06_01"].sha256, instrument) not in trace
+        ):
+            measurements.append(requirement)
+    return measurements
 
 
 def check_inspection_coverage(kit: Kit, process: ProcessPlan) -> Check:

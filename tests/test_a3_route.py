@@ -4,12 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
+from docx import Document
 
 from cncplan.agents import a1_norms, a3_route
 from cncplan.contracts.forecast import ForecastReport, MachineForecast
 from cncplan.contracts.geometry import Dimensions, Feature, GeometryLink, GeometryReport
 from cncplan.contracts.route import Infeasibility
-from cncplan.io.kit_loader import load_kit
+from cncplan.io.kit_loader import load_kit, source_ref
 from cncplan.llm.facts import route_facts
 from cncplan.llm.provider import fact_tokens
 from cncplan.orchestrator.checks import check_route
@@ -21,6 +22,21 @@ KINDS = {"Сквозное отверстие": "through_hole", "Глухой к
 def kit_of(team: int = 3):
     """Комплект команды; копия, чтобы тест мог менять справочники в памяти."""
     return load_kit(KITS / f"Команда_{team}").model_copy(deep=True)
+
+
+def test_changed_rule_with_same_id_requires_review(tmp_path):
+    kit = kit_of()
+    document = Document(kit.path("A04"))
+    original = next(p for p in document.paragraphs if p.text.startswith("U03."))
+    original.text = "U03. SYNTHETIC: применить другую политику выбора оборудования."
+    revised = tmp_path / "A04_SYNTHETIC.docx"
+    document.save(revised)
+    kit.files["A04"] = source_ref(revised)
+
+    result = a1_norms.run(kit)
+    assert any(rule.rule_id == "U03" for rule in result.payload.unencoded)
+    assert all(rule.rule_id != "U03" for rule in result.payload.rules)
+    assert any(q.qid == "A1-changed-U03" and q.severity == "warn" for q in result.questions)
 
 
 def synthetic_geometry(kit) -> GeometryReport:
@@ -221,6 +237,29 @@ def test_a4_feature_refusal_moves_or_splits_elements():
     split = by_key[f"refused:OP40:{hole}"]
     assert split.status == "blocked" and split.reason_code == "REJECTED_BY_A4" and "H01" in split.name
     assert "вылет" in next(q.text for q in plan.questions if q.qid == f"A3-{split.key}")
+    assert_transfers(plan)
+
+
+def test_complementary_refusals_split_independent_elements():
+    """SYNTHETIC: ни один станок не берёт всю группу, но каждый элемент можно обработать."""
+    kit = set_available(kit_of(), M01="no")
+    geometry = synthetic_geometry(kit)
+    hole = fid_of(geometry, "H01")
+    original = ops(route(kit, geometry))["OP40"].features
+    remaining = set(original) - {hole}
+    assert remaining
+    plan = route(kit, geometry, refusals=[
+        Infeasibility(op_code="OP40", machine_id="M02", reason_code="TEST", features=[hole]),
+        Infeasibility(op_code="OP40", machine_id="M03", reason_code="TEST", features=sorted(remaining)),
+    ])
+
+    groups = [op for op in plan.ops if op.op_code == "OP40"]
+    assert {op.machine_id: set(op.features) for op in groups} == {"M02": remaining, "M03": {hole}}
+    assert len({op.key for op in groups}) == len(groups) == 2
+    assert all(op.status == "conditional" and op.reason_code == "SPLIT_NORM_REVIEW" for op in groups)
+    assert any(q.qid == "A3-SPLIT_NORM_REVIEW" for q in plan.questions)
+    by_key = ops(plan)
+    assert by_key["OP50"].machine_id == by_key["OP60"].machine_id
     assert_transfers(plan)
 
 

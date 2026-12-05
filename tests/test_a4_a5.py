@@ -157,6 +157,14 @@ def test_reamed_hole_chain_np03(tmp_path, capsys):
     drilling = next(card for card in process["op_cards"] if card["seq"] < reaming["seq"]
                     and diameter in card["requirement_ids"])
     assert all(diameter not in t["requirement_refs"] for t in drilling["transitions"])
+    files = payload(run_dir, "05_docs.json")["files"]
+    sketch = next(item for item in files if item["kind"] == "КЭ")
+    pdf = run_dir / sketch["path"]
+    assert pdf.read_bytes().startswith(b"%PDF-") and sketch["card_id"] == reaming["card_id"]
+    operation_card = next(run_dir.joinpath("out").glob(f'{reaming["card_id"]}_*.docx'))
+    assert any(rel.target_ref == pdf.name for rel in Document(operation_card).part.rels.values()
+               if rel.is_external)
+    assert f'href="{pdf.name}"' in (pdf.parent / "Комплект_ТД.html").read_text(encoding="utf-8")
 
 
 def test_machine_removal_keeps_documents(tmp_path, capsys):

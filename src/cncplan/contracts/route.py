@@ -51,6 +51,11 @@ class RoutePlan(BaseModel):
     total_planned_minutes: float
     questions: list[Question] = Field(default_factory=list)
 
+    @property
+    def full_batch_minutes(self) -> float | None:
+        """Полная норма партии известна только для маршрута без блокировок."""
+        return None if any(op.status == "blocked" for op in self.ops) else self.total_planned_minutes
+
 
 class Infeasibility(BaseModel):
     """Отказ A4: пара «операция — станок» невыполнима целиком или для части элементов.
@@ -63,6 +68,7 @@ class Infeasibility(BaseModel):
     op_code: str
     machine_id: str
     reason_code: str
+    operation_key: str | None = None
     features: list[str] = Field(default_factory=list)
     text: str | None = None
     evidence: list[str | dict] = Field(default_factory=list)

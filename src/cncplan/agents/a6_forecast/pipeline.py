@@ -102,7 +102,7 @@ def levels_text(levels: dict) -> str:
 
 
 def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, split: str = DEFAULT_SPLIT,
-           new_readings: Path | None = None, calc_time: str | None = None) -> ForecastReport:
+           new_readings: Path | None = None, calc_time: datetime | str | None = None) -> ForecastReport:
     """Прогноз риска нового FAILURE в (as_of, as_of+24ч] для каждого станка из machines.
 
     Берутся только строки A08 с timestamp ≤ as_of и события A09 с started_at ≤ as_of (U09).
@@ -204,12 +204,11 @@ def run_a6(a08: Path, a09: Path, as_of: str | datetime, machines: list[str], *, 
     levels["summary"] = levels_text(levels)
 
     # ---- прогнозы ----
-    calc = calc_time or as_of_txt
     horizon_end = fmt_ts(as_of_s + H)
     trained = {p.machine for p in lab}
     forecasts, questions = [], []
     for m in machines:
-        forecast, q = _forecast_machine(m, series.get(m), events, as_of_s, calc, horizon_end, series_ids, names,
+        forecast, q = _forecast_machine(m, series.get(m), events, as_of_s, calc_time, horizon_end, series_ids, names,
                                         ipipe, levels.get("inference_model"), trained, problem)
         forecasts.append(forecast)
         if q:
@@ -261,7 +260,7 @@ def _assumptions(dtype: str | None, levels: dict, problem: str | None) -> list[s
         "Если operating_hours_h уменьшается (например, на стыке истории и новых показаний), это фиксируется как "
         "разрыв ряда наработки: приращение через стык считается пропуском, остальные признаки не меняются; "
         "абсолютная наработка в признаки не входит.",
-        "calc_time по умолчанию равно as_of (детерминизм); ended_at после as_of скрывается.",
+        "Время расчёта передаёт вызывающая команда. Момент отсечки as_of задаёт Задание или CLI.",
         "Топ-факторы — вклады coef×z в логит LR, а не физическая причина отказа.",
         "Сеть и LLM в расчёте риска не участвуют.",
     ]
@@ -276,9 +275,10 @@ def _active_failure_id(events: list[Event], m: str, t: int) -> str | None:
     return None
 
 
-def _forecast_machine(m: str, s: Series | None, events: list[Event], as_of_s: int, calc: str, horizon_end: str,
-                      series_ids: list[str], names: list[str], pipe, levels: dict | None, trained: set[str],
-                      problem: str | None) -> tuple[MachineForecast, Question | None]:
+def _forecast_machine(
+    m: str, s: Series | None, events: list[Event], as_of_s: int, calc: datetime | str | None, horizon_end: str,
+    series_ids: list[str], names: list[str], pipe, levels: dict | None, trained: set[str], problem: str | None,
+) -> tuple[MachineForecast, Question | None]:
     """Прогноз одного станка и вопрос технологу, если риск не рассчитан или есть оговорка."""
     as_of = fmt_ts(as_of_s)
     base = dict(machine_id=m, calc_time=calc, as_of=as_of, horizon_h=HORIZON_H, horizon_end=horizon_end)

@@ -121,13 +121,19 @@ def instrument_check(shop: Shop, info: Instrument, row: dict[str, str], lower, u
         if dia is not None and dia < info.min_hole:
             fits = False
             notes.append(f"Ø{fmt(dia)} меньше {fmt(info.min_hole)} мм для щупа")
-    if info.resolution and lower is not None and upper is not None:
+    if lower is not None and upper is not None and info.resolution:
         ratio = (upper - lower) / info.resolution
         notes.append(f"допуск/шаг = {fmt(round(ratio, 1))}")
         if ratio < INSTRUMENT_RATIO_MIN:
             fits = False
             notes.append(f"меньше {fmt(INSTRUMENT_RATIO_MIN)} (допущение)")
-    return (fits if notes else None), "; ".join(notes)
+    if fits and (
+        not bounds or (info.lo is None and info.volume is None)
+        or (lower is not None and upper is not None and not info.resolution)
+    ):
+        notes.append("в справочнике недостаточно характеристик для подтверждения измеримости")
+        return None, "; ".join(notes)
+    return fits, "; ".join(notes)
 
 
 def build_lines(shop: Shop, inspection_seq: str | None = None) -> tuple[list[InspectionLine], list[Question]]:
@@ -158,10 +164,11 @@ def build_lines(shop: Shop, inspection_seq: str | None = None) -> tuple[list[Ins
             verb = "Визуальный контроль" if info.visual else ("Измерение" if numeric else "Проверка базы")
             method = f"{verb}: {info.text}, {iid}"
             fits, note = instrument_check(shop, info, row, lower, upper) if numeric else (None, "")
-            if fits is False:
+            if numeric and fits is not True:
+                state = "пригодность не подтверждена" if fits is None else "средство может не подходить"
                 questions.append(Question(
                     qid=f"A4-SI-{rq}", origin_agent="A4", severity="warn",
-                    text=f"{rq}: средство {iid} может не подходить ({note}).",
+                    text=f"{rq}: {iid}: {state} ({note}).",
                     what_to_clarify="Подтвердить СИ или назначить другое", affected_ops=affected,
                     default_assumed=f"оставлено {iid} по A02",
                 ))
@@ -170,6 +177,13 @@ def build_lines(shop: Shop, inspection_seq: str | None = None) -> tuple[list[Ins
                 qid=f"A4-VAL-{rq}", origin_agent="A4", severity="warn",
                 text=f"{rq}: нечисловое значение «{row.get('nominal_or_limit')}» в параметре {row.get('parameter')}.",
                 what_to_clarify="Критерий годности", affected_ops=affected,
+            ))
+        if numeric and lower is None and upper is None:
+            questions.append(Question(
+                qid=f"A4-TOL-{rq}", origin_agent="A4", severity="warn",
+                text=f"{rq}: у числового параметра {row.get('parameter')} нет предела годности в A02.",
+                what_to_clarify="Подтвердить критерий годности или указать, что размер справочный.",
+                affected_ops=affected,
             ))
         result = "Подлежит измерению" if numeric else ("Подлежит проверке (база измерений)" if is_base else "Подлежит проверке")
         lines.append(InspectionLine(

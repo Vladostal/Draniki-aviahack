@@ -148,7 +148,7 @@ def np03(np03_env):
 def test_future_rows_do_not_change_forecast(tmp_path, np03):
     """Строки после as_of не влияют ни на прогноз, ни на модель, ни на метрики."""
     p8, p9 = _copy_with_future_scrambled(tmp_path)
-    rep = run_a6(p8, p9, AS_OF, MACHINES)
+    rep = run_a6(p8, p9, AS_OF, MACHINES, calc_time=np03.forecasts[0].calc_time)
     assert [f.model_dump() for f in rep.forecasts] == [f.model_dump() for f in np03.forecasts]
     assert rep.model.model_hash == np03.model.model_hash
     assert rep.metrics["pr_auc"] == np03.metrics["pr_auc"]
@@ -186,7 +186,7 @@ def test_np03_forecasts_for_kit_machines(np03):
     """Прогноз есть для каждого станка комплекта, время — из Задания."""
     assert [f.machine_id for f in np03.forecasts] == MACHINES == KIT3.machine_tool_ids()
     for f in np03.forecasts:
-        assert f.as_of == KIT3.order.as_of and f.calc_time and f.horizon_h == 24
+        assert f.as_of == KIT3.order.as_of and f.calc_time and f.calc_time != f.as_of and f.horizon_h == 24
         assert f.horizon_end.isoformat() == "2026-11-29T09:00:00+03:00"
         assert f.status == "ok" and 0 <= f.risk <= 1 and f.level in ("low", "medium", "high")
         assert len(f.top_factors) == 3
@@ -247,7 +247,7 @@ def test_data_type_from_columns(np03, tmp_path):
 
 def test_deterministic(np03):
     """Два запуска дают побайтно одинаковый отчёт."""
-    again = run_a6(A08, A09, KIT3.order.as_of, MACHINES)
+    again = run_a6(A08, A09, KIT3.order.as_of, MACHINES, calc_time=np03.forecasts[0].calc_time)
     assert again.inputs["result_id"] == np03.inputs["result_id"]
     assert again.inference_model.model_hash == np03.inference_model.model_hash
     assert again.model_dump_json() == np03.model_dump_json()

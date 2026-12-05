@@ -131,6 +131,8 @@ def test_rerun_machine_unavailable(base, tmp_path):
       "--set", "A05_01.M03.available=no"], "blocked", "blocked", "blocked_operations"),
     (["--set", "A06_01.INS-04.description=Нутромер 10.01…12 мм, шаг 0.001 мм"],
      "complete", "review_required", "technologist_review"),
+    (["--set", "A06_01.INS-04.description=SYNTHETIC без диапазона и шага"],
+     "complete", "review_required", "technologist_review"),
 ])
 def test_require_ready_uses_post_document_assessment(base, tmp_path, changes, status, code, reason):
     """Строгий CLI сохраняет пакет и причины для условного или заблокированного расчёта."""
@@ -143,7 +145,13 @@ def test_require_ready_uses_post_document_assessment(base, tmp_path, changes, st
         assert "A4-SI-RQ-25" in findings[reason]
     run_dir = Path(result["run_dir"])
     assert (run_dir / "out" / "МК.docx").is_file()
-    assert read_json(run_dir / "diff.json")["readiness"] == {"before": "ready", "after": code}
+    diff = read_json(run_dir / "diff.json")
+    assert diff["readiness"] == {"before": "ready", "after": code}
+    if status == "blocked":
+        assert diff["total_minutes"]["after"] is None and diff["partial_minutes"]["after"] > 0
+        assert "Время на готовую партию" in " ".join(
+            paragraph.text for paragraph in Document(run_dir / "out" / "МК.docx").paragraphs
+        )
 
 
 def test_invalid_artifact_overrides_complete_status(monkeypatch, tmp_path):
@@ -619,3 +627,47 @@ def test_relative_telemetry_path_saved_absolute(base, tmp_path, monkeypatch):
     change = next(item for item in result if item["table"] != "order")
     assert Path(change["value"]).is_absolute()
     assert Path(change["value"]) == (tmp_path / "chg" / "tele.csv").resolve()
+
+
+def test_telemetry_replay_preserves_input_bytes(base, tmp_path):
+    """SYNTHETIC: изменение внешнего файла после rerun не меняет исторический снимок следующего запуска."""
+    telemetry = tmp_path / "SYNTHETIC_A08.csv"
+    original = load_kit(KIT).path("A08").read_bytes()
+    telemetry.write_bytes(original)
+    first, _, _ = rerun(base, tmp_path, "--telemetry", telemetry)
+    manifest = read_json(first / "manifest.json")
+    assert (first / manifest["telemetry_snapshot"]).read_bytes() == original
+    telemetry.write_text("SYNTHETIC invalid after capture", encoding="utf-8")
+    followup, _, _ = rerun(first, tmp_path, "--set", "A05_01.M02.available=no")
+    updated = read_json(followup / "manifest.json")
+    assert updated["input_hashes"]["telemetry"] == manifest["input_hashes"]["telemetry"]
+    assert (followup / updated["telemetry_snapshot"]).read_bytes() == original
+    assert "cache_hit" in kinds(followup, "A6")
+
+
+def test_changed_cached_result_is_recomputed(base, tmp_path):
+    """Изменённый JSON A2 повторно вычисляется при совпавших входах."""
+    copy = tmp_path / "base_copy"
+    shutil.copytree(base, copy)
+    path = copy / "02_geometry.json"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    updated, _, _ = rerun(copy, tmp_path, "--set", "A05_01.M02.available=no")
+    assert "recomputed" in kinds(updated, "A2")
+    assert "cache_hit" in kinds(updated, "A6")
+
+
+def test_rerun_uses_relocated_input_snapshots(base, tmp_path):
+    """Манифест и снимки запускаются после переноса без доступа к исходной папке."""
+    copy = tmp_path / "moved_run"
+    shutil.copytree(base, copy)
+    path = copy / "manifest.json"
+    manifest = read_json(path)
+    for ref in manifest["source_inputs"].values():
+        ref["file"] = str(tmp_path / "originals_not_available" / Path(ref["file"]).name)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    updated, result, _ = rerun(copy, tmp_path, "--set", "A05_01.M02.available=no")
+    assert result["readiness"]["status"] == "ready"
+    assert {"cache_hit"} <= kinds(updated, "A2") & kinds(updated, "A6")
+    for name in ("02_geometry.json", "06_forecast.json"):
+        assert all(Path(ref["file"]).is_relative_to(updated / "inputs")
+                   for ref in read_json(updated / name)["sources"])
