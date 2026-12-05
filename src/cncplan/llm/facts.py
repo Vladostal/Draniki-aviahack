@@ -65,3 +65,21 @@ def forecast_facts(report: ForecastReport) -> dict:
         }
         for forecast in report.forecasts
     ]}
+
+
+def local_forecast_explanation(report: ForecastReport) -> str:
+    """Формирует строку на станок по готовому прогнозу, если ответ Claude отклонён."""
+    levels = {"low": "низкий", "medium": "средний", "high": "высокий", "unknown": "не определён"}
+    lines = []
+    for forecast in report.forecasts:
+        if forecast.risk is None:
+            lines.append(f"{forecast.machine_id} — оценка риска недоступна.")
+            continue
+        level = levels.get(forecast.level or "unknown", levels["unknown"])
+        risk = format_risk(forecast.risk)
+        factors = ", ".join(f"{item.label_ru} ({item.value:g})" for item in forecast.top_factors)
+        line = f"{forecast.machine_id} — риск отказа на {forecast.horizon_h} ч: {risk}, уровень {level}."
+        if factors:
+            line += f" Ключевые показатели — {factors}."
+        lines.append(line)
+    return "\n".join(lines) or "Прогноз не содержит оценок по станкам."

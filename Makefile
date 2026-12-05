@@ -32,12 +32,12 @@ help:
 	@printf '%s\n' \
 	  'make bench             — синтетические маршруты и A6 офлайн' \
 	  'make bench-full        — детали организаторов, синтетические маршруты и A6 офлайн' \
-	  'make bench-full-paid   — полный набор с Claude, до 52 запросов при одном повторе' \
+	  'make bench-full-paid   — полный набор с Claude' \
 	  'make bench-route       — только маршруты офлайн' \
 	  'make bench-a6          — только малый и большой наборы A6 офлайн' \
-	  'make bench-paid        — все бенчмарки с Claude, до 28 запросов по умолчанию' \
-	  'make bench-route-paid  — только маршруты с Claude, до 24 запросов по умолчанию' \
-	  'make bench-a6-paid     — только A6 с Claude, до 2 запросов на набор по умолчанию'
+	  'make bench-paid        — синтетические маршруты и A6 с Claude' \
+	  'make bench-route-paid  — только синтетические маршруты с Claude' \
+	  'make bench-a6-paid     — только малый и большой наборы A6 с Claude'
 
 bench bench-paid bench-route bench-route-paid $(full_targets): run_route = yes
 bench bench-paid bench-a6 bench-a6-paid $(full_targets): run_a6 = yes

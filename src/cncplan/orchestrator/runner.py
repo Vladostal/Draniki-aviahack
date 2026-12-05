@@ -22,7 +22,7 @@ from cncplan.contracts.norms import NormsReport
 from cncplan.contracts.route import DocsReport, Infeasibility, ProcessPlan, RoutePlan
 from cncplan.io.change_applier import AppliedChange
 from cncplan.io.kit_loader import Kit, build_kit, participant_path, source_ref
-from cncplan.llm.facts import forecast_facts, norms_facts, route_facts
+from cncplan.llm.facts import forecast_facts, local_forecast_explanation, norms_facts, route_facts
 from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, explanation_prompt, read_llm_environment
 
 from .checks import (
@@ -544,12 +544,14 @@ def execute(
                 record_explanation("A1", *a1_text.result())
                 record_explanation("A3", *a3_text.result())
         if llm.forecast_enabled:
-            forecast_text = get_explanation(
+            note, reused, duration_ms, api_ms = get_explanation(
                 "A6", "Кратко опиши готовые оценки риска и ключевые факторы. Если оценки нет, укажи статус. "
                 "Не называй причины отказа и не рекомендуй выбор станка.",
                 forecast_facts(forecast), "anthropic", reuse=not refresh_forecast_explanation,
             )
-            record_explanation("A6", *forecast_text)
+            if note is not None and note.status == "fallback":
+                note = note.model_copy(update={"text": local_forecast_explanation(forecast)})
+            record_explanation("A6", note, reused, duration_ms, api_ms)
         if any(status != "missing_api_key" for status in manifest.llm_status.values()):
             timing.mark("explanations_finished")
 
