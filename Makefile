@@ -2,6 +2,7 @@
 
 UV ?= uv
 BENCH_REPEAT ?= 1
+GEOMETRY_REPEAT ?= 7
 BENCH_OUT_ROOT ?= runs
 BENCH_PARTS ?= SYN-01 SYN-02 SYN-03 SYN-04
 ROUTE_MAX_API_CALLS ?=
@@ -23,7 +24,7 @@ a6_targets := bench-a6 bench-full
 participant_kits = $(foreach team,1 2 3 4,--kit "$(KITS_ROOT)/Команда_$(team)")
 synthetic_kits = $(foreach part,$(BENCH_PARTS),--kit "$$route_data/$(part)")
 
-.PHONY: help $(sort $(route_targets) $(a6_targets))
+.PHONY: help $(sort $(route_targets) $(a6_targets)) bench-geometry
 
 help:
 	@printf '%s\n' \
@@ -31,15 +32,16 @@ help:
 	  'make bench-route  — то же, что make bench' \
 	  'make bench-full   — восемь маршрутов и два набора телеметрии A6 с Qwen' \
 	  'make bench-a6     — малый и большой наборы телеметрии A6 с Qwen' \
-	  'make bench-replan — сравнить лимиты цикла A3 и A4 офлайн'
+	  'make bench-replan — сравнить лимиты цикла A3 и A4 офлайн' \
+	  'make bench-geometry — замерить время на разной геометрии и сохранить отчёт с PNG'
 
 $(route_targets): run_route = yes
 $(a6_targets): run_a6 = yes
 
-$(sort $(route_targets) $(a6_targets)):
+$(sort $(route_targets) $(a6_targets)) bench-geometry:
 	@set -eu; \
 	if command -v "$(UV)" >/dev/null 2>&1; then \
-	  run_python() { "$(UV)" run --locked python "$$@"; }; \
+	  run_python() { "$(UV)" run --locked $(if $(filter bench-geometry,$@),--group benchmark) python "$$@"; }; \
 	else \
 	  export PYTHONPATH="$(CURDIR)/src$${PYTHONPATH:+:$$PYTHONPATH}"; \
 	  python=''; \
@@ -58,6 +60,10 @@ $(sort $(route_targets) $(a6_targets)):
 	mkdir -p "$(BENCH_OUT_ROOT)"; \
 	out=$$(mktemp -d "$(BENCH_OUT_ROOT)/make-benchmark-XXXXXX"); \
 	printf 'Папка отчётов — %s\n' "$$out"; \
+	if [ "$@" = bench-geometry ]; then \
+	  run_python scripts/benchmark_geometry.py --kit "$(KIT)" --repeat "$(GEOMETRY_REPEAT)" --out "$$out"; \
+	  exit 0; \
+	fi; \
 	finish() { \
 	  status=$$?; trap - EXIT; \
 	  run_python scripts/benchmark_summary.py "$$out" --exit-code "$$status" --latest || { \

@@ -11,7 +11,7 @@ from docx import Document
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopAbs import TopAbs_EDGE
@@ -32,6 +32,9 @@ class Part:
     pocket: tuple[int, int, int, int, int, int] | None = None
     step: tuple[int, int] | None = None
     expected_status: str = "complete"
+    # Цековка снизу: X, Y, диаметр, глубина. Полость сверху: X, Y, радиусы дна и входа, глубина.
+    counterbore: tuple[int, int, float, int] | None = None
+    conical_recess: tuple[int, int, float, float, int] | None = None
 
 
 PARTS = {
@@ -130,6 +133,25 @@ def generate_part(folder: Path, part_id: str, part: Part, columns: list[str], ma
                 locator="По всей длине Y на верхней стороне у торца Xmax")
         elements["S01"] = {"kind": "step", "access_dirs": ["+Z"], "dims": {"width": step_width, "depth": depth}}
         expected_ops.add("OP25")
+
+    if part.counterbore:
+        x, y, diameter, depth = part.counterbore
+        axis = gp_Ax2(gp_Pnt(x, y, -1), gp_Dir(0, 0, 1))
+        shape = subtract(shape, BRepPrimAPI_MakeCylinder(axis, diameter / 2, depth + 1).Shape())
+        position = {"x_mm": str(x), "y_mm": str(y)}
+        add("C01", "Цилиндрическая ступень", "Диаметр", diameter, z_mm="0",
+            locator="Цековка со стороны A", **position)
+        add("C01", "Цилиндрическая ступень", "Глубина_от_A", depth, z_mm=str(depth), **position)
+        elements["C01"] = {"kind": "counterbore", "access_dirs": ["-Z"],
+                           "dims": {"dia": diameter, "depth": depth}, "position": {"x": x, "y": y}}
+        expected_ops.add("OP70")
+
+    if part.conical_recess:
+        x, y, bottom_radius, mouth_radius, depth = part.conical_recess
+        axis = gp_Ax2(gp_Pnt(x, y, height - depth), gp_Dir(0, 0, 1))
+        tool_radius = mouth_radius + (mouth_radius - bottom_radius) / depth
+        shape = subtract(shape, BRepPrimAPI_MakeCone(axis, bottom_radius, tool_radius, depth + 1).Shape())
+        add("KON01", "Коническая полость", "Глубина_от_верха", depth, x_mm=str(x), y_mm=str(y), z_mm=str(height))
 
     writer = STEPControl_Writer()
     step_path = folder / f"{part_id}.step"
