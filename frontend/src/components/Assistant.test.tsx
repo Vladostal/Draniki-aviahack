@@ -1,11 +1,13 @@
 // Помощник: открывается кнопкой, отправляет вопрос с историей по текущему прогону, показывает ответ,
-// файлы и «Откуда данные»; заблокированный проверкой ответ выделен.
+// файлы и «Откуда данные»; заблокированный проверкой ответ выделен. Чаты сохраняются: «Новый чат» оставляет
+// прежний в «Истории», его можно открыть и продолжить по его прогону.
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../api';
 import rerunSample from '../mock/mock-rerun.json';
 import type { AssistantReply, RunSummary } from '../types';
+import { CHATS_KEY } from '../chats';
 import { Assistant, PANEL_W, SUGGESTIONS, answerLines } from './Assistant';
 
 const run = rerunSample as unknown as RunSummary;
@@ -16,8 +18,17 @@ const reply: AssistantReply = {
   mode: 'offline', blocked: false, unverified: [],
 };
 
+/** Вопрос через поле ввода. */
+function askText(text: string) {
+  fireEvent.change(screen.getByTestId('assistant-input'), { target: { value: text } });
+  fireEvent.click(screen.getByTestId('assistant-send'));
+}
+
 describe('Assistant', () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    localStorage.removeItem(CHATS_KEY);
+  });
 
   it('вопрос из примеров: ответ, файл и запросы, по текущему прогону', async () => {
     const ask = vi.fn().mockResolvedValue(reply);
@@ -94,6 +105,76 @@ describe('Assistant', () => {
     expect(localStorage.getItem('cncplan-assistant-width')).toBe(String(PANEL_W.initial + PANEL_W.step));
     fireEvent.keyDown(grip, { key: 'Home' });
     expect(grip.getAttribute('aria-valuenow')).toBe(String(PANEL_W.initial));
+  });
+
+  it('новый чат: прежний остаётся в истории, открывается и продолжается со своей историей', async () => {
+    const ask = vi.fn().mockResolvedValue(reply);
+    render(<Assistant api={{ ask } as unknown as Api} run={run} />);
+    fireEvent.click(screen.getByTestId('assistant-open'));
+    askText('Первый вопрос');
+    await waitFor(() => expect(screen.getAllByTestId('assistant-assistant')).toHaveLength(1));
+
+    fireEvent.click(screen.getByTestId('assistant-new'));
+    expect(screen.queryByTestId('assistant-user')).toBeNull();
+    expect(screen.getByText(SUGGESTIONS[0])).toBeTruthy();
+    askText('Второй вопрос');
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(ask.mock.calls[1][1]).toEqual([{ role: 'user', content: 'Второй вопрос' }]);
+    await waitFor(() => expect(screen.getAllByTestId('assistant-assistant')).toHaveLength(1));
+
+    fireEvent.click(screen.getByTestId('assistant-history-open'));
+    const titles = [...screen.getByTestId('assistant-history').querySelectorAll('.as-chat-t')].map((n) => n.textContent);
+    expect(titles).toEqual(['Второй вопрос', 'Первый вопрос']);
+    fireEvent.click(screen.getByText('Первый вопрос'));
+    expect(screen.getByTestId('assistant-user').textContent).toBe('Первый вопрос');
+    expect(screen.getByTestId('assistant-assistant').textContent).toContain('файл ниже');
+
+    askText('Третий вопрос');
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(3));
+    expect(ask.mock.calls[2][1].map((m: { content: string }) => m.content)).toEqual(
+      ['Первый вопрос', reply.answer, 'Третий вопрос'],
+    );
+  });
+
+  it('история сохраняется в браузере и переживает перезагрузку; чат можно удалить', async () => {
+    const ask = vi.fn().mockResolvedValue(reply);
+    render(<Assistant api={{ ask } as unknown as Api} run={run} />);
+    fireEvent.click(screen.getByTestId('assistant-open'));
+    askText('Сохрани меня');
+    await waitFor(() => expect(screen.getByTestId('assistant-assistant')).toBeTruthy());
+    cleanup();
+
+    render(<Assistant api={{ ask } as unknown as Api} run={run} />);
+    fireEvent.click(screen.getByTestId('assistant-open'));
+    fireEvent.click(screen.getByTestId('assistant-history-open'));
+    expect(screen.getByText('Сохрани меня')).toBeTruthy();
+    askText('Вопрос из истории');
+    await waitFor(() => expect(screen.queryByTestId('assistant-history')).toBeNull());
+    expect(screen.getByTestId('assistant-user').textContent).toBe('Вопрос из истории');
+    await waitFor(() => expect(screen.getByTestId('assistant-assistant')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('assistant-history-open'));
+    fireEvent.click(screen.getByLabelText('Удалить чат «Сохрани меня»'));
+    expect(screen.queryByText('Сохрани меня')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(CHATS_KEY) ?? '[]').map((c: { title: string }) => c.title)).toEqual(['Вопрос из истории']);
+  });
+
+  it('смена прогона начинает новый чат; старый чат продолжается по своему прогону', async () => {
+    const ask = vi.fn().mockResolvedValue(reply);
+    const other = { ...run, id: '20261205T120000-0000abcd' } as RunSummary;
+    const { rerender } = render(<Assistant api={{ ask } as unknown as Api} run={run} />);
+    fireEvent.click(screen.getByTestId('assistant-open'));
+    askText('Про первый прогон');
+    await waitFor(() => expect(screen.getByTestId('assistant-assistant')).toBeTruthy());
+
+    rerender(<Assistant api={{ ask } as unknown as Api} run={other} />);
+    expect(screen.queryByTestId('assistant-user')).toBeNull();
+    fireEvent.click(screen.getByTestId('assistant-history-open'));
+    expect(screen.getByTestId('assistant-history').textContent).toContain('другой прогон');
+    fireEvent.click(screen.getByText('Про первый прогон'));
+    expect(screen.getByTestId('assistant-other-run').textContent).toContain('Чат по другому прогону');
+    askText('Ещё вопрос');
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(ask.mock.calls[1][0]).toBe(run.id);
   });
 
   it('без прогона спрашивать нельзя', () => {

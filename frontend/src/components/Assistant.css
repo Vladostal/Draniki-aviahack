@@ -67,6 +67,22 @@
 .as-suggest:hover { background: var(--color-accent-100); }
 .as-suggest:hover .ico { translate: 3px 0; }
 
+/* Чат по другому прогону: обычный текст над диалогом, не мелкая подпись */
+.as-other { margin: 0; font-size: var(--t-note); line-height: 1.4; color: var(--color-neutral-800); }
+
+/* ---------- История чатов: строки на подложке, как примеры вопросов; открытый чат — акцентом ---------- */
+.as-chats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.as-chats li { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-md); background: var(--color-surface); }
+.as-chats li.on { background: var(--color-accent-100); }
+.as-chat {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 14px 4px 14px 16px;
+  border: 0; background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer;
+}
+.as-chat-t { font-size: var(--t-note); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.as-chat-m { font-size: var(--t-note); line-height: 1.3; color: var(--color-neutral-800); }
+.as-chats li:hover { background: var(--color-accent-100); }
+.as-chats .as-icon { flex: none; margin-right: 6px; }
+
 .as-turn { max-width: 100%; animation: as-rise 0.3s var(--ease-out) backwards; }
 .as-turn.as-user {
   align-self: flex-end; max-width: 82%; padding: 12px 16px; border-radius: 20px 20px 6px 20px;

@@ -1,7 +1,8 @@
 // Помощник технолога: кнопка в правом нижнем углу и боковая панель с диалогом по текущему прогону.
 // Помощник отвечает только по данным прогона (запросы к его базе на сервере, cncplan/assistant); под каждым
 // ответом — «Откуда данные»: запросы и полученные строки. Документы в другом формате приходят файлами.
-// Диалог свой у каждого прогона: при смене прогона начинается заново.
+// Чаты сохраняются в браузере (chats.ts): «Новый чат» начинает пустой, прежний остаётся в «Истории», его можно
+// открыть и продолжить — вопросы идут по прогону этого чата. Смена прогона начинает новый чат.
 // Ширину панели оператор тянет за левый край (мышью или стрелками с клавиатуры), она запоминается в браузере.
 // На телефоне панель — лист снизу во всю ширину.
 
@@ -13,21 +14,16 @@ import type { Api } from '../api';
 import { prefersReducedMotion } from '../agentflow';
 import { ruText } from '../format';
 import { Icon } from '../icons';
-import type { AssistantMessage, AssistantReply, RunSummary } from '../types';
+import {
+  chatWhen, loadChats, newChatId, removeChat, runTime, saveChats, upsertChat, type Chat, type Turn,
+} from '../chats';
+import type { AssistantMessage, RunSummary } from '../types';
 import './Assistant.css';
 
 export interface AssistantProps {
   api: Api;
   /** Показанный прогон; без него помощнику не по чему отвечать. */
   run: RunSummary | null;
-}
-
-/** Реплика в панели: вопрос оператора или ответ помощника с запросами и файлами. */
-interface Turn {
-  role: 'user' | 'assistant';
-  text: string;
-  reply?: AssistantReply;
-  error?: boolean;
 }
 
 /** Примеры вопросов в пустом диалоге: щелчок отправляет вопрос. */
@@ -126,7 +122,12 @@ function BotText({ text, animate }: { text: string; animate: boolean }) {
 
 export function Assistant({ api, run }: AssistantProps) {
   const [open, setOpen] = useState(false);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [chats, setChats] = useState<Chat[]>(() => loadChats());
+  /** Открытый чат; null — новый, ещё без вопросов. */
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [view, setView] = useState<'chat' | 'history'>('chat');
+  /** Ответ, который только что пришёл, — «чат:номер реплики»: он появляется по словам, открытые из истории — сразу. */
+  const [fresh, setFresh] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [width, setWidth] = useState(savedWidth);
@@ -134,9 +135,14 @@ export function Assistant({ api, run }: AssistantProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const runId = run?.id ?? '';
+  const current = chats.find((c) => c.id === chatId) ?? null;
+  const turns = current?.turns ?? [];
+  /** Прогон, по которому идут вопросы: у открытого чата — его собственный. */
+  const chatRun = current?.runId ?? runId;
 
-  // Новый прогон — новый диалог: ответы прошлого прогона к нему не относятся
-  useEffect(() => { setTurns([]); }, [runId]);
+  // Новый прогон — новый чат; прежние остаются в истории
+  useEffect(() => { setChatId(null); setView('chat'); setFresh(null); }, [runId]);
+  useEffect(() => { saveChats(chats); }, [chats]);
   // Новая реплика — видна внизу списка (и пока ответ появляется по словам)
   useEffect(() => {
     const list = listRef.current;
@@ -146,7 +152,7 @@ export function Assistant({ api, run }: AssistantProps) {
     const inner = list.lastElementChild;
     if (inner) grow.observe(inner);
     return () => grow.disconnect();
-  }, [turns, busy]);
+  }, [turns, busy, view]);
   // Поле ввода растёт по тексту до INPUT_MAX
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -188,25 +194,45 @@ export function Assistant({ api, run }: AssistantProps) {
     if (e.key === 'Home') { e.preventDefault(); saveWidth(PANEL_W.initial); }
   };
 
+  /** Дописывает реплику в чат id (новый чат создаётся с первым вопросом) и поднимает его наверх истории. */
+  const append = (id: string, meta: Pick<Chat, 'runId' | 'part'>, turn: Turn) => setChats((list) => {
+    const old = list.find((c) => c.id === id);
+    const base: Chat = old ?? { id, ...meta, title: '', updated: 0, turns: [] };
+    return upsertChat(list, { ...base, turns: [...base.turns, turn], updated: Date.now() });
+  });
+
   const send = async (text: string) => {
     const question = text.trim();
-    if (!question || busy || !runId) return;
+    if (!question || busy || !chatRun) return;
+    const id = chatId ?? newChatId();
+    const meta = current ? { runId: current.runId, part: current.part } : { runId, part: run?.part ?? null };
     const history: AssistantMessage[] = [
       ...turns.filter((t) => !t.error).map((t) => ({ role: t.role, content: t.text })),
       { role: 'user', content: question },
     ];
-    setTurns((current) => [...current, { role: 'user', text: question }]);
+    const answerAt = turns.length + 1;
+    setChatId(id);
+    setView('chat');
+    append(id, meta, { role: 'user', text: question });
     setDraft('');
     setBusy(true);
     try {
-      const reply = await api.ask(runId, history);
-      setTurns((current) => [...current, { role: 'assistant', text: reply.answer, reply }]);
+      const reply = await api.ask(meta.runId, history);
+      append(id, meta, { role: 'assistant', text: reply.answer, reply });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      setTurns((current) => [...current, { role: 'assistant', text: `Помощник не ответил: ${message}`, error: true }]);
+      append(id, meta, { role: 'assistant', text: `Помощник не ответил: ${message}`, error: true });
     } finally {
+      setFresh(`${id}:${answerAt}`);
       setBusy(false);
     }
+  };
+
+  const startChat = () => { setChatId(null); setView('chat'); setFresh(null); inputRef.current?.focus(); };
+  const openChat = (id: string) => { setChatId(id); setView('chat'); setFresh(null); };
+  const dropChat = (id: string) => {
+    setChats((list) => removeChat(list, id));
+    if (id === chatId) setChatId(null);
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -241,10 +267,17 @@ export function Assistant({ api, run }: AssistantProps) {
         onPointerDown={onGripDown} onKeyDown={onGripKey} onDoubleClick={() => saveWidth(PANEL_W.initial)}
       />
       <div className="as-head">
-        <h2>Помощник</h2>
-        {turns.length > 0 && (
-          <button type="button" className="as-icon" aria-label="Новый диалог" title="Новый диалог" disabled={busy}
-            onClick={() => { setTurns([]); inputRef.current?.focus(); }}>
+        <h2>{view === 'history' ? 'История' : 'Помощник'}</h2>
+        {chats.length > 0 && (
+          <button type="button" className="as-icon" aria-label="История чатов" title="История чатов" disabled={busy}
+            aria-pressed={view === 'history'} data-testid="assistant-history-open"
+            onClick={() => setView(view === 'history' ? 'chat' : 'history')}>
+            <Icon name="history" />
+          </button>
+        )}
+        {(turns.length > 0 || view === 'history') && (
+          <button type="button" className="as-icon" aria-label="Новый чат" title="Новый чат" disabled={busy}
+            data-testid="assistant-new" onClick={startChat}>
             <Icon name="fresh" />
           </button>
         )}
@@ -254,75 +287,103 @@ export function Assistant({ api, run }: AssistantProps) {
       </div>
 
       <div className="as-list" ref={listRef}>
-        <div className="as-flow">
-          {!runId && <p className="as-hello">Сначала рассчитайте деталь: помощник отвечает по данным прогона.</p>}
-          {runId && turns.length === 0 && (
-            <div className="as-empty">
-              <p className="as-hello">Спросите про этот техпроцесс</p>
-              <div className="as-suggests">
-                {SUGGESTIONS.map((s, i) => (
-                  <button type="button" key={s} className="as-suggest" style={{ '--i': i } as CSSProperties}
-                    onClick={() => { void send(s); }}>
-                    <span>{s}</span><Icon name="arrow" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {turns.map((t, i) => (
-            // Класс реплики — as-user / as-bot: голое «assistant» совпало бы с классом самой панели (.assistant, position: fixed)
-            <div key={i} className={`as-turn ${t.role === 'user' ? 'as-user' : 'as-bot'}${t.error || t.reply?.blocked ? ' bad' : ''}`}
-              data-testid={`assistant-${t.role}`}>
-              {t.role === 'user' ? <p className="as-text">{t.text}</p> : <BotText text={t.text} animate={i === lastBot} />}
-              {t.reply && t.reply.files.length > 0 && (
-                <div className="as-files">
-                  {t.reply.files.map((f) => (
-                    <a key={f.url} className="as-file" href={f.url} download={f.name}><Icon name="file" />{f.name}</a>
+        {view === 'history' ? (
+          <ul className="as-chats" data-testid="assistant-history">
+            {chats.map((c) => (
+              <li key={c.id} className={c.id === chatId ? 'on' : undefined}>
+                <button type="button" className="as-chat" onClick={() => openChat(c.id)}>
+                  <span className="as-chat-t">{c.title}</span>
+                  <span className="as-chat-m">
+                    {c.part ?? 'Деталь'}, {c.runId === runId ? 'этот прогон' : 'другой прогон'}, {chatWhen(c.updated)}
+                  </span>
+                </button>
+                <button type="button" className="as-icon" aria-label={`Удалить чат «${c.title}»`} title="Удалить чат"
+                  onClick={() => dropChat(c.id)}>
+                  <Icon name="close" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="as-flow">
+            {!chatRun && <p className="as-hello">Сначала рассчитайте деталь: помощник отвечает по данным прогона.</p>}
+            {current && current.runId !== runId && (
+              <p className="as-other" data-testid="assistant-other-run">
+                Чат по другому прогону {current.part ?? ''}
+                {runTime(current.runId) !== null ? ` (${chatWhen(runTime(current.runId) as number)})` : ''}: вопросы идут по нему.
+              </p>
+            )}
+            {runId && !current && turns.length === 0 && (
+              <div className="as-empty">
+                <p className="as-hello">Спросите про этот техпроцесс</p>
+                <div className="as-suggests">
+                  {SUGGESTIONS.map((s, i) => (
+                    <button type="button" key={s} className="as-suggest" style={{ '--i': i } as CSSProperties}
+                      onClick={() => { void send(s); }}>
+                      <span>{s}</span><Icon name="arrow" />
+                    </button>
                   ))}
                 </div>
-              )}
-              {t.reply && t.reply.queries.length > 0 && (
-                <details className="as-src">
-                  <summary>Откуда данные</summary>
-                  {t.reply.queries.map((q, j) => (
-                    <div key={j} className="as-query">
-                      <code>{q.sql}</code>
-                      {q.rows.length > 0 ? (
-                        <table>
-                          <thead><tr>{q.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
-                          <tbody>
-                            {q.rows.slice(0, 8).map((row, k) => (
-                              <tr key={k}>{row.map((v, m) => <td key={m}>{cell(v)}</td>)}</tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      ) : <p className="as-none">Строк нет</p>}
-                      {q.rows.length > 8 && <p className="as-none">Ещё строк: {q.rows.length - 8}</p>}
-                    </div>
-                  ))}
-                </details>
-              )}
-            </div>
-          ))}
-          {busy && (
-            <div className="as-typing" data-testid="assistant-typing" aria-label="Помощник ищет ответ">
-              <i /><i /><i />
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+            {turns.map((t, i) => (
+              // Класс реплики — as-user / as-bot: голое «assistant» совпало бы с классом самой панели (.assistant, position: fixed)
+              <div key={i} className={`as-turn ${t.role === 'user' ? 'as-user' : 'as-bot'}${t.error || t.reply?.blocked ? ' bad' : ''}`}
+                data-testid={`assistant-${t.role}`}>
+                {t.role === 'user' ? <p className="as-text">{t.text}</p> : <BotText text={t.text} animate={fresh === `${chatId}:${i}`} />}
+                {t.reply && t.reply.files.length > 0 && (
+                  <div className="as-files">
+                    {t.reply.files.map((f) => (
+                      <a key={f.url} className="as-file" href={f.url} download={f.name}><Icon name="file" />{f.name}</a>
+                    ))}
+                  </div>
+                )}
+                {t.reply && t.reply.queries.length > 0 && (
+                  <details className="as-src">
+                    <summary>Откуда данные</summary>
+                    {t.reply.queries.map((q, j) => (
+                      <div key={j} className="as-query">
+                        <code>{q.sql}</code>
+                        {q.rows.length > 0 ? (
+                          <table>
+                            <thead><tr>{q.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                            <tbody>
+                              {q.rows.slice(0, 8).map((row, k) => (
+                                <tr key={k}>{row.map((v, m) => <td key={m}>{cell(v)}</td>)}</tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        ) : <p className="as-none">Строк нет</p>}
+                        {Math.max(q.row_count ?? 0, q.rows.length) > 8 && (
+                          <p className="as-none">Ещё строк: {Math.max(q.row_count ?? 0, q.rows.length) - 8}</p>
+                        )}
+                      </div>
+                    ))}
+                  </details>
+                )}
+              </div>
+            ))}
+            {busy && (
+              <div className="as-typing" data-testid="assistant-typing" aria-label="Помощник ищет ответ">
+                <i /><i /><i />
+              </div>
+            )}
+          </div>
+        )}
       </div>
       <p className="sr" role="status" aria-live="polite">
-        {busy ? 'Помощник ищет ответ' : turns.length && turns[lastBot].role === 'assistant' ? answerLines(turns[lastBot].text).join(' ') : ''}
+        {busy ? 'Помощник ищет ответ' : fresh === `${chatId}:${lastBot}` && turns[lastBot]?.role === 'assistant'
+          ? answerLines(turns[lastBot].text).join(' ') : ''}
       </p>
 
       <form className="as-form" onSubmit={(e) => { e.preventDefault(); void send(draft); }}>
         <textarea
-          ref={inputRef} className="as-input" data-testid="assistant-input" rows={1} value={draft} disabled={!runId}
+          ref={inputRef} className="as-input" data-testid="assistant-input" rows={1} value={draft} disabled={!chatRun}
           aria-label="Вопрос помощнику" placeholder="Спросите про техпроцесс"
           onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey}
         />
         <button type="submit" className="as-send" data-testid="assistant-send" aria-label="Спросить"
-          disabled={busy || !draft.trim() || !runId}>
+          disabled={busy || !draft.trim() || !chatRun}>
           <Icon name="send" />
         </button>
       </form>
