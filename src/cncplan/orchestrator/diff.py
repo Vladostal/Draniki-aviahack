@@ -73,7 +73,11 @@ def route_diff(before: RoutePlan, after: RoutePlan) -> dict:
         "added": [short_op(new[key]) for key in sorted(new.keys() - old.keys(), key=lambda k: new[k].seq)],
         "removed": [short_op(old[key]) for key in sorted(old.keys() - new.keys(), key=lambda k: old[k].seq)],
         "changed": changed,
-        "total_minutes": {"before": before.total_planned_minutes, "after": after.total_planned_minutes},
+        "total_minutes": {"before": before.full_batch_minutes, "after": after.full_batch_minutes},
+        "partial_minutes": {
+            side: plan.total_planned_minutes for side, plan in (("before", before), ("after", after))
+            if plan.full_batch_minutes is None
+        },
     }
 
 
@@ -213,6 +217,10 @@ def diff_runs(before: Path, after: Path) -> dict:
         "before": str(before), "after": str(after),
         "changes": [describe(change) for change in changes],
         "status": {"before": old_manifest.status, "after": new_manifest.status},
+        "readiness": {
+            "before": old_manifest.readiness.status if old_manifest.readiness is not None else None,
+            "after": new_manifest.readiness.status if new_manifest.readiness is not None else None,
+        },
         **route_diff(old_route, new_route),
         "blocked": [
             {"seq": op.seq, "op_code": op.op_code, "name": op.name, "reason_code": op.reason_code,
@@ -227,9 +235,22 @@ def diff_runs(before: Path, after: Path) -> dict:
     return result
 
 
+def batch_minutes_text(diff: dict, side: str) -> str:
+    """Показывает статус суммы без выдачи частичной нормы за время партии."""
+    total = diff["total_minutes"][side]
+    if total is None:
+        partial = (diff.get("partial_minutes") or {}).get(side)
+        return f"не определено (назначенные операции: {partial:g} мин)" if partial is not None else "не определено"
+    status = (diff.get("readiness") or {}).get(side)
+    return f"{total:g} мин" + (" (условно)" if status == "review_required" else "")
+
+
 def summary_lines(diff: dict) -> list[str]:
     """Краткая сводка diff для консоли."""
     lines = [f"Статус: {diff['status']['before']} → {diff['status']['after']}"]
+    readiness = diff.get("readiness") or {}
+    if readiness.get("before") or readiness.get("after"):
+        lines.append(f"Готовность к исполнению: {readiness.get('before') or '—'} → {readiness.get('after') or '—'}")
     lines.extend(f"Изменение: {text}" for text in diff["changes"])
     for op in diff["changed"]:
         machine = op["changes"].get("machine_id")
@@ -251,8 +272,7 @@ def summary_lines(diff: dict) -> list[str]:
     lines.extend(
         f"Прогноз {item['machine_id']}: {item['before'] or '—'} → {item['after'] or '—'}" for item in diff["forecast"]
     )
-    minutes = diff["total_minutes"]
-    lines.append(f"Время на партию, мин: {minutes['before']} → {minutes['after']}")
+    lines.append(f"Время на партию: {batch_minutes_text(diff, 'before')} → {batch_minutes_text(diff, 'after')}")
     return lines
 
 
@@ -270,7 +290,11 @@ def card_value(value: str | None) -> str:
 def render_markdown(diff: dict) -> str:
     """Лист изменений в Markdown для жюри (diff.md)."""
     out = ["# Лист изменений", "", f"До: `{diff['before']}`  ", f"После: `{diff['after']}`", ""]
-    out += [f"**Статус:** {diff['status']['before']} → {diff['status']['after']}", "", "## Применённые изменения", ""]
+    out.append(f"**Статус:** {diff['status']['before']} → {diff['status']['after']}")
+    readiness = diff.get("readiness") or {}
+    if readiness.get("before") or readiness.get("after"):
+        out += ["", f"**Готовность к исполнению:** {readiness.get('before') or '—'} → {readiness.get('after') or '—'}"]
+    out += ["", "## Применённые изменения", ""]
     out += [f"- {text}" for text in diff["changes"]] or ["- нет"]
     out += ["", "## Маршрут", "", "| № | Операция | Станок до → после | Риск до → после | Причина |", "|---|---|---|---|---|"]
     for op in diff["changed"]:
@@ -286,8 +310,8 @@ def render_markdown(diff: dict) -> str:
     for title, items in (("Добавлены операции", diff["added"]), ("Сняты операции", diff["removed"])):
         if items:
             out += ["", f"**{title}:** " + ", ".join(f"{op['seq']} {op['op_code'] or op['key']}" for op in items)]
-    minutes = diff["total_minutes"]
-    out += ["", f"Время на партию: {minutes['before']} → {minutes['after']} мин", "", "## Заблокированные операции", ""]
+    out += ["", f"Время на партию: {batch_minutes_text(diff, 'before')} → {batch_minutes_text(diff, 'after')}",
+            "", "## Заблокированные операции", ""]
     out += [
         f"- {op['seq']} {op['op_code'] or ''} {op['name']}: {op['reason_code']} — {reason_text(op['reason_code'])}"
         for op in diff["blocked"]

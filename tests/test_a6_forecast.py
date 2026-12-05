@@ -148,7 +148,7 @@ def np03(np03_env):
 def test_future_rows_do_not_change_forecast(tmp_path, np03):
     """Строки после as_of не влияют ни на прогноз, ни на модель, ни на метрики."""
     p8, p9 = _copy_with_future_scrambled(tmp_path)
-    rep = run_a6(p8, p9, AS_OF, MACHINES)
+    rep = run_a6(p8, p9, AS_OF, MACHINES, calc_time=np03.forecasts[0].calc_time)
     assert [f.model_dump() for f in rep.forecasts] == [f.model_dump() for f in np03.forecasts]
     assert rep.model.model_hash == np03.model.model_hash
     assert rep.metrics["pr_auc"] == np03.metrics["pr_auc"]
@@ -156,16 +156,16 @@ def test_future_rows_do_not_change_forecast(tmp_path, np03):
 
 # ---------- разбиение U09 ----------
 def test_split_has_complete_windows():
-    """train: t+24ч ≤ split; val: t ≥ split и полное окно до as_of."""
+    """Train: t+24ч < split; val: t ≥ split и полное окно до as_of."""
     as_of, split = parse_ts(AS_OF), parse_ts("2026-11-19T00:00:00+03:00")
     series = Telemetry([r for r in read_a08(A08) if r["ts"] <= as_of]).series()
     events = cut_events(read_a09(A09), as_of)
     pts = build_points(series, events, sorted(series), as_of)
     tr, va = split_points(pts, split)
-    assert all(p.t + H <= split for p in tr)
+    assert all(p.t + H < split for p in tr)
     assert all(p.t >= split and p.t + H <= as_of for p in va)
-    trs, _ = split_points(pts, split, train_inclusive=False)
-    assert len(tr) - len(trs) == 3                       # три точки ровно на границе
+    inclusive, _ = split_points(pts, split, train_inclusive=True)
+    assert len(inclusive) - len(tr) == 3  # три точки ровно на границе
     assert all(p.y is not None and p.skip is None for p in tr + va)
 
 
@@ -178,7 +178,7 @@ def test_cv_folds_are_purged():
     folds = list(expanding_folds(tr_all))
     assert folds
     for tr, va in folds:
-        assert max(p.t + H for p in tr) <= min(p.t for p in va)
+        assert max(p.t + H for p in tr) < min(p.t for p in va)
 
 
 # ---------- сквозной прогноз NP-03 ----------
@@ -186,7 +186,7 @@ def test_np03_forecasts_for_kit_machines(np03):
     """Прогноз есть для каждого станка комплекта, время — из Задания."""
     assert [f.machine_id for f in np03.forecasts] == MACHINES == KIT3.machine_tool_ids()
     for f in np03.forecasts:
-        assert f.as_of == KIT3.order.as_of and f.calc_time and f.horizon_h == 24
+        assert f.as_of == KIT3.order.as_of and f.calc_time and f.calc_time != f.as_of and f.horizon_h == 24
         assert f.horizon_end.isoformat() == "2026-11-29T09:00:00+03:00"
         assert f.status == "ok" and 0 <= f.risk <= 1 and f.level in ("low", "medium", "high")
         assert len(f.top_factors) == 3
@@ -195,7 +195,7 @@ def test_np03_forecasts_for_kit_machines(np03):
 def test_np03_counts_and_metrics(np03):
     """Размеры выборок и метрики на выданных данных."""
     m = np03.metrics
-    assert (m["n_train"], np03.model.n_pos_train, np03.model.n_events_train) == (1083, 168, 21)
+    assert (m["n_train"], np03.model.n_pos_train, np03.model.n_events_train) == (1080, 168, 21)
     assert m["n_train_strict_lt_split"] == 1080
     assert (m["n_val"], m["n_val_pos"], m["events_val"]) == (195, 32, 4)
     assert m["pr_auc"] > 5 * m["pr_auc_prior"]
@@ -247,7 +247,7 @@ def test_data_type_from_columns(np03, tmp_path):
 
 def test_deterministic(np03):
     """Два запуска дают побайтно одинаковый отчёт."""
-    again = run_a6(A08, A09, KIT3.order.as_of, MACHINES)
+    again = run_a6(A08, A09, KIT3.order.as_of, MACHINES, calc_time=np03.forecasts[0].calc_time)
     assert again.inputs["result_id"] == np03.inputs["result_id"]
     assert again.inference_model.model_hash == np03.inference_model.model_hash
     assert again.model_dump_json() == np03.model_dump_json()

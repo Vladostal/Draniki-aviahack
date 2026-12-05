@@ -21,7 +21,7 @@ from .render_docx import file_name, write_a07_02, write_mk, write_ok, write_ques
 if TYPE_CHECKING:
     from cncplan.orchestrator.runner import RunContext
 
-VERSION = "0.1"
+VERSION = "0.2"
 
 
 def describe(path: Path, run_dir: Path, kind: str, card_id: str | None = None) -> dict:
@@ -48,6 +48,9 @@ def link_check(d: c.DocInput, files: list[dict]) -> list[str]:
                 expected = file_name(card.card_id, card.op_code, card.status == "blocked")
         if expected not in names:
             problems.append(f"МК {op.seq}: нет файла для {target}")
+    for card in d.cards:
+        if card.ke_ref and card.ke_ref not in names:
+            problems.append(f"{card.card_id}: нет карты эскизов {card.ke_ref}")
     return problems
 
 
@@ -56,7 +59,21 @@ def run(ctx: "RunContext") -> Envelope[DocsReport]:
     d = c.load(ctx)
     out = ctx.run_dir / "out"
     out.mkdir(parents=True, exist_ok=True)
-    files = [describe(write_mk(d, out), ctx.run_dir, "МК")]
+    from . import sketch
+
+    files = []
+    sketch_issues = []
+    try:
+        if generated := sketch.write(d, out):
+            seq, path = generated
+            card = d.card_of(seq)
+            if card is None:
+                raise ValueError(f"Нет ОК для карты эскизов операции {seq}.")
+            card.ke_ref = path.name
+            files.append(describe(path, ctx.run_dir, "КЭ", card.card_id))
+    except (OSError, RuntimeError, ValueError) as error:
+        sketch_issues.append(f"Карта эскизов не выпущена: {error}")
+    files.insert(0, describe(write_mk(d, out), ctx.run_dir, "МК"))
     for card in d.cards + d.blocked:
         kind = "ОК-заглушка" if card.status == "blocked" else "ОК"
         files.append(describe(write_ok(d, card, out), ctx.run_dir, kind, card.card_id))
@@ -73,6 +90,6 @@ def run(ctx: "RunContext") -> Envelope[DocsReport]:
     report = DocsReport(files=files, links_ok=not problems, questions_count=len(d.questions),
                         blocked_cards=[card.card_id for card in d.blocked])
     return Envelope[DocsReport](
-        agent="A5", version=VERSION, payload=report, issues=problems, questions=questions,
+        agent="A5", version=VERSION, payload=report, issues=[*problems, *sketch_issues], questions=questions,
         sources=[ctx.kit.files[key] for key in ("A07_01", "A07_02", "order") if key in ctx.kit.files],
     )

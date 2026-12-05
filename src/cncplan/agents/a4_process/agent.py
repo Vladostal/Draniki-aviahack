@@ -383,7 +383,9 @@ def refusal(op: RouteOperation, machine_id: str, failed: list[CheckResult], fact
         text = f"{op.op_code} ({op.name}) на {machine_id} невыполнима: {'; '.join(evidence)}."
     return Infeasibility(
         op_code=op.op_code, machine_id=machine_id, reason_code=failed[0].reason_code or "A4",
-        features=[fid for item in bad_items for fid in item.fids] if partial else [],
+        operation_key=op.key,
+        features=([fid for item in bad_items for fid in item.fids] if partial
+                  else op.features if op.key != op.op_code else []),
         text=text, evidence=evidence,
     )
 

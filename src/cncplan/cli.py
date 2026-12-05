@@ -25,10 +25,11 @@ from .llm.provider import LLM_PROVIDERS, LLMSettings, read_llm_environment  # no
 from .orchestrator.checks import check_kit  # noqa: E402
 from .orchestrator.diff import diff_runs, render_markdown, summary_lines  # noqa: E402
 from .orchestrator.runner import (  # noqa: E402
-    DEFAULT_PLUGINS, MODELS, chain_summary, code_hash, execute, new_run_dir, read_manifest, save,
+    DEFAULT_PLUGINS, MODELS, Manifest, chain_summary, code_hash, execute, new_run_dir, read_manifest, save,
 )
 
 CONTROL_HELP = "Разрешить комплект контрольной детали и файлы изменения, выданные жюри на защите"
+READY_HELP = "Вернуть код 3, если комплект требует решения технолога или не выпущен полностью"
 
 
 def parser() -> argparse.ArgumentParser:
@@ -53,6 +54,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--norms-model")
     run.add_argument("--route-model")
     run.add_argument("--output", type=Path, default=Path("runs"))
+    run.add_argument("--require-ready", action="store_true", help=READY_HELP)
 
     rerun = commands.add_parser("rerun", help="Повторить расчёт после изменения условий")
     rerun.add_argument("--base", type=Path, required=True)
@@ -66,7 +68,9 @@ def parser() -> argparse.ArgumentParser:
                        help="Удалить строку справочника, например A06_01.T05")
     rerun.add_argument("--as-of", help="Новый момент прогноза (ISO с поясом)")
     rerun.add_argument("--telemetry", type=Path, help="Новые показания A08")
-    rerun.add_argument("--dry-run", action="store_true")
+    rerun_mode = rerun.add_mutually_exclusive_group()
+    rerun_mode.add_argument("--dry-run", action="store_true")
+    rerun_mode.add_argument("--require-ready", action="store_true", help=READY_HELP)
     rerun.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим базового прогона")
     rerun.add_argument("--output", type=Path)
     rerun.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
@@ -114,6 +118,34 @@ def write_diff(diff: dict, folder: Path) -> tuple[Path, Path]:
     return folder / "diff.json", folder / "diff.md"
 
 
+def run_exit_code(manifest: Manifest, require_ready: bool) -> int:
+    """Код завершения сохраняет прежнюю семантику при отсутствии --require-ready."""
+    if manifest.status == "invalid":
+        return 1
+    if require_ready and (manifest.readiness is None or manifest.readiness.status != "ready"):
+        return 3
+    return 0
+
+
+def base_inputs(base: Path, manifest: Manifest) -> dict[str, Path]:
+    """Проверяет переносимые снимки входов; старые манифесты ссылаются на оригиналы."""
+    inputs = {}
+    for key, ref in manifest.source_inputs.items():
+        if manifest.input_snapshots:
+            if key not in manifest.input_snapshots:
+                raise ValueError(f"В базовом прогоне нет снимка {key}.")
+            path = participant_path(base / manifest.input_snapshots[key])
+            if not path.is_relative_to(base / "inputs" / "original"):
+                raise ValueError(f"Снимок {key} находится вне папки исходных входов.")
+        else:
+            path = participant_path(Path(ref.file))
+        if source_ref(path).sha256 != ref.sha256:
+            raise ValueError(f"Файл входа {key} изменился после базового прогона. "
+                             "Восстановите файл или выполните новый run.")
+        inputs[key] = path
+    return inputs
+
+
 def rerun(args: argparse.Namespace) -> int:
     """Пересчёт базового прогона с изменёнными условиями; результат — новый прогон и diff."""
     base = participant_path(args.base)
@@ -124,20 +156,19 @@ def rerun(args: argparse.Namespace) -> int:
         raise ValueError("Для повторного расчёта нужен завершённый базовый прогон")
     if previous.code_sha256 != code_hash():
         raise ValueError("Код изменился. Выполните новый базовый прогон этой версией.")
-    originals = {key: Path(ref.file) for key, ref in previous.source_inputs.items()}
-    changed = sorted(
-        key for key, ref in previous.source_inputs.items() if source_ref(originals[key]).sha256 != ref.sha256
-    )
-    if changed:
-        raise ValueError(
-            f"Исходные файлы комплекта изменились после базового прогона: {', '.join(changed)}. "
-            "Верните исходные файлы и передайте новую версию через --change <файл>, "
-            "или выполните новый run и сравните прогоны командой cncplan diff."
-        )
-
+    source_paths = base_inputs(base, previous)
+    originals = source_paths.copy()
+    if previous.telemetry_snapshot:
+        snapshot = participant_path(base / previous.telemetry_snapshot)
+        if not snapshot.is_relative_to(base / "inputs" / "telemetry"):
+            raise ValueError("Снимок телеметрии находится вне папки входов базового прогона.")
+        if source_ref(snapshot).sha256 != previous.input_hashes.get(TELEMETRY):
+            raise ValueError("Снимок телеметрии базового прогона изменился.")
+        originals[TELEMETRY] = snapshot
     editor = KitEditor(originals)
     for change in previous.changes:
-        editor.apply(change)
+        if change.table != TELEMETRY or not previous.telemetry_snapshot:
+            editor.apply(change)
     changes: list[Change] = []
     for path in args.change:
         changes.extend(read_changes(path, editor))
@@ -170,7 +201,7 @@ def rerun(args: argparse.Namespace) -> int:
         raise
     path, manifest = execute(
         kit, kit.order.as_of, run_dir.parent, plugins=previous.plugins, reports={}, changes=all_changes,
-        base=base, run_dir=run_dir, source_inputs=previous.source_inputs,
+        base=base, run_dir=run_dir, source_inputs=previous.source_inputs, source_paths=source_paths,
         as_of_source="cli" if override else "order", control_kit_allowed=allowed,
         llm=previous.llm.model_copy(update={"provider": args.llm or previous.llm.provider}),
     )
@@ -179,9 +210,10 @@ def rerun(args: argparse.Namespace) -> int:
     report(chain_summary(path, manifest) + ["", "Сравнение с базовым прогоном:"] + summary_lines(diff))
     output({
         "run_dir": str(path), "status": manifest.status, "diff": str(diff_json), "diff_md": str(diff_md),
+        "readiness": manifest.readiness.model_dump() if manifest.readiness is not None else None,
         "llm_status": manifest.llm_status,
     })
-    return int(manifest.status == "invalid")
+    return run_exit_code(manifest, args.require_ready)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -209,12 +241,16 @@ def run(args: argparse.Namespace) -> int:
         api_key=env["ANTHROPIC_API_KEY"],
     )
     report(chain_summary(path, manifest))
-    output({"run_dir": str(path), "status": manifest.status, "llm_status": manifest.llm_status})
-    return int(manifest.status == "invalid")
+    output({
+        "run_dir": str(path), "status": manifest.status,
+        "readiness": manifest.readiness.model_dump() if manifest.readiness is not None else None,
+        "llm_status": manifest.llm_status,
+    })
+    return run_exit_code(manifest, args.require_ready)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Точка входа CLI: 0 — успех, 1 — прогон invalid, 2 — ошибка входных данных."""
+    """Коды CLI: 0 — успех, 1 — invalid, 2 — ошибка входа, 3 — комплект не прошёл --require-ready."""
     args = parser().parse_args(argv)
     allow_control_kit(getattr(args, "allow_control_kit", False))
     try:

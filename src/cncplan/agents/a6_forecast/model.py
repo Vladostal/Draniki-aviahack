@@ -61,8 +61,8 @@ def labeled(pts: list[Point]) -> list[Point]:
     return [p for p in pts if p.y is not None]
 
 
-def split_points(pts: list[Point], split: int, train_inclusive: bool = True) -> tuple[list[Point], list[Point]]:
-    """train: полное 24-ч окно до границы (t+24ч <= split; при train_inclusive=False — строго <).
+def split_points(pts: list[Point], split: int, train_inclusive: bool = False) -> tuple[list[Point], list[Point]]:
+    """Train: полное 24-ч окно строго до границы; train_inclusive=True — сравнение со старым разбиением.
     val: t >= split (полнота окна до as_of уже учтена в labeled)."""
     lab = labeled(pts)
     tr = [p for p in lab if (p.t + H <= split if train_inclusive else p.t + H < split)]
@@ -90,9 +90,11 @@ def expanding_folds(pts: list[Point], n_splits: int = N_SPLITS):
     times = np.array(sorted({p.t for p in pts}))
     edges = np.array_split(times, n_splits + 1)
     for k in range(1, n_splits + 1):
+        if not len(edges[k]):
+            continue
         v0, v1 = edges[k][0], edges[k][-1]
         va = [p for p in pts if v0 <= p.t <= v1]
-        tr = [p for p in pts if p.t + H <= v0]
+        tr = [p for p in pts if p.t + H < v0]
         if tr and va and {p.y for p in tr} == {0, 1} and any(p.y for p in va):
             yield tr, va
 
@@ -103,14 +105,16 @@ def cv_select_c(pts: list[Point]) -> tuple[float, dict, np.ndarray, list[Point]]
     folds = list(expanding_folds(pts))
     if not folds:
         raise ValueError("Недостаточно положительных примеров для временного CV")
+    arrays = [(xy(tr), xy(va)) for tr, va in folds]
     table: dict[float, float] = {}
     brier: dict[float, float] = {}
+    predictions: dict[float, list[np.ndarray]] = {}
     for C in C_GRID:
         aps, brs = [], []
-        for tr, va in folds:
-            Xt, yt = xy(tr)
-            Xv, yv = xy(va)
+        predictions[C] = []
+        for (Xt, yt), (Xv, yv) in arrays:
             p = make_pipe(C).fit(Xt, yt).predict_proba(Xv)[:, 1]
+            predictions[C].append(p)
             aps.append(average_precision_score(yv, p))
             brs.append(brier_score_loss(yv, p))
         table[C], brier[C] = float(np.mean(aps)), float(np.mean(brs))
@@ -118,13 +122,7 @@ def cv_select_c(pts: list[Point]) -> tuple[float, dict, np.ndarray, list[Point]]
     # среди них берём наименьший Brier на CV (лучшие вероятности); при равенстве — меньшее C.
     top = max(table.values())
     best_c = min((C for C in C_GRID if table[C] >= top - AP_TOL), key=lambda C: (brier[C], C))
-    oof, oof_pts = [], []
-    for tr, va in folds:
-        Xt, yt = xy(tr)
-        Xv, _ = xy(va)
-        oof.extend(make_pipe(best_c).fit(Xt, yt).predict_proba(Xv)[:, 1])
-        oof_pts.extend(va)
-    return best_c, table, np.array(oof), oof_pts
+    return best_c, table, np.concatenate(predictions[best_c]), [point for _, val in folds for point in val]
 
 
 def levels_from_oof(oof: np.ndarray, y_oof: np.ndarray, high_share: float = 0.10,
