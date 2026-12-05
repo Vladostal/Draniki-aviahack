@@ -25,6 +25,18 @@ from .summary import read_events, read_json
 STDERR_TAIL_CHARS = 4000
 
 
+
+def web_llm() -> str:
+    """Режим пояснений агентов для расчётов из интерфейса: CNCPLAN_LLM_PROVIDER из окружения или .env.
+
+    Не задан — без LLM (быстро и офлайн). Сервер МАИ или Claude недоступен — агенты пишут пояснение по шаблону,
+    расчёт от этого не зависит (provider.py).
+    """
+    from cncplan.llm.provider import LLM_PROVIDERS, read_llm_environment
+
+    mode = read_llm_environment()["CNCPLAN_LLM_PROVIDER"].lower()
+    return mode if mode in LLM_PROVIDERS else "none"
+
 class JobConflict(Exception):
     """Для того же комплекта (run) или того же базового прогона (rerun) уже идёт другая задача."""
 
@@ -90,8 +102,8 @@ class JobManager:
         return {path.name for path in self.runs_root.iterdir() if path.is_dir()}
 
     def start_run(self, kit: Path, as_of: str | None) -> Job:
-        """Полный прогон комплекта (LLM выключена)."""
-        args = ["run", "--kit", str(kit), "--llm", "none", "--output", str(self.runs_root)]
+        """Полный прогон комплекта; пояснения агентов — в режиме из .env (web_llm)."""
+        args = ["run", "--kit", str(kit), "--llm", web_llm(), "--output", str(self.runs_root)]
         if as_of:
             args += ["--as-of", as_of]
         return self.start("run", args, kit_path=str(kit))
@@ -105,7 +117,7 @@ class JobManager:
             args += ["--drop", value]
         if as_of:
             args += ["--as-of", as_of]
-        args += ["--llm", "none"]
+        args += ["--llm", web_llm()]
         return self.start("rerun", args, base=base)
 
     def running_twin(self, kind: str, command: list[str], base: str | None, kit_path: str | None) -> Job | None:

@@ -1,14 +1,14 @@
-// Тесты форматтеров: десятичная запятая, риск со степенью, русские формы, состояния агентов, дорожки маршрута.
+// Тесты форматтеров: десятичная запятая, риск со степенью, русские формы, дорожки маршрута.
 
 import { describe, expect, it } from 'vitest';
 import {
-  agentName, agentSub, announceAgents, arrowParts, cap, collectChanges, docFileLabel, docKindClass, docLabel, factorValue,
+  agentName, arrowParts, cap, collectChanges, docFileLabel, docKindClass, docLabel, factorValue,
   fieldValue, fixed, ghostMoves, moment, num, questionParts, reasonRu, sortDocs,
   opKey, opLabel, opShort, pendingFromRun, plural, risk, riskParts, routeLanes, ruText, runTime, seconds,
-  sortCandidates, statesFromEvents, statesFromRun, textLines, toggleMachine,
+  sortCandidates, textLines, toggleMachine,
 } from './format';
 import rerunSample from './mock/mock-rerun.json';
-import type { JobEvent, RunSummary } from './types';
+import type { RunSummary } from './types';
 
 const rerun = rerunSample as unknown as RunSummary;
 /** Неразрывный пробел-разделитель тысяч в ru-RU заменяем обычным, чтобы сравнивать строки. */
@@ -166,69 +166,6 @@ describe('маршрут на образце перезапуска', () => {
   });
 });
 
-describe('состояния агентов', () => {
-  const ts = (ms: number) => new Date(Date.UTC(2026, 11, 5, 5, 0, 0) + ms).toISOString();
-  const events: JobEvent[] = [
-    { ts: ts(0), agent: 'A1', kind: 'started' },
-    { ts: ts(0), agent: 'A2', kind: 'started' },
-    { ts: ts(0), agent: 'A6', kind: 'started' },
-    { ts: ts(100), agent: 'A1', kind: 'output' },
-    { ts: ts(120), agent: 'A2', kind: 'cache_hit' },
-    { ts: ts(150), agent: 'A6', kind: 'output' },
-    { ts: ts(200), agent: 'A3', kind: 'started', iteration: 1 },
-    { ts: ts(210), agent: 'A3', kind: 'output' },
-    { ts: ts(220), agent: 'A4', kind: 'started', iteration: 1 },
-    { ts: ts(260), agent: 'A4', kind: 'replan', iteration: 1 },
-    { ts: ts(270), agent: 'A3', kind: 'started', iteration: 2 },
-    { ts: ts(280), agent: 'A3', kind: 'output' },
-    { ts: ts(290), agent: 'A4', kind: 'started', iteration: 2 },
-  ];
-
-  it('итерации A3/A4 и петля', () => {
-    const { st, loop } = statesFromEvents(events);
-    expect(loop).toBe(true);
-    expect(st.A1.st).toBe('done');
-    expect(st.A2.st).toBe('cached');
-    expect(st.A3).toMatchObject({ st: 'done', iter: 2 });
-    expect(st.A4).toMatchObject({ st: 'running', iter: 2 });
-    expect(st.A5.st).toBe('idle');
-    expect(agentSub(st.A4)).toBe('итерация 2');
-    expect(agentSub(st.A1)).toBe('0,10 с');
-    expect(agentSub(st.A5)).toBe('ожидает');
-  });
-
-  it('петля по событию replan до второй итерации', () => {
-    const { st, loop } = statesFromEvents(events.slice(0, 10));
-    expect(loop).toBe(true);
-    expect(st.A4.st).toBe('replan');
-    expect(agentSub(st.A4)).toBe('вернул в A3');
-  });
-
-  it('пустой список — все ожидают', () => {
-    const { st, loop } = statesFromEvents([]);
-    expect(loop).toBe(false);
-    expect(Object.values(st).every((s) => s.st === 'idle')).toBe(true);
-  });
-
-  it('готовый перезапуск: кэш, пересчёт, итерации из живого прогона', () => {
-    // Старый сервер не замерял время пересчёта A1: seconds = null
-    const agents = rerun.agents.map((a) => (a.agent === 'A1' ? { ...a, finished: null, seconds: null } : a));
-    const { st, loop } = statesFromRun({ agents }, { A3: 2, A4: 2 });
-    expect(st.A2.st).toBe('cached');
-    expect(st.A1).toMatchObject({ st: 'done', recomputed: true });
-    expect(agentSub(st.A1)).toBe('пересчитан');
-    expect(st.A3.iter).toBe(2);
-    expect(loop).toBe(true);
-  });
-
-  it('диктор объявляет только изменившихся агентов', () => {
-    const first = announceAgents(statesFromEvents(events.slice(0, 3)), {});
-    expect(first.text).toBe('A1 Нормативы: считает. A2 Геометрия: считает. A6 Риск ML: считает');
-    const again = announceAgents(statesFromEvents(events.slice(0, 4)), first.words);
-    expect(again.text).toBe('A1 Нормативы: готово');
-  });
-});
-
 describe('коды и вопросы бэкенда по-русски', () => {
   it('выключенный станок без имени поля и английского «no»', () => {
     expect(ruText('M02: недоступен (A05_01.available = no)')).toBe('M02: выключен в A05_01');
@@ -241,6 +178,7 @@ describe('коды и вопросы бэкенда по-русски', () => {
     expect(reasonRu(null)).toBeNull();
     expect(fieldValue('reason_code', 'NOT_AVAILABLE')).toBe('станок выключен');
     expect(agentName('A3')).toBe('Маршрут');
+    expect(agentName('A9')).toBe('A9');
   });
 
   it('вопрос технологу: без префикса уровня, суть отдельно, десятичная запятая', () => {

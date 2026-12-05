@@ -64,7 +64,8 @@ src/cncplan/
   llm/                   provider.py, facts.py — только текст пояснений
 tests/                   pytest (на NP-01…NP-04 и синтетических деталях)
 scripts/run_a6.py        отдельный запуск агента 6
-vibro/disco_dat.py       декодер DAT: read_disco(path) → вольты по каналам A/B
+src/cncplan/vibro/       декодер DAT (disco_dat.py) и расчёт виброскорости, СКЗ, пиков, пик-фактора (analysis.py)
+vibro/disco_dat.py       совместимость: прежняя команда python -m vibro.disco_dat
 pyproject.toml, uv.lock  зависимости (uv)
 runs/                    результаты прогонов (не в git)
 ```

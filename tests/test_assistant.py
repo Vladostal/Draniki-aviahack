@@ -298,3 +298,22 @@ def test_blocked_run_has_no_batch_time(run):
     assert "не определено" in reply.text and "это не время партии" in reply.text
     full = query(build(run), "SELECT total_minutes, assigned_minutes FROM run")["rows"][0]
     assert full[0] == full[1] and full[0] > 0
+
+
+def test_kit_in_other_formats(run):
+    """Комплект ТД одним файлом в выбранном формате: PDF, Markdown, CSV; неизвестный формат — 404."""
+    from urllib.parse import quote
+
+    server = tw.serve(run.parent, DATA)
+    try:
+        base = f"/runs/{run.name}/out/{quote('Комплект_ТД')}"
+        status, headers, body = tw.request(server, "GET", base + ".pdf")
+        assert status == 200 and body.startswith(b"%PDF") and "attachment" in headers["Content-Disposition"]
+        status, _, body = tw.request(server, "GET", base + ".md")
+        assert status == 200 and "МК" in body.decode("utf-8")
+        status, _, body = tw.request(server, "GET", base + ".csv")
+        assert status == 200 and body.decode("utf-8-sig").count("\n") > 10
+        assert tw.request(server, "GET", base + ".exe")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()

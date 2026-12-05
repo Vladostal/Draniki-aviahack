@@ -30,3 +30,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cncplan"]
+
+[tool.pytest.ini_options]
+# Корень проекта в путях импорта: тесты импортируют scripts.* (например, tests/test_pilot_metrics.py)
+pythonpath = ["."]

@@ -1,0 +1,131 @@
+/* Темы инженерного интерфейса. Две темы на одних переменных:
+   - светлая строгая (по умолчанию): белые панели, графитовый текст, один голубой акцент Т1;
+   - тёмная: графит с холодным оттенком и чистый циан Т1.
+   Цвет несёт только смысл: акцент — выбранное, зелёный — выполнено, янтарный — внимание, красный — отказ;
+   четыре цвета вида объекта (--k-*) красят только значки: геометрия, техпроцесс, станки, документы.
+   Кегль и высота строки таблицы заданы здесь же; масштаб всего окна меняет меню «Вид» (zoom у <html>). */
+
+:root {
+  color-scheme: light;
+
+  /* Поверхности: окно, панель, шапка панели, строка под курсором */
+  --bg: #e9ecf0;
+  --panel: #ffffff;
+  --panel-2: #f4f6f8;
+  --hover: #eef2f6;
+  --line: #cfd4db;
+  --line-soft: #e4e7ec;
+
+  /* Текст: основной, подписи столбцов и свойств, пояснения */
+  --text: #1a1e23;
+  --text-2: #47505b;
+  --text-3: #66707c;
+
+  /* Акцент Т1: текст и линии (контраст 4,6:1 на белом), заливка кнопки */
+  --accent: #0a78b8;
+  --accent-fill: #0b8fd6;
+  --accent-fill-2: #0a7cba;
+  --on-accent: #ffffff;
+  /* Выбранная строка и строки, связанные с выбранным объектом */
+  --sel: #d3e9f8;
+  --rel: #eef6fc;
+
+  /* Цвет вида объекта (значки дерева и заголовок свойств): геометрия, техпроцесс, станки, документы */
+  --k-geo: #0a78b8;
+  --k-proc: #6a45c2;
+  --k-mach: #0d7d74;
+  --k-doc: #5a6572;
+  --k-geo-bg: #e1f0fa;
+  --k-proc-bg: #ece6fa;
+  --k-mach-bg: #dff2ef;
+  --k-doc-bg: #e9ecf0;
+  /* Шапка окна: тёмная полоса в обеих темах — рамка, от которой читается весь экран */
+  --top: #1d232b;
+  --top-2: #2a323c;
+  --top-line: #3a444f;
+  --top-text: #eef1f4;
+  --top-dim: #a9b3bf;
+
+  --ok: #17794a;
+  --ok-bg: #e2f3e9;
+  --warn: #8a5200;
+  --warn-bg: #fcefd3;
+  --bad: #c22525;
+  --bad-bg: #fde5e5;
+
+  /* 3D-вид: фон, металл детали, рёбра, инструмент и державка, оси X/Y/Z */
+  --view-bg: #dfe3e8;
+  --metal: #c3c9d1;
+  --edge: #353c45;
+  --tool: #5b6672;
+  --holder: #8a929d;
+  --axis-x: #c9302c;
+  --axis-y: #2f8f3a;
+  --axis-z: #2c62c9;
+
+  --shadow: 0 10px 32px rgb(20 28 38 / 0.2);
+
+  --font: "ALS Hauss", "Golos Text", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  /* Плотность */
+  --fs: 13.5px;
+  --fs-s: 12.5px;
+  --row: 28px;
+  --bar: 42px;
+  --radius: 3px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0d0f12;
+  --panel: #16191d;
+  --panel-2: #1c2025;
+  --hover: #222730;
+  --line: #2c323a;
+  --line-soft: #22272e;
+
+  --text: #e8ebef;
+  --text-2: #b0b8c2;
+  --text-3: #8791a0;
+
+  --accent: #4cc2ff;
+  --accent-fill: #1daff7;
+  --accent-fill-2: #46bef9;
+  --on-accent: #04121a;
+  --sel: #113c55;
+  --rel: #142a37;
+
+  --k-geo: #4cc2ff;
+  --k-proc: #b39dff;
+  --k-mach: #4fd3c4;
+  --k-doc: #a3adba;
+  --k-geo-bg: #10344a;
+  --k-proc-bg: #2a2350;
+  --k-mach-bg: #103a36;
+  --k-doc-bg: #262c34;
+  --top: #101317;
+  --top-2: #1c2127;
+  --top-line: #2c323a;
+  --top-text: #e8ebef;
+  --top-dim: #98a2b0;
+
+  --ok: #4fd897;
+  --ok-bg: #11301f;
+  --warn: #ffc14d;
+  --warn-bg: #33270e;
+  --bad: #ff6b6b;
+  --bad-bg: #3a1719;
+
+  --view-bg: #0a0c0f;
+  --metal: #aeb7c2;
+  --edge: #0c0f13;
+  --tool: #8fa3b8;
+  --holder: #5a6470;
+  --axis-x: #ff6b6b;
+  --axis-y: #5fd67a;
+  --axis-z: #5aa0ff;
+
+  --shadow: 0 12px 36px rgb(0 0 0 / 0.6);
+}

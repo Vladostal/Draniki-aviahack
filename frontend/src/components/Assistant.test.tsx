@@ -183,4 +183,34 @@ describe('Assistant', () => {
     expect(screen.getByText(/Сначала рассчитайте деталь/)).toBeTruthy();
     expect((screen.getByTestId('assistant-input') as HTMLTextAreaElement).disabled).toBe(true);
   });
+
+  it('в потоке окна (docked): открыт сразу, без кнопки в углу и ручки ширины; «Закрыть» и Esc зовут onClose', async () => {
+    const ask = vi.fn().mockResolvedValue(reply);
+    const onClose = vi.fn();
+    const { container } = render(<Assistant api={{ ask } as unknown as Api} run={run} docked onClose={onClose} />);
+    expect(screen.queryByTestId('assistant-open')).toBeNull();
+    const panel = screen.getByTestId('assistant');
+    expect(panel.className).toBe('assistant docked');
+    expect(panel.style.getPropertyValue('--as-w')).toBe('');
+    expect(container.querySelector('.as-grip')).toBeNull();
+    expect(screen.queryByRole('separator')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('assistant-input'));
+
+    askText('Какой риск отказа?');
+    await waitFor(() => expect(screen.getByTestId('assistant-assistant').textContent).toContain('файл ниже'));
+    expect(ask).toHaveBeenCalledWith(run.id, [{ role: 'user', content: 'Какой риск отказа?' }]);
+
+    fireEvent.click(screen.getByLabelText('Закрыть помощника'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Панель остаётся на месте: скрывает её каркас окна
+    expect(screen.getByTestId('assistant')).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId('assistant-input'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('в потоке окна без onClose кнопки закрытия нет', () => {
+    render(<Assistant api={{ ask: vi.fn() } as unknown as Api} run={run} docked />);
+    expect(screen.getByTestId('assistant')).toBeTruthy();
+    expect(screen.queryByLabelText('Закрыть помощника')).toBeNull();
+  });
 });

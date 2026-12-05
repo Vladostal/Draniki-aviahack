@@ -1,5 +1,5 @@
-// Баннер ошибки под шапкой: текст и, если есть, хвост stderr под «Подробности».
-// Стили .banner — в styles/global.css.
+// Сообщение об ошибке над строкой состояния: текст и, если есть, хвост stderr под «Подробности».
+// Стили .banner — в styles/app.css.
 
 import { Icon } from '../icons';
 
@@ -12,9 +12,10 @@ export interface BannerError {
 
 export interface BannerProps {
   error: BannerError | null;
+  onClose?: () => void;
 }
 
-export function Banner({ error }: BannerProps) {
+export function Banner({ error, onClose }: BannerProps) {
   return (
     <div className="banner" id="banner" role="alert" hidden={!error} data-testid="banner">
       {error && (
@@ -29,6 +30,11 @@ export function Banner({ error }: BannerProps) {
               </details>
             )}
           </div>
+          {onClose && (
+            <button type="button" className="btn flat ibtn" aria-label="Скрыть сообщение" title="Скрыть сообщение" onClick={onClose}>
+              <Icon name="close" />
+            </button>
+          )}
         </>
       )}
     </div>

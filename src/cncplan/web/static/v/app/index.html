@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-palette="t1" data-theme="t1">
+<html lang="ru" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,16 +7,17 @@
 <link rel="icon" type="image/png" href="/v/app/favicon.png">
 <link rel="apple-touch-icon" href="/v/app/apple-touch-icon.png">
     <script>
-      // Тема до отрисовки: сохранённый выбор, иначе настройка системы
+      // Тема и масштаб до отрисовки: сохранённый выбор (меню «Вид»), иначе тема системы и 100 %
       (function () {
-        var saved = null;
-        try { saved = localStorage.getItem('cncplan-theme'); } catch (e) {}
-        var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-        if (dark) { document.documentElement.dataset.palette = 't1-dark'; document.documentElement.dataset.theme = 't1-dark'; }
+        var theme = null, scale = null;
+        try { theme = localStorage.getItem('cncplan-theme'); scale = Number(localStorage.getItem('cncplan-scale')); } catch (e) {}
+        var dark = theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        if (dark) document.documentElement.dataset.theme = 'dark';
+        if (scale >= 80 && scale <= 160 && scale !== 100) document.documentElement.style.zoom = String(scale / 100);
       })();
     </script>
-    <script type="module" crossorigin src="/v/app/assets/index-DqdhvNi-.js"></script>
-    <link rel="stylesheet" crossorigin href="/v/app/assets/index-Dx7L2JqM.css">
+    <script type="module" crossorigin src="/v/app/assets/index-oMwQk4bA.js"></script>
+    <link rel="stylesheet" crossorigin href="/v/app/assets/index-D2HD8wvT.css">
   </head>
 <body>
 <div id="root"></div>

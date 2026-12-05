@@ -62,3 +62,7 @@ NP-K_*
 # ── Фронтенд (frontend/, сборка коммитится в src/cncplan/web/static/v/app/) ──
 node_modules/
 *.tsbuildinfo
+
+# Вибрационные записи и материалы АВИА лежат локально (data/vibro/README.md)
+/data/vibro/*
+!/data/vibro/README.md

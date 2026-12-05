@@ -1,0 +1,8 @@
+/* Вкладка «Вопросы»: вопросы технологу. Общие классы — styles/app.css. */
+
+/* Три текстовых столбца делят ширину, длинный текст переносится; столбцы не сжимаются в ноль */
+.docs-questions th:nth-child(2) { width: 32%; min-width: 150px; }
+.docs-questions th:nth-child(4) { width: 26%; min-width: 130px; }
+.docs-questions th:nth-child(5) { min-width: 150px; }
+.docs-questions td.wrap { vertical-align: top; }
+.docs-questions td.fit { vertical-align: top; padding-top: 4px; }

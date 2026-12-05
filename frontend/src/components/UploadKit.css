@@ -1,67 +1,84 @@
-/* Окно «Свой комплект»: одна колонка, крупные строки, без пилюль-статусов — статус знаком и цветом. */
+/* Окно «Свой комплект»: диалог поверх рабочего окна. Одна колонка: поле перетаскивания, обязательные файлы,
+   справочники цеха, строка состояния и кнопки. Статус файла — знаком и цветом, без плашек.
+   Только переменные tokens.css; кнопки — .btn / .btn.primary из styles/app.css. */
 
 .upload {
-  width: min(760px, calc(100vw - 48px)); max-height: calc(100vh - 48px); box-sizing: border-box; overflow-y: auto;
-  padding: 28px 32px 26px; border: 0; border-radius: var(--radius-lg); background: var(--color-surface); color: var(--color-text);
+  width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; padding: 0;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text);
+  box-shadow: var(--shadow); font-size: var(--fs);
 }
-.upload::backdrop { background: rgb(0 0 0 / 0.55); }
+.upload::backdrop { background: rgb(0 0 0 / 0.45); }
 
-.up-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.up-head h2 { margin: 0; font-size: var(--t-number); line-height: 1.1; }
-.up-x { border: 0; background: none; color: var(--color-neutral-700); font-size: 34px; line-height: 1; cursor: pointer; padding: 0 4px; }
-.up-x:hover { color: var(--color-text); }
+/* Шапка окна: как шапка панели */
+.up-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 0 6px 0 14px;
+  background: var(--panel-2); border-bottom: 1px solid var(--line);
+}
+.up-head h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.2; }
+.up-x {
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--text-2);
+  font-size: 20px; line-height: 1;
+}
+.up-x:hover { background: var(--hover); color: var(--text); }
 
-.up-lead { margin: 8px 0 0; font-size: var(--t-note); color: var(--color-neutral-800); }
-
-/* Группы файлов: обязательные и справочники цеха */
-.up-group { margin: 22px 0 0; font-size: var(--t-body); }
-.up-hint { margin: 4px 0 0; font-size: var(--t-note); color: var(--color-neutral-800); }
+.up-lead { margin: 12px 14px 0; color: var(--text-2); }
 
 /* Поле перетаскивания: пунктир, при наведении файлов — цветом акцента */
 .up-drop {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px;
-  padding: 18px 20px; border: 2px dashed var(--color-neutral-400); border-radius: 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 14px 0; padding: 10px 12px;
+  border: 1px dashed var(--text-3); border-radius: var(--radius); background: var(--panel-2);
 }
-.up-drop p { margin: 0; font-size: var(--t-body); color: var(--color-neutral-800); }
-.up-drop.over { border-color: var(--color-accent); background: var(--color-accent-100); }
+.up-drop p { margin: 0; color: var(--text-2); }
+.up-drop.over { border-color: var(--accent-fill); background: var(--sel); }
 .up-pick { flex: none; }
 
-/* Список файлов: знак, вид, имя файла, ссылка на пример */
-.up-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
-.up-list li { display: grid; grid-template-columns: 24px minmax(0, 1.1fr) minmax(0, 1fr) 72px; gap: 12px; align-items: baseline; font-size: var(--t-body); }
+/* Группы файлов: обязательные и справочники цеха */
+.up-group {
+  margin: 14px 0 0; padding: 5px 14px; font-size: var(--fs); font-weight: 600; background: var(--panel-2);
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line-soft);
+}
+/* Группа сразу под списком: линию даёт последняя строка списка */
+.up-list + .up-group { margin-top: 0; border-top: 0; }
+.up-hint { margin: 0; padding: 6px 14px; color: var(--text-2); border-bottom: 1px solid var(--line-soft); }
+
+/* Список файлов строками таблицы: знак, вид, имя файла, ссылка на пример или «убрать» */
+.up-list { list-style: none; margin: 0; padding: 0; }
+.up-list li {
+  display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 64px; gap: 10px; align-items: center;
+  min-height: var(--row); padding: 2px 14px; border-bottom: 1px solid var(--line-soft);
+}
 .up-list li > :last-child { justify-self: end; }
-.up-shop li { font-size: var(--t-note); }
-.up-list li.std .up-file { color: var(--color-neutral-700); }
 .up-mark { font-weight: 700; text-align: center; }
-.up-kind { font-weight: 700; }
-.up-file { color: var(--color-neutral-800); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.up-list li.ok .up-mark { color: var(--color-success); }
-.up-list li.need .up-mark, .up-list li.need .up-file { color: var(--color-neutral-700); }
-.up-list li.bad .up-mark, .up-list li.bad .up-file { color: var(--color-danger); }
-.up-sample { color: var(--color-accent); font-size: var(--t-note); }
+.up-kind { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-file { color: var(--text-2); font-family: var(--mono); font-size: 0.94em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-list li.ok .up-mark { color: var(--ok); }
+.up-list li.ok .up-file { color: var(--text); }
+.up-list li.need .up-mark, .up-list li.need .up-file, .up-list li.std .up-file { color: var(--text-3); font-family: var(--font); font-size: inherit; }
+.up-list li.bad .up-mark, .up-list li.bad .up-file { color: var(--bad); font-family: var(--font); font-size: inherit; }
+.up-sample { color: var(--accent); }
+.up-remove { width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--text-2); font-size: 18px; line-height: 1; }
+.up-remove:hover { background: var(--hover); color: var(--bad); }
 
-.up-error { margin: 16px 0 0; font-size: var(--t-body); font-weight: 600; color: var(--color-danger); }
+.up-error { margin: 0; padding: 8px 14px; color: var(--bad); font-weight: 500; border-top: 1px solid var(--line-soft); }
 
-.up-foot { display: flex; justify-content: flex-end; align-items: center; gap: 22px; margin-top: 24px; }
-/* Чего не хватает до расчёта — словами слева от кнопок */
-.up-status { margin: 0 auto 0 0; font-size: var(--t-note); color: var(--color-neutral-800); }
-.up-status.ok { color: var(--color-success); font-weight: 600; }
-.up-remove { border: 0; background: none; color: var(--color-neutral-700); font-size: 24px; line-height: 1; cursor: pointer; padding: 0 4px; }
-.up-remove:hover { color: var(--color-danger); }
-.up-cancel { border: 0; background: none; color: var(--color-neutral-800); font: inherit; font-size: var(--t-body); cursor: pointer; }
-.up-cancel:hover { color: var(--color-text); }
-.up-foot .btn-mid svg { fill: currentColor; stroke: none; width: 18px; height: 18px; }
-.up-foot .btn-mid:disabled { background: var(--color-neutral-300); color: var(--color-neutral-700); cursor: not-allowed; }
+/* Низ окна: чего не хватает до расчёта — словами слева, кнопки справа; длинный текст уходит строкой выше */
+.up-foot {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 14px;
+  background: var(--panel-2); border-top: 1px solid var(--line);
+}
+.up-list:last-of-type li:last-child { border-bottom: 0; }
+.up-status { flex: 1 1 260px; min-width: 0; margin: 0; line-height: 1.35; color: var(--text-2); }
+.up-status.ok { color: var(--ok); }
+.up-foot button { flex: none; }
+.up-foot .btn .ico { width: 14px; height: 14px; }
 
-/* Телефон: окно во весь экран; строка файла — вид и ссылка сверху, имя файла под ними */
+/* Узкое окно: строка файла — вид и ссылка сверху, имя файла под ними */
 @media (max-width: 720px) {
-  .upload { width: calc(100vw - 16px); max-width: none; max-height: calc(100dvh - 16px); padding: 20px 16px 18px; }
-  .up-drop { flex-direction: column; align-items: stretch; text-align: center; padding: 16px; }
-  .up-pick { width: 100%; }
-  .up-list li { grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px 10px; font-size: var(--t-note); }
+  .upload { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .up-drop { flex-direction: column; align-items: stretch; text-align: center; }
+  .up-list li { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 10px; padding-top: 4px; padding-bottom: 4px; }
   .up-list li .up-kind { grid-column: 2; grid-row: 1; }
-  .up-list li .up-file { grid-column: 2; grid-row: 2; font-size: 15px; }
+  .up-list li .up-file { grid-column: 2; grid-row: 2; }
   .up-list li > :last-child { grid-column: 3; grid-row: 1; }
-  .up-foot { flex-wrap: wrap; gap: 12px 18px; }
   .up-status { flex: 1 0 100%; }
 }

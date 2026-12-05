@@ -144,7 +144,7 @@ def list_runs(runs_root: Path) -> list[dict]:
             "id": run_dir.name, "created": run_created(run_dir.name, events),
             "part": run_part(run_dir, manifest), "status": manifest.get("status"),
             "base": base_id(manifest), "changes": change_texts(manifest),
-            "duration_s": run_duration(events),
+            "duration_s": run_duration(events), "kit": manifest.get("kit"),
         })
     return result
 
@@ -210,6 +210,11 @@ def forecast_summary(forecast: dict | None) -> dict | None:
                 "top_factors": [
                     {key: factor.get(key) for key in ("feature", "label_ru", "value", "contribution")}
                     for factor in item.get("top_factors") or []
+                ],
+                # Все признаки (новые прогоны): одинаковые строки на карточках всех станков
+                "factors": [
+                    {key: factor.get(key) for key in ("feature", "label_ru", "value", "contribution")}
+                    for factor in item.get("factors") or []
                 ],
             }
             for item in forecast.get("forecasts") or []
