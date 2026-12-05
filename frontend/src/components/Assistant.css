@@ -128,7 +128,9 @@
   font: inherit; line-height: 1.35;
 }
 .as-input:hover { border-color: var(--text-3); }
-.as-input:focus { outline: 2px solid var(--accent-fill); outline-offset: -1px; }
+/* В поле ввода при щелчке только курсор: без обводки и без смены рамки */
+.as-input:focus, .as-input:focus-visible { outline: none; }
+.as-input:focus:hover { border-color: var(--line); }
 .as-input::placeholder { color: var(--text-3); }
 .as-input:disabled { background: var(--panel-2); border-color: var(--line); cursor: default; }
 .as-send {
