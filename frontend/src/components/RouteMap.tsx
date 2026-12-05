@@ -13,22 +13,20 @@ export interface RouteMapProps {
   /** Ключ выбранной операции (format.opKey) или null. */
   selectedOp: string | null;
   onSelectOp: (opKey: string) => void;
+  /**
+   * Компактно (над 3D-моделью на «Маршруте»): дорожки и столбики ниже, тип станка в строку с кодом.
+   * Схема, модель и карточка операции помещаются в один экран.
+   */
+  compact?: boolean;
 }
 
-/* Размеры схемы в единицах viewBox: ширина, колонка подписей дорожек, зона столбиков, дорожка, зазор.
-   Схема и карточка операции под ней должны помещаться в экран 1440×900 без прокрутки. */
+/* Размеры схемы в единицах viewBox: ширина, колонка подписей дорожек, зона столбиков, дорожка, зазор,
+   радиусы узла операции, кольца выбранной и призрака. Полная схема и карточка операции под ней помещаются
+   в экран 1440×900; компактная оставляет место под 3D-модель. */
 const W = 1300;
-const LABEL_W = 200;
-const BARS_H = 100;
-const LANE_H = 54;
-const GAP = 6;
-/* Основание столбиков и наибольшая высота столбика. */
-const BAR_BASE = BARS_H - 14;
-const BAR_MAX = BARS_H - 50;
-/* Радиусы узла операции, кольца выбранной и призрака. */
-const NODE_R = 22;
-const SEL_R = 27;
-const GHOST_R = 18;
+interface Sizes { labelW: number; barsH: number; laneH: number; gap: number; nodeR: number; selR: number; ghostR: number }
+const FULL: Sizes = { labelW: 200, barsH: 100, laneH: 54, gap: 6, nodeR: 22, selR: 27, ghostR: 18 };
+const COMPACT: Sizes = { labelW: 270, barsH: 66, laneH: 40, gap: 4, nodeR: 18, selR: 22, ghostR: 15 };
 
 /** Плавная траектория через точки: между соседними узлами — S-образная кривая Безье. */
 function trajectory(points: readonly [number, number][]): string {
@@ -56,11 +54,16 @@ export function routeFacts(run: Pick<RunSummary, 'route'>): string[] {
     `${num(places, 0)} ${plural(places, ['рабочее место', 'рабочих места', 'рабочих мест'])}`,
     blocked ? `${num(blocked, 0)} ${plural(blocked, ['операция не назначена', 'операции не назначены', 'операций не назначены'])}` : '',
     batch != null ? `Партия ${num(batch, 0)} шт` : '',
-    total != null ? `${num(total, 1)} мин на партию` : '',
+    // Заблокированная операция: партия не будет изготовлена — времени партии нет
+    blocked ? 'Время на партию не определено' : total != null ? `${num(total, 1)} мин на партию` : '',
   ].filter(Boolean);
 }
 
-export function RouteMap({ run, selectedOp, onSelectOp }: RouteMapProps) {
+export function RouteMap({ run, selectedOp, onSelectOp, compact = false }: RouteMapProps) {
+  const { labelW: LABEL_W, barsH: BARS_H, laneH: LANE_H, gap: GAP, nodeR: NODE_R, selR: SEL_R, ghostR: GHOST_R } = compact ? COMPACT : FULL;
+  /* Основание столбиков и наибольшая высота столбика. */
+  const BAR_BASE = BARS_H - (compact ? 10 : 14);
+  const BAR_MAX = BARS_H - (compact ? 38 : 50);
   const ops = run.route?.ops || [];
   const machines: Record<string, Machine> = Object.fromEntries((run.machines || []).map((m) => [m.id, m]));
   const lanes = routeLanes(run);
@@ -100,10 +103,13 @@ export function RouteMap({ run, selectedOp, onSelectOp }: RouteMapProps) {
 
   return (
     <>
-      <div className="block-head">
-        <Facts className="block-line route-line" id="route-line" items={routeFacts(run)} />
-      </div>
-      <div className="route" id="route" data-testid="route-table">
+      {/* В компактной схеме (рядом с 3D-моделью) строки итогов нет: числа видны на схеме и в «Расчёте» */}
+      {!compact && (
+        <div className="block-head">
+          <Facts className="block-line route-line" id="route-line" items={routeFacts(run)} />
+        </div>
+      )}
+      <div className={`route${compact ? ' compact' : ''}`} id="route" data-testid="route-table">
         <svg ref={svgRef} viewBox={`-6 -6 ${W + 12} ${H + 12}`} role="group" aria-label="Маршрут по станкам">
           <g className="r-nodes">
             <text className="r-lane-type" x="0" y={BAR_BASE - 4}>мин на партию</text>
@@ -114,12 +120,23 @@ export function RouteMap({ run, selectedOp, onSelectOp }: RouteMapProps) {
               const m = id ? machines[id] : undefined;
               const off = m?.available === false;
               return (
-                <g key={id ?? '—'} className="r-lane-g">
+                <g key={id ?? '–'} className="r-lane-g">
                   <rect className={`r-lane ${off ? 'off' : ''}`} x="0" y={y} width={W} height={LANE_H} rx={LANE_H / 2} />
-                  <text className={`r-lane-id ${off ? 'off' : ''} ${id ? '' : 'none'}`} x="28" y={y + 25}>{id || 'нет'}</text>
-                  {off
-                    ? <text className="r-off" x="28" y={y + 45}>выключен</text>
-                    : <text className="r-lane-type" x="28" y={y + 45}>{m ? shortType(m.equipment_type) : id ? '' : 'станка'}</text>}
+                  {compact ? (
+                    <text x="22" y={y + LANE_H / 2 + 8}>
+                      <tspan className={`r-lane-id ${off ? 'off' : ''} ${id ? '' : 'none'}`}>{id || 'нет'}</tspan>
+                      <tspan className={off ? 'r-off' : 'r-lane-type'} dx="12">
+                        {off ? 'выключен' : m ? shortType(m.equipment_type) : id ? '' : 'станка'}
+                      </tspan>
+                    </text>
+                  ) : (
+                    <>
+                      <text className={`r-lane-id ${off ? 'off' : ''} ${id ? '' : 'none'}`} x="28" y={y + 25}>{id || 'нет'}</text>
+                      {off
+                        ? <text className="r-off" x="28" y={y + 45}>выключен</text>
+                        : <text className="r-lane-type" x="28" y={y + 45}>{m ? shortType(m.equipment_type) : id ? '' : 'станка'}</text>}
+                    </>
+                  )}
                 </g>
               );
             })}

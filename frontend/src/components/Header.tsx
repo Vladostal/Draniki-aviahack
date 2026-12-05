@@ -1,11 +1,12 @@
-// Шапка: бренд CNC-Plan и деталь обычным текстом рядом с ним, выбор комплекта, кнопка «Рассчитать».
+// Шапка: логотип и название Draniki, вкладки экранов, выбор комплекта, тема, кнопка «Рассчитать».
 // Группа A (port:run). Источник: clay: index.html 19–32; app.js renderKits, syncPartPill, setBusy, обработчики init.
-// Сохранены data-testid: topbar, part-pill (теперь — текст детали у бренда), kit-select, run-button.
+// Сохранены data-testid: topbar, kit-select, run-button. Деталь видна в выборе комплекта, у бренда её нет.
 
 import type { Kit } from '../types';
 import type { ScreenId, ScreenTab } from '../screens';
 import { useState } from 'react';
 import { Icon } from '../icons';
+import logoUrl from '../assets/logo.png';
 import './Header.css';
 
 export interface HeaderProps {
@@ -13,8 +14,6 @@ export interface HeaderProps {
   /** id выбранного комплекта; '' — комплектов нет (опция «комплектов нет»). */
   kitId: string;
   onKitChange: (kitId: string) => void;
-  /** Деталь рядом с брендом: деталь открытого прогона (во время расчёта — считаемая), иначе комплекта; «—» — не показывается. */
-  part: string;
   /** Идёт расчёт: выбор комплекта и кнопка заблокированы. */
   busy: boolean;
   /** «Рассчитать»: полный прогон выбранного комплекта. */
@@ -23,21 +22,23 @@ export interface HeaderProps {
   tabs?: ScreenTab[];
   screen?: ScreenId;
   onScreen?: (id: ScreenId) => void;
+  /** Кнопка «+» рядом со списком комплектов: открывает окно загрузки своего комплекта (UploadKit). */
+  onUpload?: () => void;
 }
 
-/** Подпись комплекта в списке: деталь («NP-03»); без детали — имя папки. Папка — в подсказке опции. */
+/** Подпись комплекта в списке: деталь («NP-03»); без детали — имя папки; загруженный — «NP-05 · свой». */
 function kitOptionLabel(kit: Kit): string {
-  return kit.part || kit.label;
+  const name = kit.part || kit.label;
+  return kit.uploaded ? `${name} · свой` : name;
 }
 
-export function Header({ kits, kitId, onKitChange, part, busy, onRun, tabs = [], screen, onScreen }: HeaderProps) {
+export function Header({ kits, kitId, onKitChange, busy, onRun, tabs = [], screen, onScreen, onUpload }: HeaderProps) {
   return (
     <header className="top" data-testid="topbar">
       <div className="wrap top-row">
-        {/* Деталь — продолжением бренда, как имя открытого файла; не пилюля */}
         <p className="brand">
-          CNC-Plan
-          <span className="brand-part" data-testid="part-pill" id="part-pill" hidden={!part || part === '—'}>{part}</span>
+          <img className="brand-logo" src={logoUrl} alt="" width={40} height={40} />
+          Draniki
         </p>
         {tabs.length > 0 && (
           // Экраны — обычные слова с подчёркиванием у текущего, не пилюли
@@ -66,6 +67,15 @@ export function Header({ kits, kitId, onKitChange, part, busy, onRun, tabs = [],
           </select>
           <Icon name="chevron" className="kit-chev" />
         </label>
+        {/* Свой комплект — отдельной кнопкой «+» рядом со списком, а не спрятанным пунктом внутри него */}
+        {onUpload && (
+          <button
+            type="button" className="theme-toggle kit-add" data-testid="kit-upload" disabled={busy}
+            aria-label="Загрузить свой комплект" title="Загрузить свой комплект: STEP, требования, задание" onClick={onUpload}
+          >
+            <Icon name="plus" />
+          </button>
+        )}
         <ThemeToggle />
         <button type="button" className="btn-big" id="run-button" data-testid="run-button" disabled={busy} onClick={onRun}>
           <Icon name="play" />
@@ -80,14 +90,14 @@ type Theme = 'light' | 'dark';
 
 /** Тема из атрибута, который выставил скрипт в index.html до отрисовки. */
 const currentTheme = (): Theme =>
-  (typeof document !== 'undefined' && document.documentElement.dataset.palette === 'clay-dark' ? 'dark' : 'light');
+  (typeof document !== 'undefined' && document.documentElement.dataset.palette === 't1-dark' ? 'dark' : 'light');
 
 /** Переключатель светлой и тёмной темы; выбор запоминается в браузере. */
 function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(currentTheme);
   const toggle = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
-    const palette = next === 'dark' ? 'clay-dark' : 'clay';
+    const palette = next === 'dark' ? 't1-dark' : 't1';
     document.documentElement.dataset.palette = palette;
     document.documentElement.dataset.theme = palette;
     try { localStorage.setItem('cncplan-theme', next); } catch { /* приватный режим: тема только на сессию */ }

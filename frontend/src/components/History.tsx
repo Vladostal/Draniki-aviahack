@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import type { RunListItem } from '../types';
-import { cap, runTime, seconds } from '../format';
+import { DASH, cap, runTime, seconds } from '../format';
 import { Icon } from '../icons';
 import { changeRu } from './ui';
 import './History.css';
@@ -84,13 +84,13 @@ export function History({ runs, currentId, busy, onOpen, onCompare }: HistoryPro
                 {picked ? ordered.indexOf(r.id) + 1 : ''}
               </button>
               <span className="h-time">{time}</span>
-              <span className="h-part">{r.part || '—'}</span>
+              <span className="h-part">{r.part || DASH}</span>
               <span className="h-what" title={changes.join('\n') || r.id}>
                 {what.map((w) => <span key={w} className={`h-ch ${changes.length ? '' : 'base'}`}>{w}</span>)}
                 {from && <span className="h-from">Из прогона {from}</span>}
                 {r.status === 'blocked' && <span className="h-flag tx-bad">Есть блокировки</span>}
               </span>
-              <span className="h-dur">{r.duration_s != null ? `${seconds(r.duration_s)} с` : '—'}</span>
+              <span className="h-dur">{r.duration_s != null ? `${seconds(r.duration_s)} с` : DASH}</span>
               <button
                 type="button" className="h-open" disabled={current || busy}
                 onClick={() => { if (!busy && !current) onOpen(r.id); }}

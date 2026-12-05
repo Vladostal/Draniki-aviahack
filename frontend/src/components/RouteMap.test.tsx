@@ -84,7 +84,26 @@ describe('RouteMap', () => {
     expect(container.querySelectorAll('.r-bar')).toHaveLength(9);
     expect(container.querySelector('.r-lane-id.none')?.textContent).toBe('нет');
     expect(facts(container.querySelector('#route-line')))
-      .toEqual(['9 операций', '3 рабочих места', '1 операция не назначена', 'Партия 50 шт', '1 007 мин на партию']);
+      // Партия с заблокированной операцией не будет изготовлена: сумму назначенных операций за время партии не выдаём
+      .toEqual(['9 операций', '3 рабочих места', '1 операция не назначена', 'Партия 50 шт', 'Время на партию не определено']);
+  });
+});
+
+describe('RouteMap compact', () => {
+  afterEach(cleanup);
+
+  it('компактная схема ниже полной, узлы и подписи станков те же', () => {
+    const height = (el: Element) => Number(el.querySelector('svg')?.getAttribute('viewBox')?.split(' ')[3]);
+    const full = render(<RouteMap run={run} selectedOp="OP10" onSelectOp={() => {}} />).container;
+    const fullH = height(full);
+    const fullNodes = full.querySelectorAll('.r-node').length;
+    cleanup();
+    const compact = render(<RouteMap run={run} selectedOp="OP10" onSelectOp={() => {}} compact />).container;
+    expect(height(compact)).toBeLessThan(fullH * 0.8);
+    expect(compact.querySelectorAll('.r-node').length).toBe(fullNodes);
+    expect(compact.querySelector('#route')?.className).toContain('compact');
+    expect(compact.querySelector('#route-line')).toBeNull();
+    expect([...compact.querySelectorAll('.r-lane-id')].map((t) => t.textContent)).toContain('M01');
   });
 });
 

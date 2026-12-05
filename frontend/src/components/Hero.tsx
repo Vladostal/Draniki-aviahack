@@ -1,12 +1,12 @@
 // Правая часть экрана «Расчёт»: только главное для оператора. Заголовок с деталью («Техпроцесс NP-03»),
 // строка фактов о прогоне отдельными элементами («Перезапуск», «M02 выключен», «Есть блокировки»),
 // у перезапуска — итог («8 операций перенесено M02 → M01») и крупные числа: операции, заблокированные,
-// минуты на партию, вопросы технологу. Проверки — строкой под числами и только если есть замечания.
+// минуты на партию, вопросы технологу и принятые допущения (если есть). Проверки — строкой под числами и только если есть замечания.
 // Во время расчёта чисел нет: прежний прогон не выдаётся за текущий. Знаков-разделителей «,», «;», «—» в строках нет.
 
 import type { ReactNode } from 'react';
 import type { Diff, JobKind, Kit, RunSummary } from '../types';
-import { STATUS_RU, cap, labeled, moment, num, plural, type StageState } from '../format';
+import { DASH, STATUS_RU, batchMinutes, cap, labeled, moment, num, plural, type StageState } from '../format';
 import { Facts, changeRu, cssVars, toneClass } from './ui';
 import './Hero.css';
 
@@ -28,7 +28,7 @@ export interface HeroProps {
 
 /** Крупное число сводки прогона. */
 interface MetricSpec {
-  id: 'ops' | 'blocked' | 'minutes' | 'questions';
+  id: 'ops' | 'blocked' | 'minutes' | 'questions' | 'assumptions';
   n: string;
   l: string;
   unit?: string;
@@ -37,13 +37,16 @@ interface MetricSpec {
 
 const OPS = ['операция', 'операции', 'операций'] as const;
 
-/** Числа прогона: операции, заблокированные (отдельным красным числом, если есть), минуты на партию, вопросы технологу. */
+/** Числа прогона: операции, заблокированные (отдельным красным числом, если есть), минуты на партию, вопросы технологу и принятые допущения. */
 function runMetrics(run: RunSummary): MetricSpec[] {
   const ops = run.route?.ops || [];
   const blockedN = ops.filter((o) => o.status === 'blocked').length;
   const batch = run.route?.batch_size;
   // Справки (severity info) — принятые допущения, а не вопросы: считаем так же, как экран «Документы»
   const asked = (run.questions || []).filter((q) => q.severity !== 'info').length;
+  // Допущения показываем отдельным числом: в «Вопросы_технологу.docx» они стоят строками «к сведению»,
+  // и «0 вопросов» без них расходится с документом
+  const assumed = (run.questions || []).length - asked;
   const metrics: MetricSpec[] = [{ id: 'ops', n: num(ops.length, 0), l: plural(ops.length, OPS) }];
   if (blockedN) {
     metrics.push({
@@ -52,9 +55,18 @@ function runMetrics(run: RunSummary): MetricSpec[] {
     });
   }
   metrics.push(
-    { id: 'minutes', n: num(run.route?.total_planned_minutes, 1), unit: 'мин', l: batch != null ? `на партию ${num(batch, 0)} шт` : 'на партию' },
+    // При заблокированной операции партия не будет изготовлена: сумма назначенных операций — не время партии
+    batchMinutes(run.route) === null && blockedN
+      ? { id: 'minutes', n: DASH, l: batch != null ? `время на партию ${num(batch, 0)} шт не определено` : 'время на партию не определено' }
+      : { id: 'minutes', n: num(run.route?.total_planned_minutes, 1), unit: 'мин', l: batch != null ? `на партию ${num(batch, 0)} шт` : 'на партию' },
     { id: 'questions', n: num(asked, 0), l: `${plural(asked, ['вопрос', 'вопроса', 'вопросов'])} технологу` },
   );
+  if (assumed) {
+    metrics.push({
+      id: 'assumptions', n: num(assumed, 0),
+      l: plural(assumed, ['принятое допущение', 'принятых допущения', 'принятых допущений']),
+    });
+  }
   return metrics;
 }
 

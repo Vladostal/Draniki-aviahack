@@ -264,7 +264,8 @@ def llm_settings(args: argparse.Namespace, env: dict[str, str], previous: LLMSet
     defaults = LLMSettings()
     provider = args.llm or (previous.provider if previous else env["CNCPLAN_LLM_PROVIDER"] or defaults.provider)
     inherited = previous if previous and provider == previous.provider else None
-    qwen = provider == "qwen" or (provider == "auto" and bool(env["QWEN_API_KEY"]))
+    # auto: Claude, если есть его ключ; Qwen — только явно или без ключа Claude (как effective_provider)
+    qwen = provider == "qwen" or (provider == "auto" and bool(env["QWEN_API_KEY"]) and not env["ANTHROPIC_API_KEY"])
     forecast_provider = args.forecast_provider or (inherited.forecast_provider if inherited else None)
     forecast_qwen = forecast_provider == "qwen" or (forecast_provider is None and qwen)
     qwen_model = env["QWEN_MODEL"] or QWEN_MODEL

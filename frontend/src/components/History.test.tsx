@@ -43,7 +43,7 @@ describe('History', () => {
     expect(row.querySelector('.h-open')?.textContent).toBe('Открыт');
     expect(screen.getByTestId(`history-${runs[1].id}`).querySelector('.h-what')?.textContent).toBe('Базовый прогон');
     expect(screen.getByTestId(`history-${runs[1].id}`).querySelector('.h-from')).toBeNull();
-    expect(screen.getByTestId(`history-${runs[2].id}`).querySelector('.h-dur')?.textContent).toBe('—');
+    expect(screen.getByTestId(`history-${runs[2].id}`).querySelector('.h-dur')?.textContent).toBe('–');
   });
 
   it('у прогона с блокировками — «Есть блокировки» отдельным элементом', () => {

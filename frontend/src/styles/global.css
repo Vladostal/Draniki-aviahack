@@ -19,15 +19,16 @@
   /* Числа: зазор до единицы («1 007 мин», «0,24 с») — в долях размера числа; отступ подписи под числом */
   --unit-gap: 0.15em;
   --label-gap: 10px;
-  /* Плотность крупных цифр: у Onest от 40px межбуквенный просвет заметен */
-  --track-display: -0.02em;
-  --track-number: -0.01em;
+  /* Плотность крупных цифр и заголовков, как у Т1: чем крупнее кегль, тем плотнее трекинг */
+  --track-display: -0.035em;
+  --track-number: -0.02em;
+  --track-title: -0.03em;
 }
 
 /* scroll-padding-top — высота липкой шапки (96px) с зазором: фокус по Tab не уходит под шапку */
 html { scroll-behavior: smooth; scroll-padding-top: 104px; }
-/* Пропорциональные цифры по умолчанию: в табличных у Onest «1» и запятая шириной в цифру «0»,
-   поэтому в крупных числах между цифрами видны дыры. tabular-nums — только у чисел в столбик. */
+/* Пропорциональные цифры по умолчанию: в табличных у гротесков «1» и запятая шириной в цифру «0»,
+   поэтому в крупных числах между цифрами видны дыры (у Golos Text так же). tabular-nums — только у чисел в столбик. */
 body { font-size: 18px; line-height: 1.5; min-height: 100vh; overflow-x: hidden; font-variant-numeric: proportional-nums; }
 .wrap { max-width: var(--wrap); margin: 0 auto; padding-inline: var(--gutter); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -51,21 +52,21 @@ button { font: inherit; color: inherit; }
 /* ---------- Кнопки ---------- */
 .btn-big, .btn-mid {
   display: inline-flex; align-items: center; justify-content: center; gap: 12px; cursor: pointer;
-  border: 0; border-radius: var(--radius-pill); font-family: var(--font-heading); font-weight: var(--font-heading-weight); line-height: 1;
-  background: var(--color-accent-700); color: var(--color-bg);
+  border: 0; border-radius: var(--radius-pill); font-family: var(--font-heading); font-weight: 600; line-height: 1;
+  background: var(--color-accent-600); color: var(--color-bg);
   transition: background 0.2s var(--ease-out), scale 0.3s var(--ease-spring);
 }
 .btn-big { min-height: 64px; padding: 0 34px 0 28px; font-size: 26px; }
 .btn-mid { min-height: 52px; padding: 0 26px 0 22px; font-size: 21px; }
-.btn-big:hover, .btn-mid:hover { background: var(--color-accent-800); }
-.btn-big:active, .btn-mid:active { background: var(--color-accent-900); scale: 0.97; }
+.btn-big:hover, .btn-mid:hover { background: var(--color-accent-700); }
+.btn-big:active, .btn-mid:active { background: var(--color-accent-800); scale: 0.97; }
 .btn-big:disabled, .btn-mid:disabled { background: var(--color-neutral-300); color: var(--color-neutral-700); cursor: not-allowed; scale: 1; }
 :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 
 /* ---------- Баннер ошибки ---------- */
 .banner {
   display: flex; gap: var(--space-4); align-items: flex-start; margin-top: var(--space-2);
-  padding: 22px 30px; border-radius: var(--radius-lg); background: var(--color-accent-200); color: var(--color-danger);
+  padding: 22px 30px; border-radius: var(--radius-lg); background: var(--color-alert-100); color: var(--color-danger);
   font-size: var(--t-body); font-weight: 600;
 }
 .banner .ico { margin-top: 2px; }
@@ -99,7 +100,7 @@ button { font: inherit; color: inherit; }
 /* ---------- Общие блоки ---------- */
 .block { padding-top: 88px; }
 .block-head { margin-bottom: 30px; }
-.block-head h2 { margin: 0; font-size: var(--t-title); line-height: 1.05; }
+.block-head h2 { margin: 0; font-size: var(--t-title); line-height: 1.05; letter-spacing: var(--track-title); }
 .block-line { margin: var(--label-gap) 0 0; font-size: var(--t-body); color: var(--color-neutral-800); max-width: 52em; }
 .head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(40px, 5vw, 96px); align-items: start; }

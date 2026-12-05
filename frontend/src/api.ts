@@ -4,7 +4,8 @@
 // ?mock=empty — прогонов ещё нет; ?mock=replan — расчёт с синтетическим возвратом A4 → A3.
 
 import type {
-  ApiError, Diff, Job, JobEvent, JobKind, JobStarted, Kit, RerunRequest, RunListItem, RunRequest, RunSummary,
+  ApiError, AssistantMessage, AssistantReply, Diff, Job, JobEvent, JobKind, JobStarted, Kit, KitTemplate, PartModel,
+  RerunRequest, RunListItem, RunRequest, RunSummary, UploadFile,
 } from './types';
 
 /** Ошибка запроса: текст из поля error ответа сервера и HTTP-код (0 — сеть недоступна). */
@@ -74,7 +75,24 @@ export interface Api {
   postRun(body: RunRequest): Promise<JobStarted>;
   postRerun(body: RerunRequest): Promise<JobStarted>;
   getJob(id: string): Promise<Job>;
+  /** 3D-модель детали: по комплекту (до расчёта) или по прогону (с шагами маршрута); null — модели нет. */
+  getModel(scope: 'kits' | 'runs', id: string): Promise<PartModel | null>;
+  /** Шаблоны CSV для оператора: пример детали и стандартные справочники цеха. */
+  getTemplates(): Promise<KitTemplate[]>;
+  /** Загрузка своего комплекта: сервер проверяет файлы и возвращает новый комплект. */
+  uploadKit(files: UploadFile[]): Promise<Kit>;
+  /** Вопрос помощнику технолога по данным прогона. */
+  ask(runId: string, messages: AssistantMessage[]): Promise<AssistantReply>;
 }
+
+/** Помощник: несколько запросов к базе и ответ модели — до минуты и больше. */
+export const ASSISTANT_TIMEOUT_MS = 120_000;
+
+/** Загрузка комплекта: файлы до десятков МБ в base64 и проверка комплекта (разбор STEP) на сервере. */
+export const UPLOAD_TIMEOUT_MS = 120_000;
+
+/** Модель строится из STEP при первом запросе (OCC): ждём дольше обычного ответа. */
+export const MODEL_TIMEOUT_MS = 60_000;
 
 const enc = encodeURIComponent;
 
@@ -89,6 +107,10 @@ export const realApi: Api = {
   postRun: (body) => http<JobStarted>('POST', '/api/run', body, 10_000),
   postRerun: (body) => http<JobStarted>('POST', '/api/rerun', body, 10_000),
   getJob: (id) => http<Job>('GET', `/api/jobs/${enc(id)}`),
+  getModel: (scope, id) => http<PartModel>('GET', `/api/${scope}/${enc(id)}/model`, undefined, MODEL_TIMEOUT_MS),
+  getTemplates: () => http<KitTemplate[]>('GET', '/api/templates'),
+  uploadKit: (files) => http<Kit>('POST', '/api/kits', { files }, UPLOAD_TIMEOUT_MS),
+  ask: (runId, messages) => http<AssistantReply>('POST', '/api/assistant', { run: runId, messages }, ASSISTANT_TIMEOUT_MS),
 };
 
 /** Клиент по адресу страницы: ?mock (любое значение) — образцы, иначе сервер. */
@@ -201,6 +223,23 @@ export function createMockApi(mode: string | null): Api {
     async compareRuns(before, after) {
       const { rerun } = await samples();
       return { ...structuredClone(rerun.diff as Diff), before, after };
+    },
+    // Сетку детали строит сервер из STEP (OCC); у образцов STEP нет — 3D-вида в режиме ?mock нет
+    async getModel() {
+      return null;
+    },
+    // Образцы без сервера: загружать некуда, шаблонов нет
+    async getTemplates() {
+      return [];
+    },
+    async uploadKit() {
+      throw new HttpError('В режиме образцов загрузка комплекта недоступна: откройте интерфейс через сервер', 0);
+    },
+    async ask() {
+      return {
+        answer: 'В режиме образцов помощник не работает: ему нужна база прогона на сервере.',
+        queries: [], files: [], mode: 'offline', blocked: false, unverified: [],
+      };
     },
     async postRun() {
       const { base, replan } = await samples();

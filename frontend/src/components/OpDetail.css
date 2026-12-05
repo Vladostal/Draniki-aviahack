@@ -21,7 +21,7 @@
 .cand-d { margin: var(--label-gap) 0 0; font-size: var(--t-note); line-height: 1.35; color: var(--color-neutral-800); }
 .cand.chosen { background: var(--color-accent-700); color: var(--color-bg); }
 .cand.chosen .cand-d { color: var(--color-accent-100); }
-.cand.feasible { background: var(--color-accent-2-200); }
+.cand.feasible { background: var(--color-accent-100); }
 .cand.rejected .cand-id { color: var(--color-neutral-700); }
 .cands-skip { margin: 16px 0 0; font-size: var(--t-note); color: var(--color-neutral-700); }
 

@@ -1,0 +1,47 @@
+/* 3D-вид детали на экране «Маршрут»: под схемой — крупная модель слева и короткая карточка операции справа.
+   Без рамки и фона — деталь стоит прямо на странице. Подписи не мельче 18px. */
+
+/* «Маршрут» в один экран: строка итогов и компактная схема сверху по своей высоте, модель и карточка
+   операции занимают всё место до низа окна (шапка — 96px). На низком окне — не меньше 280px и прокрутка. */
+main[data-screen="route"] #route-block:has(.part-stage) {
+  display: flex; flex-direction: column; box-sizing: border-box;
+  height: calc(100dvh - 96px); min-height: 640px; padding-top: 14px; padding-bottom: 18px;
+}
+#route-block:has(.part-stage) .block-head { margin-bottom: 10px; }
+.route-work { margin-top: 10px; }
+#route-block:has(.part-stage) .route-work { flex: 1 1 0; min-height: 280px; display: flex; }
+
+.part-stage {
+  flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: clamp(24px, 3vw, 64px);
+  grid-template-rows: minmax(0, 1fr); height: 100%;
+}
+/* Холст — поверх области абсолютно: его собственный размер (атрибуты width/height) не раздувает строку сетки */
+.part-view { position: relative; min-width: 0; min-height: 0; height: 100%; overflow: hidden; cursor: grab; touch-action: none; }
+.part-view:active { cursor: grabbing; }
+.part-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+
+/* «Исходный вид»: небольшая кнопка-контур в правом верхнем углу модели */
+.part-home {
+  position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border: 1.5px solid var(--color-neutral-400); border-radius: 12px; background: var(--color-bg);
+  color: var(--color-text); font: inherit; font-size: var(--t-note); cursor: pointer;
+}
+.part-home:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.part-home svg { width: 18px; height: 18px; }
+
+/* Подпись о несрезанном материале — в левом нижнем углу модели */
+.part-caption { position: absolute; left: 0; bottom: 8px; margin: 0; font-size: var(--t-body); line-height: 1.35; font-weight: 600; pointer-events: none; }
+
+/* Справа: карточка операции сверху, «Весь маршрут» прижат к низу — на одном месте у любой операции */
+.part-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding-top: 4px; }
+.part-side .op-brief { min-height: 0; overflow: hidden; }
+.part-play { align-self: flex-start; flex: none; margin-top: auto; }
+.part-play svg { fill: currentColor; stroke: none; width: 18px; height: 18px; }
+
+/* Узкое окно: модель над карточкой, экран прокручивается */
+@media (max-width: 860px) {
+  main[data-screen="route"] #route-block:has(.part-stage) { height: auto; min-height: 0; }
+  .part-stage { grid-template-columns: 1fr; height: auto; }
+  .part-view { height: 380px; }
+  .part-play { margin-top: 24px; }
+}

@@ -9,7 +9,6 @@
 .g-track { fill: none; stroke: var(--color-neutral-300); stroke-width: 8; stroke-linecap: round; }
 .g-edge[data-back="on"] .g-track { stroke: var(--color-neutral-400); stroke-width: 6; stroke-dasharray: 2 16; }
 .g-flow { fill: none; stroke: var(--color-accent-600); stroke-width: 8; stroke-linecap: round; }
-.g-flow[data-cached="on"] { stroke: var(--color-neutral-500); }
 .g-edge[data-back="on"] .g-flow { stroke: var(--color-accent-2-600); stroke-width: 6; }
 .g-head { fill: var(--color-neutral-400); }
 .g-head-on { fill: var(--color-accent-2-600); }
@@ -20,7 +19,6 @@
 
 /* Посылка: круг, едет по трубе (SMIL animateMotion), под узлом-получателем исчезает */
 .g-parcel { fill: var(--color-accent-700); stroke: var(--color-bg); stroke-width: 4; }
-.g-parcel[data-tone="cached"] { fill: var(--color-neutral-600); }
 .g-parcel[data-tone="back"] { fill: var(--color-accent-2-700); }
 /* К концу пути посылка гаснет: не остаётся полукругом на краю узла */
 .g-stage[data-motion="on"] .g-parcel { animation: g-parcel-out 0.62s linear both; }
@@ -29,7 +27,6 @@
 /* ---------- Подписи рёбер: второстепенны — мельче и легче имён агентов, одна строка ---------- */
 .g-label { font-family: var(--font-body); font-size: 17px; font-weight: 500; fill: var(--color-neutral-800); }
 .g-label .g-num { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 21px; font-variant-numeric: proportional-nums; fill: var(--color-accent-700); }
-.g-label[data-cached="on"], .g-label[data-cached="on"] .g-num { fill: var(--color-neutral-700); }
 .g-label[data-back="on"], .g-label[data-back="on"] .g-num { fill: var(--color-accent-2-800); }
 /* Подпись на трубе: подложка цвета фона, труба уходит под текст */
 .g-label[data-pipe="on"] {
@@ -63,15 +60,18 @@
 .g-node[data-st="running"] .g-id { fill: var(--color-accent-2-900); }
 .g-node[data-st="done"] .g-disc { fill: var(--color-accent-700); stroke: var(--color-accent-700); }
 .g-node[data-st="done"] .g-id { fill: var(--color-bg); }
-/* Из кэша: приглушён, но читается — номер шагом 700 нейтральной шкалы */
-.g-node[data-st="cached"] .g-disc { fill: var(--color-neutral-300); stroke: var(--color-neutral-300); }
-.g-node[data-st="cached"] .g-id, .g-node[data-st="cached"] .g-name { fill: var(--color-neutral-700); }
+/* Из базового прогона (перезапуск): агент передаёт свой результат дальше так же, как пересчитанный, —
+   узел, труба и посылка того же цвета и с той же анимацией. Раньше они были серыми, и казалось,
+   что в маршрут идут только нормативы. Что результат взят из базы, говорит подпись и диктор. */
+.g-node[data-st="cached"] .g-disc { fill: var(--color-accent-700); stroke: var(--color-accent-700); }
+.g-node[data-st="cached"] .g-id { fill: var(--color-bg); }
 .g-node[data-st="replan"] .g-disc { fill: var(--color-accent-2-300); stroke: var(--color-accent-2-600); }
 .g-node[data-st="replan"] .g-id { fill: var(--color-accent-2-900); }
 .g-node[data-st="failed"] .g-disc { fill: var(--color-danger); stroke: var(--color-danger); }
 .g-node[data-st="failed"] .g-id { fill: var(--color-bg); }
 .g-node[data-st="stopped"] .g-disc { fill: var(--color-neutral-300); stroke: var(--color-neutral-300); }
 .g-stage[data-motion="on"] .g-node[data-st="done"] .g-disc,
+.g-stage[data-motion="on"] .g-node[data-st="cached"] .g-disc,
 .g-stage[data-motion="on"] .g-node[data-st="replan"] .g-disc { animation: g-pop 0.5s var(--ease-spring); }
 @keyframes g-spin { to { rotate: 360deg; } }
 @keyframes g-pop { from { scale: 0.7; } }

@@ -3,11 +3,12 @@
 
 .forecast { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 28px; }
 .fc {
-  padding: 34px 38px 36px; border-radius: var(--radius-xl); background: var(--color-accent-2-100);
+  padding: 34px 38px 36px; border-radius: var(--radius-xl); background: var(--color-accent-100);
   animation: rise-in var(--dur-in) var(--ease-out) backwards; animation-delay: calc(var(--i) * var(--stagger-step));
 }
-.fc.lv-medium { background: var(--color-accent-100); }
-.fc.lv-high, .fc.failure { background: var(--color-accent-200); }
+/* Риск светофором в тонах Т1: низкий — фирменный циан, средний — янтарь, высокий и отказ — коралл */
+.fc.lv-medium { background: var(--color-warn-100); }
+.fc.lv-high, .fc.failure { background: var(--color-alert-200); }
 .fc.lv-unknown { background: var(--color-surface); }
 /* Станок выключен в этом расчёте: нейтральная карточка без факторов */
 .fc.off { background: var(--color-surface); }
@@ -15,9 +16,9 @@
 .fc-risk {
   margin: 22px 0 var(--label-gap); font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: var(--t-number); line-height: 1.05;
   letter-spacing: var(--track-number);
-  color: var(--color-accent-2-700);
+  color: var(--color-accent-700);
 }
-.fc.lv-medium .fc-risk { color: var(--color-accent-700); }
+.fc.lv-medium .fc-risk { color: var(--color-warning); }
 .fc.lv-high .fc-risk, .fc.failure .fc-risk { color: var(--color-danger); }
 .fc.nodata .fc-risk { color: var(--color-warning); }
 .fc.off .fc-risk, .fc.lv-unknown .fc-risk { color: var(--color-neutral-700); }
@@ -26,7 +27,7 @@
 .fc-sub sup { font-size: 0.7em; line-height: 0; }
 .fc-data { font-weight: 700; color: var(--color-text); }
 
-/* Факторы: полоска — доля вклада; первый выделен терракотой только при среднем и высоком риске или отказе */
+/* Факторы: полоска — доля вклада; первый выделен фирменным цианом только при среднем и высоком риске или отказе */
 .factor { margin-top: 16px; }
 .factor-row { display: flex; justify-content: space-between; gap: 14px; font-size: var(--t-note); line-height: 1.3; }
 /* Доли факторов стоят столбиком справа: табличные цифры держат разряды друг под другом */

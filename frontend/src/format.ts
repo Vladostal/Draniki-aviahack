@@ -3,9 +3,12 @@
 // Перенесено из варианта clay (static/v/clay/app.js).
 
 import type {
-  AgentId, Candidate, Diff, DocItem, JobEvent, Kit, OpStatus, RiskLevel, RouteOp, RunListItem, RunStatus,
+  AgentId, Candidate, Diff, DocItem, JobEvent, Kit, OpStatus, RiskLevel, RouteOp, RouteSummary, RunListItem, RunStatus,
   RunSummary, Severity, Verdict,
 } from './types';
+
+/** Пустое значение и замена длинного тире: короткое тире «–». */
+export const DASH = '–';
 
 /* ---------- Справочники интерфейса ---------- */
 
@@ -131,7 +134,7 @@ export function agentName(id: string | null | undefined): string {
 export function labeled<K extends string>(
   dict: Partial<Record<K, Labeled>>, key: string | null | undefined, fallback: PillTone = 'warn',
 ): Labeled {
-  return dict[key as K] ?? [key ?? '—', fallback];
+  return dict[key as K] ?? [key ?? DASH, fallback];
 }
 
 /** Уровень риска по-русски. */
@@ -151,8 +154,17 @@ function ruNumber(value: number, options: Intl.NumberFormatOptions): string {
 }
 
 /** Число по-русски с не более чем digits знаками после запятой; пустое — «—». */
+/**
+ * Время на готовую партию, мин, или null: при заблокированной операции партия не будет изготовлена,
+ * и сумма назначенных операций — не время партии (как RoutePlan.full_batch_minutes на сервере).
+ */
+export function batchMinutes(route: Pick<RouteSummary, 'ops' | 'total_planned_minutes'> | null | undefined): number | null {
+  if (!route || route.ops.some((o) => o.status === 'blocked')) return null;
+  return route.total_planned_minutes ?? null;
+}
+
 export function num(value: number | string | null | undefined, digits = 1): string {
-  if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return '—';
+  if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return DASH;
   return ruNumber(Number(value), { maximumFractionDigits: digits });
 }
 
@@ -163,7 +175,7 @@ export function fixed(value: number, digits: number): string {
 
 /** Секунды: два знака до 10 с, один — дальше; меньше 0,01 — «<0,01». */
 export function seconds(value: number | null | undefined): string {
-  if (value === null || value === undefined) return '—';
+  if (value === null || value === undefined) return DASH;
   if (value > 0 && value < 0.01) return '<0,01';
   const digits = value < 10 ? 2 : 1;
   return ruNumber(Number(value), { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -182,7 +194,7 @@ export interface RiskParts {
 
 /** Риск по частям: меньше 0,001 — мантисса и степень («3,0» и «−7»), иначе обычное число. */
 export function riskParts(value: number | null | undefined): RiskParts {
-  if (value === null || value === undefined) return { mantissa: '—', exponent: null };
+  if (value === null || value === undefined) return { mantissa: DASH, exponent: null };
   if (value === 0) return { mantissa: '0', exponent: null };
   if (Math.abs(value) < 0.001) {
     const [mant, exp] = Number(value).toExponential(1).split('e');
@@ -215,7 +227,7 @@ function factorUnit(feature: string): string {
  * с единицей A08: доли share_* в процентах, вибрация в мм/с, нагрузка в %, часы в ч.
  */
 export function factorValue(value: number | string | null | undefined, feature?: string | null): string {
-  if (typeof value !== 'number') return value ?? '—';
+  if (typeof value !== 'number') return value ?? DASH;
   if (feature && feature.startsWith('share_')) return `${num(value * 100, 0)} %`;
   const a = Math.abs(value);
   const text = num(value, a < 10 ? (feature ? 2 : 3) : a < 100 ? 1 : 0);
@@ -227,7 +239,7 @@ export function factorValue(value: number | string | null | undefined, feature?:
 
 /**
  * Строка бэкенда для показа: e-нотация → «1,3 × 10⁻⁷», десятичная точка → запятая,
- * уровни low/medium/high/unknown → по-русски. Даты «28.11.2026» и ключи «A05_01.M02» не трогает.
+ * уровни low/medium/high/unknown → по-русски, длинное тире → короткое. Даты «28.11.2026» и ключи «A05_01.M02» не трогает.
  */
 export function ruText(text: string | null | undefined): string {
   if (text === null || text === undefined) return '';
@@ -238,7 +250,9 @@ export function ruText(text: string | null | undefined): string {
     .replace(/(?<![\w.])(\d+(?:\.\d+)?)e([+-]?\d+)(?!\w|\.\d)/gi, (m) => risk(Number(m)))
     // Число и в конце фразы («Ra 1.6.»): после него не цифра и не «.цифра» — даты «28.11.2026» не задеты
     .replace(/(?<![\d.])(\d+)\.(\d+)(?!\d|\.\d)/g, '$1,$2')
-    .replace(/\b(low|medium|high|unknown)\b/g, (m) => LEVEL_RU[m as RiskLevel]);
+    .replace(/\b(low|medium|high|unknown)\b/g, (m) => LEVEL_RU[m as RiskLevel])
+    // Длинное тире бэкенда («M02 — недоступен», «n — 2/3») — коротким: на экране длинных тире нет
+    .replace(/—/g, DASH);
 }
 
 /** Подпись «было → стало», разбитая по стрелкам: между частями рисуется иконка arrow. */
@@ -248,11 +262,11 @@ export function arrowParts(text: string | null | undefined): string[] {
 
 /** Значение поля из diff: число с запятой, список через пробел, статус по-русски. */
 export function fieldValue(field: string, value: unknown): string {
-  if (value === null || value === undefined || value === '') return '—';
-  if (Array.isArray(value)) return value.length ? value.map((x) => ruText(String(x))).join(' ') : '—';
+  if (value === null || value === undefined || value === '') return DASH;
+  if (Array.isArray(value)) return value.length ? value.map((x) => ruText(String(x))).join(' ') : DASH;
   if (typeof value === 'number') return num(value, 2);
   if (field === 'status') return labeled(OP_STATUS_RU, String(value))[0];
-  if (field === 'reason_code') return reasonRu(String(value)) ?? '—';
+  if (field === 'reason_code') return reasonRu(String(value)) ?? DASH;
   return ruText(String(value));
 }
 
@@ -346,7 +360,7 @@ export function plural(n: number, forms: readonly [string, string, string]): str
 /** Момент «2026-11-28T09:00:00+03:00» → «28.11.2026 09:00» (время как записано, мск). */
 export function moment(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(iso || '');
-  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}` : (iso || '—');
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}` : (iso || DASH);
 }
 
 /** Время прогона для истории по Москве: created (ISO) или из id «20261205T051539-…» (UTC). */
@@ -381,7 +395,7 @@ export const opKey = (o: OpRef): string => o.op_code || `seq-${o.seq}`;
 /** Подпись операции: «OP10» или «поз. 060». */
 export const opLabel = (o: OpRef): string => o.op_code || `поз. ${o.seq}`;
 /** Короткая подпись в узле маршрута: «10» или номер позиции. */
-export const opShort = (o: OpRef): string => (o.op_code ? o.op_code.replace(/^OP/, '') : String(o.seq ?? '—'));
+export const opShort = (o: OpRef): string => (o.op_code ? o.op_code.replace(/^OP/, '') : String(o.seq ?? DASH));
 
 /** Кандидат, которого справочник A05 вообще не допускает к операции. */
 export const notAllowed = (c: Candidate): boolean => c.verdict === 'rejected' && /^NOT_ALLOWED/.test(c.reason_code || '');
