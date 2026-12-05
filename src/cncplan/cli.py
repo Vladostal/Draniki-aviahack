@@ -27,6 +27,7 @@ from .orchestrator.diff import diff_runs, render_markdown, summary_lines  # noqa
 from .orchestrator.runner import (  # noqa: E402
     DEFAULT_PLUGINS, MODELS, chain_summary, code_hash, execute, new_run_dir, read_manifest, save,
 )
+from .orchestrator.timing import RunTiming  # noqa: E402
 
 CONTROL_HELP = "Разрешить комплект контрольной детали и файлы изменения, выданные жюри на защите"
 
@@ -52,6 +53,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим из .env")
     run.add_argument("--norms-model")
     run.add_argument("--route-model")
+    run.add_argument("--forecast-model", help="Модель Claude для пояснения A6; по умолчанию A6_LLM_MODEL или Sonnet")
     run.add_argument("--output", type=Path, default=Path("runs"))
 
     rerun = commands.add_parser("rerun", help="Повторить расчёт после изменения условий")
@@ -68,6 +70,9 @@ def parser() -> argparse.ArgumentParser:
     rerun.add_argument("--telemetry", type=Path, help="Новые показания A08")
     rerun.add_argument("--dry-run", action="store_true")
     rerun.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим базового прогона")
+    rerun.add_argument("--forecast-model", help="Замена модели Claude для A6 из базового прогона")
+    rerun.add_argument("--refresh-forecast-explanation", action="store_true",
+                       help="Запросить новое пояснение A6, даже если сохранённое ещё подходит")
     rerun.add_argument("--output", type=Path)
     rerun.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
 
@@ -116,6 +121,7 @@ def write_diff(diff: dict, folder: Path) -> tuple[Path, Path]:
 
 def rerun(args: argparse.Namespace) -> int:
     """Пересчёт базового прогона с изменёнными условиями; результат — новый прогон и diff."""
+    timing = RunTiming()
     base = participant_path(args.base)
     previous = read_manifest(base)
     allowed = args.allow_control_kit or previous.control_kit_allowed
@@ -164,18 +170,28 @@ def rerun(args: argparse.Namespace) -> int:
 
     run_dir = new_run_dir(args.output or base.parent)
     try:
-        kit = build_kit(previous.kit, previous.common, editor.materialize(run_dir / "inputs"), override)
+        with timing.stage("load_kit"):
+            kit = build_kit(previous.kit, previous.common, editor.materialize(run_dir / "inputs"), override)
     except Exception:
         shutil.rmtree(run_dir)
         raise
+    llm = previous.llm
+    if args.llm:
+        llm = llm.model_copy(update={"provider": args.llm, "forecast_enabled": args.llm in {"auto", "anthropic"}})
+    if args.forecast_model:
+        llm = llm.model_copy(update={"forecast_model": args.forecast_model})
     path, manifest = execute(
         kit, kit.order.as_of, run_dir.parent, plugins=previous.plugins, reports={}, changes=all_changes,
         base=base, run_dir=run_dir, source_inputs=previous.source_inputs,
         as_of_source="cli" if override else "order", control_kit_allowed=allowed,
-        llm=previous.llm.model_copy(update={"provider": args.llm or previous.llm.provider}),
+        llm=llm,
+        timing=timing,
+        refresh_forecast_explanation=args.refresh_forecast_explanation,
     )
-    diff = diff_runs(base, path)
-    diff_json, diff_md = write_diff(diff, path)
+    with timing.stage("diff"):
+        diff = diff_runs(base, path)
+        diff_json, diff_md = write_diff(diff, path)
+    save(path / "timing.json", timing.snapshot())
     report(chain_summary(path, manifest) + ["", "Сравнение с базовым прогоном:"] + summary_lines(diff))
     output({
         "run_dir": str(path), "status": manifest.status, "diff": str(diff_json), "diff_md": str(diff_md),
@@ -186,8 +202,10 @@ def rerun(args: argparse.Namespace) -> int:
 
 def run(args: argparse.Namespace) -> int:
     """Полный прогон комплекта всеми агентами (встроенные адаптеры, переопределяемые флагами)."""
+    timing = RunTiming()
     as_of = parse_as_of(args.as_of)
-    kit = load_kit(args.kit, args.common, args.telemetry, as_of)
+    with timing.stage("load_kit"):
+        kit = load_kit(args.kit, args.common, args.telemetry, as_of)
     reports = {agent: path for agent, path in {"A2": args.geometry, "A6": args.forecast}.items() if path}
     chosen = DEFAULT_PLUGINS | parse_plugins(args.agent)
     for agent in ("A2", "A6"):
@@ -205,8 +223,11 @@ def run(args: argparse.Namespace) -> int:
             provider=args.llm or env["CNCPLAN_LLM_PROVIDER"] or defaults.provider,
             norms_model=args.norms_model or env["CNCPLAN_NORMS_MODEL"] or defaults.norms_model,
             route_model=args.route_model or env["CNCPLAN_ROUTE_MODEL"] or defaults.route_model,
+            forecast_model=args.forecast_model or env["A6_LLM_MODEL"] or defaults.forecast_model,
+            forecast_enabled=args.llm not in {"none", "stub"},
         ),
         api_key=env["ANTHROPIC_API_KEY"],
+        timing=timing,
     )
     report(chain_summary(path, manifest))
     output({"run_dir": str(path), "status": manifest.status, "llm_status": manifest.llm_status})

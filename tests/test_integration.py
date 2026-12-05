@@ -1,10 +1,13 @@
 """Интеграционная проверка A1/A3 на комплекте участника и учебных выходах A2/A6."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
 from anthropic import Anthropic
+from pytest import approx
 
 from cncplan.cli import main
 from cncplan.io.kit_loader import load_kit
@@ -179,17 +182,20 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     def respond(request):
         """Поддельный ответ API сообщений."""
         assert request.url.path == "/v1/messages"
+        assert request.headers["x-api-key"] == "test-only-key"
         body = json.loads(request.content)
         assert body["output_config"]["format"]["type"] == "json_schema"
         assert body["output_config"]["effort"] == "low"
         assert body["max_tokens"] == 1600
         requests.append(body)
         model = body["model"]
-        text = {
-            1: "Применимо правило U03.",
-            2: "OP25 назначена на M01.",
-            3: "Для уступа нужна фреза Ø999.",
-        }[len(requests)]
+        prompt = body["messages"][0]["content"]
+        if prompt.startswith("Кратко опиши готовые оценки риска"):
+            text = "Оценка риска рассчитана на 24 ч."
+        else:
+            text = {1: "Применимо правило U03.", 2: "OP25 назначена на M01."}.get(
+                len(requests), "Для уступа нужна фреза Ø999.",
+            )
         return httpx.Response(200, headers={"request-id": "req_test"}, json={
             "id": f"msg_{len(requests)}", "type": "message", "role": "assistant", "model": model,
             "content": [{"type": "text", "text": json.dumps({"text": text})}],
@@ -200,19 +206,70 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(provider, "Anthropic", lambda **kwargs: Anthropic(
         **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(respond)),
     ))
-    result = cli_run(tmp_path, capsys, "--llm", "anthropic")
+    result = cli_run(tmp_path, capsys, "--llm", "anthropic", "--forecast-model", "claude-haiku-5-5")
     run_dir = Path(result["run_dir"])
-    assert result["llm_status"] == {"A1": "ok", "A3": "ok"}
-    assert [item["model"] for item in requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert result["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
+    assert [item["model"] for item in requests] == ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    forecast_prompt = requests[2]["messages"][0]["content"]
+    assert '"horizon_h": 24' in forecast_prompt
+    assert '"machine_id": "M01"' in forecast_prompt
+    assert read_json(run_dir / "06_forecast.anthropic.json")["status"] == "ok"
     assert read_json(run_dir / "03_route.anthropic.json")["text"] == "OP25 назначена на M01."
+    assert {stage["stage"] for stage in read_json(run_dir / "timing.json")["stages"]} >= {
+        "load_kit", "A1", "A2", "A3", "A6",
+    }
+
+    collector = Path(__file__).resolve().parents[1] / "scripts" / "measure_run.py"
 
     assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
     next_run = json.loads(capsys.readouterr().out)
     next_dir = Path(next_run["run_dir"])
-    assert len(requests) == 3
-    assert next_run["llm_status"] == {"A1": "ok", "A3": "fallback"}
+    assert len(requests) == 4
+    assert next_run["llm_status"] == {"A1": "ok", "A3": "fallback", "A6": "ok"}
     assert read_json(next_dir / "03_route.anthropic.json")["reason"] == "UNKNOWN_FACT_TOKEN"
+    assert read_json(next_dir / "06_forecast.anthropic.json") == read_json(run_dir / "06_forecast.anthropic.json")
     assert operation_map(next_dir)["OP25"]["machine_id"] == "M02"
+    assert "diff" in {stage["stage"] for stage in read_json(next_dir / "timing.json")["stages"]}
+    report_dir = tmp_path / "metrics"
+    subprocess.run([sys.executable, str(collector), str(run_dir), str(next_dir), "--out", str(report_dir)], check=True)
+    initial, updated = read_json(report_dir / "metrics.json")["runs"]
+    assert initial["api"]["calls"] == 3
+    assert initial["api"]["tokens_total"] == 60
+    assert initial["api"]["estimated_usd"] == approx(0.000132)
+    assert updated["agents"]["A1"]["api"]["reused"] == 1
+    assert updated["agents"]["A1"]["api"]["estimated_usd"] == 0
+    assert updated["agents"]["A3"]["api"]["fallback"]["passed"] == 1
+    a6_api = updated["agents"]["A6"]["api"]
+    assert (a6_api["calls"], a6_api["reused"], a6_api["tokens_total"], a6_api["estimated_usd"]) == (0, 1, 0, 0)
+    assert updated["api"]["tokens_total"] == 20
+    assert updated["api"]["estimated_usd"] == approx(0.00012)
+
+    costs = read_json(report_dir / "costs.json")
+    assert costs["currency"] == "USD"
+    base_cost, rerun_cost = costs["runs"]
+    assert base_cost["run_id"] == run_dir.name
+    assert base_cost["total_estimated_usd"] == approx(0.000132)
+    assert base_cost["agents"]["A3"]["estimated_usd"] == approx(0.00012)
+    assert base_cost["agents"]["A2"]["estimated_usd"] == 0
+    assert rerun_cost["agents"]["A6"]["cached_explanations"] == 1
+    assert rerun_cost["agents"]["A6"]["estimated_usd"] == 0
+    assert costs["average_per_run"]["saved:rerun"]["total_average_usd"] == approx(0.00012)
+
+    def rerun_with_new_a6(*flags):
+        """Запрашивает пересчёт и проверяет, что отправлен новый запрос A6."""
+        before = len(requests)
+        assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no", *flags]) == 0
+        rerun_dir = Path(json.loads(capsys.readouterr().out)["run_dir"])
+        assert len(requests) == before + 2
+        assert requests[-1]["messages"][0]["content"].startswith("Кратко опиши готовые оценки риска")
+        return read_json(rerun_dir / "06_forecast.anthropic.json")
+
+    cached = read_json(run_dir / "06_forecast.anthropic.json")
+    assert rerun_with_new_a6("--refresh-forecast-explanation")["prompt_sha256"] == cached["prompt_sha256"]
+    assert rerun_with_new_a6("--forecast-model", "claude-sonnet-5-5")["model"] == "claude-sonnet-5-5"
+    facts = runner.forecast_facts
+    monkeypatch.setattr(runner, "forecast_facts", lambda report: facts(report) | {"data_type": report.data_type})
+    assert rerun_with_new_a6()["prompt_sha256"] != cached["prompt_sha256"]
 
 
 def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
@@ -231,7 +288,7 @@ def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
 def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     """Режим auto: без ключа — заглушка, с ключом из .env — вызов Claude."""
     monkeypatch.chdir(tmp_path)
-    for name in ("ANTHROPIC_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL"):
+    for name in ("ANTHROPIC_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL"):
         monkeypatch.delenv(name, raising=False)
     env = tmp_path / ".env"
     config = "CNCPLAN_LLM_PROVIDER=auto\nCNCPLAN_NORMS_MODEL=test-haiku\n"
@@ -248,7 +305,7 @@ def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
 
     monkeypatch.setattr(runner, "explain", explain)
     initial = cli_run(tmp_path, capsys)
-    assert initial["llm_status"] == {"A1": "stub", "A3": "stub"}
+    assert initial["llm_status"] == {"A1": "stub", "A3": "stub", "A6": "missing_api_key"}
     assert not calls
     run_dir = Path(initial["run_dir"])
     note = read_json(run_dir / "01_norms.anthropic.json")
@@ -257,6 +314,12 @@ def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     env.write_text(config + "ANTHROPIC_API_KEY=env-test-key\n", encoding="utf-8")
     assert main(["rerun", "--base", str(run_dir), "--set", "A05_01.M01.available=no"]) == 0
     updated = json.loads(capsys.readouterr().out)
-    assert updated["llm_status"] == {"A1": "ok", "A3": "ok"}
-    assert calls == ["test-haiku", "claude-sonnet-5-5"]
+    assert updated["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
+    assert calls == ["test-haiku", "claude-sonnet-5-5", "claude-sonnet-5-5"]
     assert "env-test-key" not in (Path(updated["run_dir"]) / "manifest.json").read_text(encoding="utf-8")
+
+    env.write_text("CNCPLAN_LLM_PROVIDER=none\nA6_LLM_MODEL=test-forecast\nANTHROPIC_API_KEY=env-test-key\n",
+                   encoding="utf-8")
+    result = cli_run(tmp_path, capsys)
+    assert result["llm_status"] == {"A6": "ok"}
+    assert calls[-1] == "test-forecast"

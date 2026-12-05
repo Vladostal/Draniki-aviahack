@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from cncplan.contracts.forecast import format_risk
@@ -33,8 +34,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--machines", help="станки через запятую (без --kit); по умолчанию — все станки из A08")
     p.add_argument("--split", default=DEFAULT_SPLIT, help="граница основной проверки U09 (без --kit)")
     p.add_argument("--out", type=Path, default=Path("runs/a6"))
-    p.add_argument("--llm", choices=["none", "anthropic"], default="none",
-                   help="anthropic: пояснения для A07_02 через Claude (нужен ANTHROPIC_API_KEY); по умолчанию офлайн")
+    p.add_argument("--llm", choices=["none", "anthropic"], default="anthropic",
+                   help="По умолчанию пояснения Claude для A07_02 при наличии ANTHROPIC_API_KEY")
     return p
 
 
@@ -55,8 +56,19 @@ def main(argv=None) -> int:
     rep = env.payload
     explain = None
     if a.llm == "anthropic":
+        from anthropic import Anthropic
+
+        from cncplan.llm.provider import read_llm_environment
+
         from .llm_text import explain_with_anthropic
-        explain = explain_with_anthropic(rep)
+
+        env_vars = read_llm_environment()
+        if key := env_vars["ANTHROPIC_API_KEY"]:
+            with Anthropic(api_key=key, timeout=20.0, max_retries=0) as client:
+                explain = explain_with_anthropic(rep, client=client, model=env_vars["A6_LLM_MODEL"] or None)
+        else:
+            print("A6: заполните ANTHROPIC_API_KEY для пояснения Claude. Используется локальное пояснение.",
+                  file=sys.stderr)
     paths = write_outputs(env, a.out, explain)
     for f in rep.forecasts:
         print(f"{f.machine_id}  risk={format_risk(f.risk)}  level={f.level}  status={f.status}  "

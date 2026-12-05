@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
+from time import perf_counter_ns
 from typing import Literal
 from uuid import uuid4
 
@@ -20,10 +21,11 @@ from cncplan.contracts.norms import NormsReport
 from cncplan.contracts.route import DocsReport, Infeasibility, ProcessPlan, RoutePlan
 from cncplan.io.change_applier import AppliedChange
 from cncplan.io.kit_loader import Kit, participant_path, source_ref
-from cncplan.llm.facts import norms_facts, route_facts
-from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, read_llm_environment
+from cncplan.llm.facts import forecast_facts, norms_facts, route_facts
+from cncplan.llm.provider import ClaudeResult, LLMSettings, explain, explanation_prompt, read_llm_environment
 
 from .checks import check_forecast, check_geometry, check_kit, check_route
+from .timing import RunTiming, milliseconds
 
 FILES = {
     "A1": "01_norms.json", "A2": "02_geometry.json", "A6": "06_forecast.json",
@@ -211,12 +213,15 @@ def execute(
     base: Path | None = None, llm: LLMSettings | None = None, api_key: str | None = None,
     run_dir: Path | None = None, source_inputs: dict[str, SourceRef] | None = None,
     as_of_source: Literal["order", "cli"] = "order", control_kit_allowed: bool = False,
+    timing: RunTiming | None = None,
+    refresh_forecast_explanation: bool = False,
 ) -> tuple[Path, Manifest]:
     """Сохраняет самостоятельный прогон с валидированными результатами.
 
     При `base` агенты A2/A6 берутся из базового прогона, только если отпечаток их входов
     не изменился; иначе они пересчитываются адаптером. A1, A3, A4 и A5 считаются всегда.
     """
+    timing = timing or RunTiming()
     llm = llm or LLMSettings()
     if api_key is None:
         api_key = read_llm_environment()["ANTHROPIC_API_KEY"]
@@ -254,26 +259,39 @@ def execute(
         digest = sha256((run_dir / FILES[agent]).read_bytes()).hexdigest()
         event(agent, kind, file=FILES[agent], sha256=digest)
 
-    def record_explanation(agent: str, task: str, facts: dict, reuse: bool = False) -> None:
+    def record_explanation(agent: str, task: str, facts: dict, provider: str, reuse: bool = False) -> None:
         """Сохраняет LLM-пояснение агента (или берёт его из базы при rerun)."""
         filename = Path(FILES[agent]).with_suffix(".anthropic.json").name
         model = llm.model_for(agent)
         result = None
-        if active_provider == "anthropic" and reuse and base is not None:
+        if provider == "anthropic" and reuse and base is not None:
             previous_file = participant_path(base / filename)
-            if previous_file.is_file():
+            try:
                 cached = ClaudeResult.model_validate_json(previous_file.read_text(encoding="utf-8"))
-                if cached.status == "ok" and cached.model == model:
+            except (OSError, ValidationError, UnicodeError):
+                cached = None
+            if cached and cached.provider == provider and cached.status == "ok" and cached.model == model and cached.text:
+                _, _, prompt_hash = explanation_prompt(task, facts)
+                if cached.prompt_sha256 == prompt_hash:
                     result = cached
         reused = result is not None
+        requested = provider == "anthropic" and not reused
+        if requested and not api_key:
+            manifest.llm_status[agent] = "missing_api_key"
+            event(agent, "llm", status="missing_api_key", api_requested=False, model=model)
+            return
+        started = perf_counter_ns()
         if result is None:
-            result = explain(model, task, facts, api_key=api_key if active_provider == "anthropic" else None)
+            result = explain(model, task, facts, api_key=api_key if requested else None)
+        api_ms = milliseconds(started, perf_counter_ns()) if requested else None
         save(run_dir / filename, result)
         manifest.outputs[f"{agent}_claude"] = filename
         manifest.llm_status[agent] = result.status
         event(
             agent, "llm_cache_hit" if reused else "llm", provider=result.provider,
             model=model, status=result.status, reason=result.reason,
+            api_requested=requested, api_ms=api_ms, response_model=result.response_model,
+            usage=result.usage if requested else None,
         )
 
     def initial(agent: str) -> tuple[Envelope, str]:
@@ -297,6 +315,10 @@ def execute(
         spec = plugins.get(agent, DEFAULT_PLUGINS[agent])
         return plugin_result(agent, spec, RunContext(kit, as_of, run_dir)), kind
 
+    def timed_initial(agent: str) -> tuple[Envelope, str]:
+        with timing.stage(agent):
+            return initial(agent)
+
     save(run_dir / "manifest.json", manifest)
     save(run_dir / "00_kit.json", {
         "order": kit.order.model_dump(mode="json"),
@@ -309,7 +331,7 @@ def execute(
             pending = {}
             for agent in ("A1", "A2", "A6"):
                 event(agent, "started")
-                pending[pool.submit(initial, agent)] = agent
+                pending[pool.submit(timed_initial, agent)] = agent
             for future in as_completed(pending):
                 agent = pending[future]
                 try:
@@ -330,13 +352,15 @@ def execute(
         process = None
         for iteration in range(1, MAX_ITERATIONS + 1):
             event("A3", "started", iteration=iteration)
-            route = a3_route.run(kit, results["A1"].payload, geometry, forecast, rejected, iteration)
+            with timing.stage("A3"):
+                route = a3_route.run(kit, results["A1"].payload, geometry, forecast, rejected, iteration)
             record_result("A3", route)
             save(run_dir / f"03_route.iter{iteration}.json", route)
             if "A4" not in plugins:
                 break
             event("A4", "started", iteration=iteration)
-            process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
+            with timing.stage("A4"):
+                process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
             record_result("A4", process)
             save(run_dir / f"04_process.iter{iteration}.json", process)
             refusals = process.payload.infeasible
@@ -359,7 +383,8 @@ def execute(
                 # A4 ещё раз на заблокированном маршруте: вместо ОК спорных операций — заглушки
                 # с причиной отказа, чтобы 03_route, 04_process и документы совпадали.
                 event("A4", "started", iteration=iteration, after="replan_limit")
-                process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
+                with timing.stage("A4"):
+                    process = plugin_result("A4", plugins["A4"], RunContext(kit, as_of, run_dir, results.copy()))
                 record_result("A4", process, "replan_limit")
                 if process.payload.infeasible:
                     manifest.issues.append(
@@ -378,22 +403,36 @@ def execute(
         else:
             manifest.status = "process_only" if process is not None else "route_only"
 
+        if manifest.status != "invalid":
+            timing.mark("verified_route")
+
         if active_provider != "none" and manifest.status != "invalid":
             record_explanation(
                 "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
-                norms_facts(results["A1"].payload), reuse=same_norms(base, results["A1"]),
+                norms_facts(results["A1"].payload), active_provider, reuse=same_norms(base, results["A1"]),
             )
             record_explanation(
                 "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
-                route_facts(route.payload),
+                route_facts(route.payload), active_provider,
             )
+        if llm.forecast_enabled:
+            record_explanation(
+                "A6", "Кратко опиши готовые оценки риска и ключевые факторы. Если оценки нет, укажи статус. "
+                "Не называй причины отказа и не рекомендуй выбор станка.",
+                forecast_facts(forecast), "anthropic", reuse=not refresh_forecast_explanation,
+            )
+        if any(status != "missing_api_key" for status in manifest.llm_status.values()):
+            timing.mark("explanations_finished")
 
         if "A5" in plugins and manifest.status != "invalid":
             event("A5", "started")
             (run_dir / "out").mkdir()
             # A5 читает manifest.json из папки прогона: сохраняем актуальное состояние до выпуска.
             save(run_dir / "manifest.json", manifest)
-            record_result("A5", plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy())))
+            with timing.stage("A5"):
+                result = plugin_result("A5", plugins["A5"], RunContext(kit, as_of, run_dir, results.copy()))
+            record_result("A5", result)
+            timing.mark("documents_saved")
         for agent in ("A3", "A4", "A5"):
             if agent in results:
                 manifest.agents[agent] = "расчёт"
@@ -407,6 +446,7 @@ def execute(
     finally:
         save(run_dir / "issues.json", manifest.issues)
         save(run_dir / "manifest.json", manifest)
+        save(run_dir / "timing.json", timing.snapshot())
     return run_dir, manifest
 
 

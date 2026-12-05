@@ -23,7 +23,7 @@ uv run --locked python -m cncplan.agents.a6_forecast --a08 A08.csv --a09 A09.csv
 uv run --locked pytest -q tests/test_a6_forecast.py
 ```
 
-`scripts/run_a6.py` и `python -m cncplan.agents.a6_forecast` — одна и та же программа. Флаг `--llm anthropic` добавляет в A07_02 необязательные пояснения Claude (нужен `ANTHROPIC_API_KEY`), по умолчанию `none`.
+`scripts/run_a6.py` и `python -m cncplan.agents.a6_forecast` — одна и та же программа. При наличии `ANTHROPIC_API_KEY` в окружении или в `.env` отдельный запуск добавляет пояснения Claude к оценкам в `a07_02_rows.csv`. Общий раннер записывает одно пояснение по всем станкам в `06_forecast.anthropic.json` и учитывает расход API в `events.jsonl`. При `rerun` совпадение модели и запроса позволяет взять успешное пояснение из базового прогона. Для выбора модели задайте `A6_LLM_MODEL`. Для офлайн-запуска укажите `--llm none`.
 
 Значений по умолчанию под конкретную деталь нет: без `--kit` момент прогноза обязателен.
 Граница проверки U09 по умолчанию 19.11.2026 00:00 мск (`pipeline.DEFAULT_SPLIT`), метрики и разбиение NP-03 — в `a6_metrics_report.md`.
