@@ -38,7 +38,6 @@ export const UI_PLACES: readonly UiPlace[] = [
   { name: 'Что изменилось', icon: 'compare', target: at('tab-changes'), open: true },
   { name: 'История прогонов', icon: 'history', target: at('tab-changes'), open: true },
   { name: 'Документы', icon: 'folder', target: at('tab-nav'), open: true },
-  { name: 'Документ', icon: 'file', target: at('tab-changes'), open: true },
   { name: 'Открыть карту', icon: 'file', target: at('tab-control'), open: true },
   // Правая панель: только подсветка — открыть «Свойства» значило бы спрятать сам диалог
   { name: 'Источники', icon: 'info', target: at('tab-props') },

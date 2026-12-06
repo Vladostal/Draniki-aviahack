@@ -114,7 +114,6 @@ flowchart LR
 ```bash
 uv run --locked cncplan run --kit "<комплект жюри>" --allow-control-kit --llm none
 uv run --locked cncplan rerun --base runs/<id> --set A05_01.M02.available=no
-uv run --locked cncplan intake --base runs/<id> --doc письмо.docx
 uv run --locked cncplan diff runs/<до> runs/<после>
 ```
 
@@ -123,7 +122,6 @@ uv run --locked cncplan diff runs/<до> runs/<после>
 | `run` | все шесть агентов на комплекте |
 | `doctor` | проверка комплекта без расчёта |
 | `rerun` | пересчёт после изменения: `--set`, `--drop`, `--change файл`, `--as-of`, `--telemetry` |
-| `intake` | изменение условий из письма или записки (`txt`, `docx`, `pdf`) с проверкой кодом |
 | `diff` | сравнение двух прогонов: станки, блокировки, карты, вопросы, прогноз, время |
 | `sketch` | карта эскизов по выбранной операции готового прогона |
 
@@ -136,7 +134,6 @@ src/cncplan/
   agents/        A1–A6
   contracts/     контракты агентов (pydantic)
   orchestrator/  раннер, проверки, diff, пробные пересчёты
-  intake/        приёмщик документов с изменением условий
   vibro/         декодер DAT осциллографа и анализ вибраций
   web/           сервер интерфейса и публичный режим
 frontend/        React + TypeScript + three.js

@@ -343,7 +343,7 @@ def test_window_guide_does_not_take_data_questions():
         assert interface.guide(question) is None
     # Каждая надпись из ответов есть в перечне мест окна: интерфейс ставит значки по этому перечню
     names = {name for name, _ in interface.PLACES}
-    inner = {"Условия пересчёта", "Документ", "Что изменилось", "История прогонов", "Пересчитать", "Источники",
+    inner = {"Условия пересчёта", "Что изменилось", "История прогонов", "Пересчитать", "Источники",
              "Документы", "Вибрации шпинделя", "Открыть карту", "Дай МК в PDF"}
     quoted = set(re.findall(r"«([^»]+)»", interface.OVERVIEW + " ".join(text for _, text in interface.HOWTO)))
     assert quoted <= names | inner

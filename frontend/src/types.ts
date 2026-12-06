@@ -332,40 +332,6 @@ export interface RunSummary {
   machines: Machine[];
   /** Собственный diff перезапуска с базовым прогоном (diff.json) или null. */
   diff: Diff | null;
-  /** Разбор документа, по которому пересчитан прогон (приёмщик документов), или null. */
-  intake?: IntakeSummary | null;
-}
-
-/** Принятое по документу изменение: адрес, «было → стало» и цитата-основание. */
-export interface IntakeAccepted {
-  what: string;
-  old: string;
-  new: string;
-  quote: string;
-  source: string;
-}
-
-/** Предложение, отклонённое предохранителем, с причиной. */
-export interface IntakeRejected {
-  what: string;
-  reason: string;
-  quote: string;
-  source: string;
-}
-
-/** Итог разбора документа (summary.intake_summary). */
-export interface IntakeSummary {
-  document: string;
-  sha256: string;
-  /** Кто читал: «правила» или «правила и модель …». */
-  reader: string;
-  accepted: IntakeAccepted[];
-  rejected: IntakeRejected[];
-  /** Фразы документа, которые остались технологу. */
-  unparsed: string[];
-  issues: string[];
-  /** Путь извещения внутри папки прогона. */
-  notice: string;
 }
 
 /* ---------- Diff: GET /api/runs/<a>/compare/<b> и RunSummary.diff ---------- */
@@ -489,14 +455,6 @@ export interface RerunRequest {
 /** Ответ 202 на POST /api/run и /api/rerun. */
 export interface JobStarted {
   job_id: string;
-}
-
-/** Тело POST /api/intake: документ с изменением условий текстом или файлом (base64). */
-export interface IntakeRequest {
-  base: string;
-  text?: string;
-  name?: string;
-  content?: string;
 }
 
 /** Отказ A4 в событии replan (короткая форма Infeasibility): операция, станок, код причины. */

@@ -120,12 +120,6 @@ class JobManager:
         args += ["--llm", web_llm()]
         return self.start("rerun", args, base=base)
 
-    def start_intake(self, base: str, document: Path) -> Job:
-        """Документ с изменением условий: приёмщик читает его, проверяет изменения и запускает тот же rerun."""
-        args = ["intake", "--base", str(self.runs_root / base), "--doc", str(document),
-                "--output", str(self.runs_root), "--llm", web_llm()]
-        return self.start("rerun", args, base=base)
-
     def running_twin(self, kind: str, command: list[str], base: str | None, kit_path: str | None) -> Job | None:
         """Идущая задача того же комплекта (run) или того же базового прогона (rerun).
 
