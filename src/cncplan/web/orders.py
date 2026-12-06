@@ -614,19 +614,24 @@ class OrderManager:
             shutil.rmtree(folder, ignore_errors=True)
         return result if result is not None else {"id": order_id, "deleted": True}
 
-    def resume(self, order_id: str) -> dict | None:
-        """Возвращает в очередь остановленные и упавшие детали и запускает её снова."""
+    def resume(self, order_id: str, everything: bool = False) -> dict | None:
+        """Возвращает в очередь остановленные и упавшие детали и запускает её снова.
+
+        everything — «Рассчитать все»: в очередь встают и уже посчитанные детали (новый расчёт каждой);
+        непринятые детали (нет комплекта) остаются как есть.
+        """
         with self.lock:
             order = self.orders.get(order_id)
             if order is None:
                 return None
             if order["state"] == "running":
                 return copy.deepcopy(order)
-            again = [part for part in order["parts"] if part["state"] in RESUMABLE and part.get("path")]
+            states = RESUMABLE | {"done"} if everything else RESUMABLE
+            again = [part for part in order["parts"] if part["state"] in states and part.get("path")]
             if not again:
                 return copy.deepcopy(order)
             for part in again:
-                part.update(state="queued", error=None, job_id=None)
+                part.update(state="queued", error=None, job_id=None, run_id=None, elapsed_s=None)
             order["state"] = "running"
             self.stops.discard(order_id)
             self.save(order)

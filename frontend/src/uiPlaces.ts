@@ -27,6 +27,8 @@ export const UI_PLACES: readonly UiPlace[] = [
   { name: 'Вид', icon: 'sliders', target: at('view-menu-open') },
   { name: 'Навигатор', icon: 'tree', target: at('tab-nav'), open: true },
   { name: 'Детали', icon: 'folder', target: at('tab-parts'), open: true },
+  { name: 'Комплекты', icon: 'box', target: at('tab-parts'), open: true },
+  { name: 'Рассчитать все', icon: 'play', target: at('tab-parts'), open: true },
   { name: 'Модель', icon: 'box', target: at('tab-model'), open: true },
   { name: 'Вибрации шпинделя', icon: 'activity', target: at('tab-nav'), open: true },
   { name: 'Вибрации', icon: 'activity', target: at('tab-vibro'), open: true },

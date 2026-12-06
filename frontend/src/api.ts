@@ -114,6 +114,10 @@ export interface Api {
   stopOrder(id: string): Promise<Order>;
   /** Досчитать остановленные и упавшие детали заказа. */
   resumeOrder(id: string): Promise<Order>;
+  /** Рассчитать все детали заказа заново (непринятые остаются как есть). */
+  runOrder(id: string): Promise<Order>;
+  /** Заказ из комплектов, которые уже есть на сервере: детали встают в очередь и считаются по одной. */
+  orderFromKits(name: string, kits: string[]): Promise<Order>;
   /** Удалить заказ (не идущий) и папки его деталей из архива; расчёты остаются в истории. */
   deleteOrder(id: string): Promise<unknown>;
   /** Убрать деталь из заказа; ответ — заказ без неё (или {deleted}, если деталей не осталось). */
@@ -165,6 +169,8 @@ export const realApi: Api = {
   uploadOrder: (archive) => http<Order>('POST', '/api/orders', archive, ORDER_TIMEOUT_MS),
   stopOrder: (id) => http<Order>('POST', `/api/orders/${enc(id)}/stop`, {}),
   resumeOrder: (id) => http<Order>('POST', `/api/orders/${enc(id)}/resume`, {}),
+  runOrder: (id) => http<Order>('POST', `/api/orders/${enc(id)}/run`, {}),
+  orderFromKits: (name, kits) => http<Order>('POST', '/api/orders', { name, kits }),
   deleteOrder: (id) => http('POST', `/api/orders/${enc(id)}/delete`, {}),
   deleteOrderPart: (id, index) => http<Order | { id: string; deleted: true }>('POST', `/api/orders/${enc(id)}/parts/${index}/delete`, {}),
   deleteKit: (kitId) => http('POST', `/api/kits/${enc(kitId)}/delete`, {}),
@@ -329,6 +335,12 @@ export function createMockApi(mode: string | null): Api {
     },
     async resumeOrder() {
       throw new HttpError('В режиме образцов заказов нет', 0);
+    },
+    async runOrder() {
+      throw new HttpError('В режиме образцов заказов нет', 0);
+    },
+    async orderFromKits() {
+      throw new HttpError('В режиме образцов расчёт всех деталей недоступен: откройте интерфейс через сервер', 0);
     },
     async deleteOrder() {
       throw new HttpError('В режиме образцов заказов нет', 0);

@@ -477,9 +477,9 @@ export default function App() {
     setAnnouncement(`Заказ «${order.name}» принят: деталей ${order.parts.length}`);
   };
 
-  const orderAction = async (action: 'stop' | 'resume', id: string) => {
+  const orderAction = async (action: 'stop' | 'resume' | 'run', id: string) => {
     try {
-      const next = action === 'stop' ? await api.stopOrder(id) : await api.resumeOrder(id);
+      const next = action === 'stop' ? await api.stopOrder(id) : action === 'run' ? await api.runOrder(id) : await api.resumeOrder(id);
       setOrders((prev) => prev.map((o) => (o.id === next.id ? next : o)));
     } catch (e) {
       showError(`Заказ не ${action === 'stop' ? 'остановлен' : 'запущен'}: ${message(e)}`);
@@ -504,6 +504,16 @@ export default function App() {
   /** Непринятая деталь заказа, которую оператор дополняет файлами (окно PartFix). */
   const [fixPart, setFixPart] = useState<{ order: string; index: number } | null>(null);
   const fixOrder = fixPart ? orders.find((o) => o.id === fixPart.order) : undefined;
+
+  /** «Рассчитать все» у комплектов: одним заказом, детали считаются на сервере по очереди. */
+  const runKits = async (ids: string[]) => {
+    if (!ids.length) return;
+    try {
+      onOrder(await api.orderFromKits('Расчёт всех деталей', ids));
+    } catch (e) {
+      showError(`Расчёт всех деталей не запущен: ${message(e)}`);
+    }
+  };
 
   /** Список деталей изменился (удаление): выбранная деталь пропала — выбираем первую оставшуюся. */
   const keepKitSelected = (list: Kit[] | undefined) => {
@@ -804,6 +814,8 @@ export default function App() {
                 kits={kits} kitId={kitId} runId={run?.id ?? null} runs={runs} orders={orders}
                 onKit={onKitChange} onRun={(id) => { void openRun(id); }}
                 onStop={(id) => { void orderAction('stop', id); }} onResume={(id) => { void orderAction('resume', id); }}
+                onRunOrder={api.mock ? undefined : (id) => { void orderAction('run', id); }}
+                onRunKits={api.mock ? undefined : (ids) => { void runKits(ids); }}
                 onUpload={api.mock ? undefined : () => setUploadOpen(true)} uploadDisabled={busy}
                 onDeleteKit={api.mock ? undefined : (kit) => { void deleteKit(kit); }}
                 onDeleteOrder={api.mock ? undefined : (order) => { void deleteOrder(order); }}

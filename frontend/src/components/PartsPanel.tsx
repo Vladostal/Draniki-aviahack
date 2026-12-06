@@ -22,6 +22,10 @@ export interface PartsPanelProps {
   onRun: (id: string) => void;
   onStop: (orderId: string) => void;
   onResume: (orderId: string) => void;
+  /** «Рассчитать все» у заказа: все его детали заново; undefined — кнопки нет. */
+  onRunOrder?: (orderId: string) => void;
+  /** «Рассчитать все» у комплектов: одним заказом, детали по очереди; undefined — кнопки нет. */
+  onRunKits?: (kitIds: string[]) => void;
   /** Открыть окно загрузки (детали или архив заказа); undefined — загрузка недоступна. */
   onUpload?: () => void;
   /** Идёт расчёт: загрузка недоступна (загруженная деталь не встала бы в расчёт). */
@@ -61,7 +65,7 @@ function runState(run: RunListItem | undefined): readonly [string, Tone, IconNam
 }
 
 export function PartsPanel({
-  kits, kitId, runId, runs, orders, onKit, onRun, onStop, onResume, onUpload, uploadDisabled = false, onDeleteKit, onDeleteOrder, onDeletePart, onFixPart,
+  kits, kitId, runId, runs, orders, onKit, onRun, onStop, onResume, onRunOrder, onRunKits, onUpload, uploadDisabled = false, onDeleteKit, onDeleteOrder, onDeletePart, onFixPart,
 }: PartsPanelProps) {
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
@@ -83,15 +87,17 @@ export function PartsPanel({
     return own.find((r) => !r.base) ?? own[0];
   };
 
+  // Кнопки группы («Рассчитать все», «Остановить», удаление) — отдельной строкой под заголовком:
+  // в узкой панели название заказа остаётся целиком
   const head = (group: string, label: string, meta: string, icon: IconName, tools?: React.ReactNode) => (
     <div className="plist-group" key={`head-${group}`}>
-      <button type="button" className="tree-row head" aria-expanded={opened(group)} data-testid={group} onClick={() => toggle(group)} style={vars({ '--lvl': 0 })}>
+      <button type="button" className="tree-row head" aria-expanded={opened(group)} data-testid={group} onClick={() => toggle(group)} style={vars({ '--lvl': 0 })} title={label}>
         <Icon name="chevron" className="caret" />
         <Icon name={icon} className="k-doc" />
         <span className="lbl">{label}</span>
         <span className="meta">{meta}</span>
       </button>
-      {tools}
+      {tools && <div className="plist-tools">{tools}</div>}
     </div>
   );
 
@@ -198,6 +204,11 @@ export function PartsPanel({
             : (
               <>
                 {canResume && <button type="button" className="btn flat" data-testid={`order-resume-${order.id}`} onClick={() => onResume(order.id)} title="Посчитать остановленные и упавшие детали">Досчитать</button>}
+                {onRunOrder && order.parts.some((p) => p.kit) && (
+                  <button type="button" className="btn flat" data-testid={`order-run-${order.id}`} disabled={uploadDisabled} onClick={() => onRunOrder(order.id)} title="Рассчитать все детали заказа заново, по очереди">
+                    <Icon name="play" />Рассчитать все
+                  </button>
+                )}
                 {onDeleteOrder && (
                   <button type="button" className="btn flat ibtn plist-del" data-testid={`order-del-${order.id}`} onClick={() => onDeleteOrder(order)} aria-label={`Удалить заказ ${order.name}`} title={`Удалить заказ «${order.name}» и его детали`}>
                     <Icon name="close" />
@@ -218,7 +229,15 @@ export function PartsPanel({
             </div>
           );
         })}
-        {found.length > 0 && head('kits', 'Комплекты', String(found.length), 'box')}
+        {found.length > 0 && head('kits', 'Комплекты', String(found.length), 'box', onRunKits && (
+          <button
+            type="button" className="btn flat" data-testid="kits-run-all" disabled={uploadDisabled}
+            onClick={() => onRunKits(found.map((k) => k.id))}
+            title={words.length ? 'Рассчитать найденные детали одним заказом, по очереди' : 'Рассчитать все детали одним заказом, по очереди'}
+          >
+            <Icon name="play" />Рассчитать все
+          </button>
+        ))}
         {opened('kits') && found.map(kitRow)}
         {nothing && <p className="empty">Деталей с таким обозначением нет.</p>}
         {!kits.length && !orders.length && <p className="empty">Деталей нет.</p>}
