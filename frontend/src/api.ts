@@ -5,7 +5,7 @@
 
 import type {
   AlternativesResult, Analysis, AnalysisKind, ApiError, AssistantMessage, AssistantReply, Diff, Engineering, FleetState, Job, JobEvent, JobKind, JobStarted, Kit, KitCheck, KitTemplate,
-  IntakeRequest, Order, PartModel, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry, UnblockResult, UploadFile, VibroRecord, VibroResult,
+  Order, PartModel, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry, UnblockResult, UploadFile, VibroRecord, VibroResult,
 } from './types';
 import { MOCK_VIBRO_RECORD, mockVibro } from './mock/vibro';
 
@@ -79,8 +79,6 @@ export interface Api {
   compareRuns(before: string, after: string): Promise<Diff>;
   postRun(body: RunRequest): Promise<JobStarted>;
   postRerun(body: RerunRequest): Promise<JobStarted>;
-  /** Документ с изменением условий: сервер читает его, проверяет изменения и пересчитывает. */
-  postIntake(body: IntakeRequest): Promise<JobStarted>;
   getJob(id: string): Promise<Job>;
   /** 3D-модель детали: по комплекту (до расчёта) или по прогону (с шагами маршрута); null — модели нет. */
   getModel(scope: 'kits' | 'runs', id: string): Promise<PartModel | null>;
@@ -157,7 +155,6 @@ export const realApi: Api = {
   // Запуск: сервер сразу отвечает 202, но проверка комплекта и запуск процесса — с запасом
   postRun: (body) => http<JobStarted>('POST', '/api/run', body, 10_000),
   postRerun: (body) => http<JobStarted>('POST', '/api/rerun', body, 10_000),
-  postIntake: (body) => http<JobStarted>('POST', '/api/intake', body, 30_000),
   getJob: (id) => http<Job>('GET', `/api/jobs/${enc(id)}`),
   getModel: (scope, id) => http<PartModel>('GET', `/api/${scope}/${enc(id)}/model`, undefined, MODEL_TIMEOUT_MS),
   getTemplates: () => http<KitTemplate[]>('GET', '/api/templates'),
@@ -382,10 +379,6 @@ export function createMockApi(mode: string | null): Api {
       return startJob('run', withReplan ? replan : base);
     },
     async postRerun() {
-      const { rerun } = await samples();
-      return startJob('rerun', rerun);
-    },
-    async postIntake() {
       const { rerun } = await samples();
       return startJob('rerun', rerun);
     },

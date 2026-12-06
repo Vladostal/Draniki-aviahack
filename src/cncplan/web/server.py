@@ -29,10 +29,7 @@
                                      все файлы на месте — комплект собирается и деталь встаёт в очередь
   POST /api/kits/<id>/delete       → удалить свой загруженный комплект (выданные из data/ не удаляются)
   POST /api/run, /api/rerun        → 202 {"job_id"}
-  POST /api/intake                 → 202 {"job_id"}: документ с изменением условий {"base", "text"} или
-                                     {"base", "name", "content" (base64)} → приёмщик (cncplan.intake) → rerun
   GET  /runs/<id>/out/…, diff.md, diff.json → документы прогона
-  GET  /runs/<id>/intake/Извещение_об_изменении.docx|.md → извещение приёмщика документов
   GET  /runs/<id>/out/Комплект_ТД.docx → все карты прогона одним .docx (kit_docx.py, собирается по запросу)
 
 Защита от чужих страниц в браузере: заголовок Host — только localhost, IP-адрес или адрес,
@@ -54,7 +51,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from cncplan.intake.notice import NAME as NOTICE_NAME
 from cncplan.io.kit_loader import participant_path
 from cncplan.orchestrator.diff import diff_runs
 
@@ -79,10 +75,6 @@ MAX_BODY = 64 * 1024
 MAX_UPLOAD_BODY = 60 * 1024 * 1024
 # Запись осциллографа — до ~70 МБ (04.dat — 62,5 МБ), в base64 на треть больше
 MAX_VIBRO_BODY = 120 * 1024 * 1024
-# Документ с изменением условий (до 5 МБ, в base64 на треть больше).
-MAX_INTAKE_BODY = 8 * 1024 * 1024
-# Имя загруженного документа: буквы, цифры, «_», «-».
-UNSAFE_NAME = re.compile(r"[^0-9A-Za-zА-Яа-яЁё_\-]+")
 # Помощник технолога: число реплик диалога в запросе и длина одной реплики.
 MAX_ASSISTANT_MESSAGES = 20
 MAX_ASSISTANT_TEXT = 4000
@@ -608,34 +600,6 @@ class Handler(BaseHTTPRequestHandler):
         except OrderError as error:
             raise ApiError(400, str(error)) from None
 
-    def save_document(self, body: dict) -> Path:
-        """Документ с изменением условий из запроса → файл в runs/intake/inbox; читает и проверяет его приёмщик."""
-        from uuid import uuid4
-
-        from cncplan.intake.reader import MAX_BYTES, SUFFIXES
-
-        text, name, content = body.get("text"), body.get("name"), body.get("content")
-        if isinstance(text, str) and text.strip():
-            data, file_name = text.encode("utf-8"), "текст.txt"
-        elif isinstance(name, str) and isinstance(content, str):
-            suffix = Path(name).suffix.lower()
-            if suffix not in SUFFIXES:
-                raise ApiError(400, f"{name}: нужен документ {', '.join(sorted(SUFFIXES))}")
-            try:
-                data = base64.b64decode(content, validate=True)
-            except (binascii.Error, ValueError):
-                raise ApiError(400, f"{name}: содержимое не в base64") from None
-            file_name = (UNSAFE_NAME.sub("_", Path(name).stem)[:80] or "документ") + suffix
-        else:
-            raise ApiError(400, "Пришлите документ: text или {name, content} с содержимым в base64")
-        if not data or len(data) > MAX_BYTES:
-            raise ApiError(400, f"Документ пустой или больше {MAX_BYTES // 1024 // 1024} МБ")
-        folder = self.server.runs_root / "intake" / "inbox" / uuid4().hex[:12]
-        folder.mkdir(parents=True)
-        path = folder / file_name
-        path.write_bytes(data)
-        return path
-
     def upload_vibro(self, body: dict) -> dict:
         """POST /api/vibro: запись .dat в base64 → data/vibro/загружено → запись для списка вибраций."""
         from cncplan.vibro.analysis import list_records, record_id, save_record
@@ -667,8 +631,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "Файл не найден")
         run_dir = self.server.run_dir(segments[0])
         inner = segments[1:]
-        allowed = ((inner[0] == "out" and len(inner) > 1) or inner in (["diff.md"], ["diff.json"])
-                   or inner in (["intake", f"{NOTICE_NAME}.docx"], ["intake", f"{NOTICE_NAME}.md"]))
+        allowed = (inner[0] == "out" and len(inner) > 1) or inner in (["diff.md"], ["diff.json"])
         if not allowed:
             raise ApiError(404, "Файл не найден")
         if inner == ["out", KIT_NAME]:
@@ -738,8 +701,7 @@ class Handler(BaseHTTPRequestHandler):
         self.check_host()
         self.check_post_origin()
         path = urlsplit(self.path).path.rstrip("/")
-        limits = {"/api/kits": MAX_UPLOAD_BODY, "/api/vibro": MAX_VIBRO_BODY, "/api/intake": MAX_INTAKE_BODY,
-                  "/api/orders": MAX_ORDER_BODY}
+        limits = {"/api/kits": MAX_UPLOAD_BODY, "/api/vibro": MAX_VIBRO_BODY, "/api/orders": MAX_ORDER_BODY}
         # Дополнение детали заказа файлами — такой же объём, как загрузка комплекта
         files_upload = path.startswith("/api/orders/") and path.endswith("/files")
         body = self.read_body(MAX_UPLOAD_BODY if files_upload else limits.get(path, MAX_BODY))
@@ -811,13 +773,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, str(error)) from None
             self.send_json(state, HTTPStatus.ACCEPTED)
             return
-        if path == "/api/intake":
-            base = body.get("base")
-            if not isinstance(base, str):
-                raise ApiError(400, "Укажите базовый прогон: base")
-            server.run_dir(base)
-            job = self.start_job(server.jobs.start_intake, base, self.save_document(body))
-        elif path == "/api/run":
+        if path == "/api/run":
             kit = server.kit_path(body.get("kit"))
             job = self.start_job(server.jobs.start_run, kit, valid_as_of(body.get("as_of")))
         elif path == "/api/rerun":

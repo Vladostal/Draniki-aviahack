@@ -7,7 +7,7 @@ import baseJson from '../../mock/mock-base.json';
 import rerunJson from '../../mock/mock-rerun.json';
 import { pendingFromRun, type PendingChanges } from '../../format';
 import type { Sel } from '../../selection';
-import type { IntakeRequest, RerunRequest, RunListItem, RunSummary } from '../../types';
+import type { RerunRequest, RunListItem, RunSummary } from '../../types';
 import { WorkspaceContext, type Workspace } from '../ctx';
 import { ChangesTab, type ShownDiff } from './ChangesTab';
 
@@ -34,7 +34,6 @@ interface HarnessProps {
   shown?: ShownDiff | null;
   list?: RunListItem[];
   onRerun?: (body: RerunRequest) => void;
-  onIntake?: (body: IntakeRequest) => void;
   onOpenRun?: (id: string) => void;
   onCompare?: (before: string, after: string) => void;
   select?: (sel: Sel) => void;
@@ -42,7 +41,7 @@ interface HarnessProps {
 
 /** Обёртка с черновиком в состоянии, как в App. */
 function Harness({
-  run = rerun, busy = false, shown = null, list = runs, onRerun = () => {}, onIntake = () => {}, onOpenRun = () => {},
+  run = rerun, busy = false, shown = null, list = runs, onRerun = () => {}, onOpenRun = () => {},
   onCompare = () => {}, select = () => {},
 }: HarnessProps) {
   const [pending, setPending] = useState<PendingChanges>(() => (run ? pendingFromRun(run) : { machines: {}, batch: '', asOf: '', drop: '' }));
@@ -50,7 +49,7 @@ function Harness({
     <WorkspaceContext.Provider value={workspace(select)}>
       <ChangesTab
         run={run} runs={list} pending={pending} onPendingChange={setPending} busy={busy} onRerun={onRerun}
-        onIntake={onIntake} shown={shown} onOpenRun={onOpenRun} onCompare={onCompare}
+        shown={shown} onOpenRun={onOpenRun} onCompare={onCompare}
       />
     </WorkspaceContext.Provider>
   );
@@ -236,42 +235,5 @@ describe('ChangesTab: история прогонов', () => {
     expect((screen.getByTestId(`compare-${other.id}`) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId(`history-${base.id}`));
     expect(onOpenRun).not.toHaveBeenCalled();
-  });
-});
-
-describe('ChangesTab: документ с изменением условий', () => {
-  afterEach(cleanup);
-
-  it('текст документа уходит в запрос; пустой текст и расчёт блокируют кнопку', () => {
-    const onIntake = vi.fn();
-    const { rerender } = render(<Harness onIntake={onIntake} />);
-    const send = screen.getByTestId('intake-button') as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
-    fireEvent.change(screen.getByTestId('intake-text'), { target: { value: 'Станок M02 выведен в ремонт.' } });
-    expect(send.disabled).toBe(false);
-    fireEvent.click(send);
-    expect(onIntake).toHaveBeenCalledWith({ base: rerun.id, text: 'Станок M02 выведен в ремонт.' });
-    rerender(<Harness onIntake={onIntake} busy />);
-    expect((screen.getByTestId('intake-button') as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('показывает применённое с цитатой, отклонённое с причиной и ссылку на извещение', () => {
-    const run: RunSummary = {
-      ...rerun,
-      intake: {
-        document: 'записка.txt', sha256: 'ab', reader: 'правила',
-        accepted: [{ what: 'A05_01 M02.available', old: 'yes', new: 'no', quote: 'Станок M02 выведен в ремонт.', source: 'правила' }],
-        rejected: [{ what: 'A05_01 M01.max_spindle_rpm = «3000»', reason: 'числа 3000 нет в цитате', quote: 'Обороты M01 до 6000.', source: 'модель' }],
-        unparsed: ['По станку M01 замечаний нет.'], issues: [], notice: 'intake/Извещение_об_изменении.docx',
-      },
-    };
-    render(<Harness run={run} />);
-    const accepted = within(screen.getByTestId('intake-accepted'));
-    expect(accepted.getByText('A05_01 M02.available')).toBeTruthy();
-    expect(accepted.getByText('Станок M02 выведен в ремонт.')).toBeTruthy();
-    expect(within(screen.getByTestId('intake-rejected')).getByText('числа 3000 нет в цитате')).toBeTruthy();
-    expect(within(screen.getByTestId('intake-unparsed')).getByText('По станку M01 замечаний нет.')).toBeTruthy();
-    const link = within(screen.getByTestId('intake')).getByText('Извещение об изменении (.docx)') as HTMLAnchorElement;
-    expect(link.getAttribute('href')).toBe(`/runs/${rerun.id}/intake/${encodeURIComponent('Извещение_об_изменении.docx')}`);
   });
 });

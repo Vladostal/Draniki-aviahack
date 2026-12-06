@@ -57,7 +57,7 @@ data/
     Команда_1, 2, 4/     чужие варианты: на них проверяем, что код не заточен под NP-03
   vibro/README.md        как скачать вибро-DAT (в git их нет, 67 МБ)
 src/cncplan/
-  cli.py                 команды run, doctor, rerun, intake, diff
+  cli.py                 команды run, doctor, rerun, diff, sketch
   contracts/             контракты агентов (pydantic): common, geometry, norms, forecast, route
   io/                    kit_loader.py (чтение комплекта), change_applier.py (изменение условий)
   orchestrator/          runner.py (A1, A2, A6 параллельно → A3 ⇄ A4 → A5), checks.py, diff.py
@@ -69,7 +69,6 @@ src/cncplan/
   io/import_profile.py   профиль импорта заводских таблиц: свои столбцы и названия → схема комплекта
   agents/                a1_norms.py, a2_geometry/, a3_route.py, a4_process/, a5_docs/, a6_forecast/
   llm/                   provider.py, facts.py — только текст пояснений
-  intake/                приёмщик документов: документ в свободной форме → проверенный патч условий → rerun (guard.py решает кодом)
 tests/                   pytest (на NP-01…NP-04 и синтетических деталях)
 scripts/run_a6.py        отдельный запуск агента 6
 src/cncplan/vibro/       декодер DAT (disco_dat.py) и расчёт виброскорости, СКЗ, пиков, пик-фактора (analysis.py)
@@ -94,12 +93,6 @@ uv run --locked cncplan run --kit "data/03_Новые_детали_и_черте
 ```bash
 uv run --locked cncplan rerun --base runs/<id> --set A05_01.M02.available=no
 uv run --locked cncplan diff runs/<до> runs/<после>
-```
-
-Изменение условия документом в свободной форме (письмо, записка; подробности в docs/GUIDE.md, раздел 5):
-
-```bash
-uv run --locked cncplan intake --base runs/<id> --doc письмо.docx
 ```
 
 Команда для декодера вибрационных записей:

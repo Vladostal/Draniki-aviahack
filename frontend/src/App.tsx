@@ -11,7 +11,7 @@ import { collectChanges, docLabel, ghostMoves, kitOfRun, pendingFromRun, runTime
 import { Icon } from './icons';
 import { focusOf, PART, selExists, type Sel } from './selection';
 import { DOCK_TABS, hashOf, runFromHash, tabFromHash } from './tabs';
-import type { Engineering, IntakeRequest, Job, JobEvent, JobKind, Kit, Order, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry } from './types';
+import type { Engineering, Job, JobEvent, JobKind, Kit, Order, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry } from './types';
 import { Assistant } from './components/Assistant';
 import { Banner, type BannerError } from './components/Banner';
 import { WorkspaceContext, type CenterPinned, type DockTab, type Workspace } from './components/ctx';
@@ -348,7 +348,7 @@ export default function App() {
   }, [api, showRun]);
 
   /** Запуск расчёта и опрос /api/jobs каждые 300 мс до done или failed. */
-  const runJob = useCallback(async (kind: JobKind, body: RunRequest | RerunRequest | IntakeRequest, viaDocument = false) => {
+  const runJob = useCallback(async (kind: JobKind, body: RunRequest | RerunRequest) => {
     if (busyRef.current) return;
     // Ответы openRun, запрошенные до расчёта, больше не показываются
     openSeq.current += 1;
@@ -356,8 +356,7 @@ export default function App() {
     setBusy(true);
     let jobId: string;
     try {
-      const startedJob = viaDocument ? await api.postIntake(body as IntakeRequest)
-        : kind === 'run' ? await api.postRun(body as RunRequest) : await api.postRerun(body as RerunRequest);
+      const startedJob = kind === 'run' ? await api.postRun(body as RunRequest) : await api.postRerun(body as RerunRequest);
       jobId = startedJob.job_id;
     } catch (e) {
       setBusy(false);
@@ -577,12 +576,6 @@ export default function App() {
     void runJob('rerun', body);
   };
 
-  /** Документ с изменением условий: тот же пересчёт, но изменения находит и проверяет сервер. */
-  const onIntake = (body: IntakeRequest) => {
-    if (!runRef.current) return;
-    void runJob('rerun', body, true);
-  };
-
   /** Сравнение двух прогонов: открывается прогон «после», чтобы окно относилось к сравнению. */
   const onCompare = async (before: string, after: string) => {
     if (busyRef.current) return;
@@ -739,7 +732,7 @@ export default function App() {
   if (tab === 'changes') {
     dock = (
       <ChangesTab
-        run={run} runs={runs} pending={pending} onPendingChange={setPending} busy={busy} onRerun={onRerun} onIntake={onIntake} shown={shownDiff}
+        run={run} runs={runs} pending={pending} onPendingChange={setPending} busy={busy} onRerun={onRerun} shown={shownDiff}
         onOpenRun={(id) => { void openRun(id); }} onCompare={(before, after) => { void onCompare(before, after); }}
       />
     );

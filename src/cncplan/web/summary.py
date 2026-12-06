@@ -309,36 +309,6 @@ def run_summary(run_dir: Path) -> dict:
         "questions": questions_summary(run_dir), "docs": docs_summary(run_dir),
         "machines": machines_summary(run_dir, manifest),
         "diff": diff if isinstance(diff, dict) else None, "events": events,
-        "intake": intake_summary(run_dir),
-    }
-
-
-def intake_summary(run_dir: Path) -> dict | None:
-    """Разбор документа, по которому пересчитан прогон (intake/intake.json), или None для обычного прогона."""
-    from cncplan.intake import notice
-    from cncplan.intake.models import IntakeReport
-
-    try:
-        report = IntakeReport.model_validate_json((run_dir / "intake" / "intake.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    llm = report.llm
-    return {
-        "document": report.document, "sha256": report.document_sha256,
-        "reader": f"правила и модель {llm.model}" if llm.status == "ok" else "правила",
-        "accepted": [
-            {"what": notice.what(item), "old": notice.old_text(item),
-             "new": notice.cell(item.new) if item.proposal.op == "set" else "", "quote": item.proposal.quote,
-             "source": notice.SOURCES[item.proposal.source]}
-            for item in report.accepted
-        ],
-        "rejected": [
-            {"what": notice.proposed(item), "reason": item.reason, "quote": item.proposal.quote,
-             "source": notice.SOURCES[item.proposal.source]}
-            for item in report.rejected
-        ],
-        "unparsed": report.unparsed, "issues": report.new_issues,
-        "notice": f"intake/{notice.NAME}.docx",
     }
 
 
