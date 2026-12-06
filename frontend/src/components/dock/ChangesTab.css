@@ -41,3 +41,12 @@
 
 .chg-from { color: var(--text-2); }
 .chg-cols .link:disabled { color: var(--text-3); cursor: default; text-decoration: none; }
+
+/* Документ с изменением условий: текст во всю ширину, под ним файл и кнопка в одну строку */
+.chg-doc .form { border-bottom: 1px solid var(--line); }
+.chg-doc-text { width: 100%; min-height: 96px; resize: vertical; padding: 6px 8px; line-height: 1.4; }
+.chg-doc-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.chg-doc .grid td { white-space: normal; vertical-align: top; }
+.chg-doc-link { margin: 0; padding: 8px 10px; }
+.chg-doc-file { display: inline-flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chg-doc-file label { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

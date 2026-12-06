@@ -3,19 +3,24 @@
 //   список набранных изменений и «Пересчитать». Черновик хранит App (format.pendingFromRun), здесь только разметка.
 // - «Что изменилось» / «Сравнение»: diff двух прогонов плотными таблицами — перенесённые операции, блокировки,
 //   поля карт, вопросы, прогноз, документы. Коды операций и станков — ссылки: щелчок выбирает объект в окне.
+// - «Документ»: письмо или записка с изменением условий текстом или файлом; сервер сам находит в нём изменения,
+//   проверяет каждое по цитате и пересчитывает. Ниже — что применено, что отклонено и что осталось технологу.
 // - «История прогонов»: щелчок по строке открывает прогон, «Сравнить» сравнивает его с открытым (раньше → позже).
 // data-testid: conditions, machines, machine-toggle-<id>, batch-input, asof-input, drop-input, pending-changes,
 // rerun-button, diff-view, diff-minutes, diff-moved, diff-blocked, diff-ops, diff-cards, diff-questions, diff-forecast,
-// diff-docs, history, history-<id>, compare-<id>.
+// diff-docs, history, history-<id>, compare-<id>, intake, intake-text, intake-file, intake-button, intake-accepted,
+// intake-rejected, intake-unparsed.
 
-import { useEffect, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import {
   DASH, FIELD_RU, SEVERITY_RU, STATUS_RU, cap, collectChanges, docFileLabel, fieldValue, labeled, machineOn, num,
   questionParts, reasonRu, ruText, runTime, seconds, shortType, textLines, toggleMachine, type PendingChanges,
 } from '../../format';
 import type {
-  BeforeAfter, Diff, DiffCard, DiffChangedOp, DiffQuestion, Machine, RerunRequest, RunListItem, RunStatus, RunSummary,
+  BeforeAfter, Diff, DiffCard, DiffChangedOp, DiffQuestion, IntakeRequest, IntakeSummary, Machine, RerunRequest,
+  RunListItem, RunStatus, RunSummary,
 } from '../../types';
+import { toUpload } from '../../uploadkit';
 import { Icon } from '../../icons';
 import { PartSwitch, Ref, Refs, usePart } from '../kit';
 import { changeRu, toneWord } from './text';
@@ -45,6 +50,8 @@ export interface ChangesTabProps {
   busy: boolean;
   /** «Пересчитать»: тело POST /api/rerun. */
   onRerun: (body: RerunRequest) => void;
+  /** «Прочитать и пересчитать»: тело POST /api/intake. */
+  onIntake?: (body: IntakeRequest) => void;
   shown: ShownDiff | null;
   onOpenRun: (id: string) => void;
   /** Сравнить два прогона: before — раньше, after — позже. */
@@ -440,6 +447,109 @@ function DiffBody({ shown }: { shown: ShownDiff }) {
   );
 }
 
+/* ---------- Документ с изменением условий ---------- */
+
+/** Итог разбора документа, по которому пересчитан открытый прогон. */
+function IntakeResult({ intake, runId }: { intake: IntakeSummary; runId: string }) {
+  return (
+    <>
+      <Block title={`Применено по документу «${intake.document}» (${intake.reader})`} testId="intake-accepted">
+        {intake.accepted.length > 0 ? (
+          <table className="grid">
+            <thead><tr><th>Что изменено</th><th>Было</th><th>Стало</th><th>Цитата документа</th><th className="wide">Кто предложил</th></tr></thead>
+            <tbody>
+              {intake.accepted.map((item) => (
+                <tr key={item.what}>
+                  <td>{item.what}</td><td title={item.old}>{item.old || DASH}</td><td>{item.new || DASH}</td>
+                  <td>{item.quote}</td><td className="wide">{item.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <p className="empty">Нет</p>}
+      </Block>
+      {intake.rejected.length > 0 && (
+        <Block title="Отклонено предохранителем" testId="intake-rejected">
+          <table className="grid">
+            <thead><tr><th>Предложение</th><th>Причина</th><th>Цитата документа</th><th className="wide">Кто предложил</th></tr></thead>
+            <tbody>
+              {intake.rejected.map((item) => (
+                <tr key={`${item.what}|${item.quote}`}>
+                  <td>{item.what}</td><td className="bad">{item.reason}</td><td>{item.quote}</td><td className="wide">{item.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Block>
+      )}
+      {intake.unparsed.length > 0 && (
+        <Block title="Упомянуто в документе, но не применено: решает технолог" testId="intake-unparsed">
+          <ul className="pending">{intake.unparsed.map((line) => <li key={line}>{line}</li>)}</ul>
+        </Block>
+      )}
+      <p className="chg-doc-link">
+        <a href={`/runs/${encodeURIComponent(runId)}/${intake.notice.split('/').map(encodeURIComponent).join('/')}`}>
+          Извещение об изменении (.docx)
+        </a>
+      </p>
+    </>
+  );
+}
+
+function DocumentIntake({ run, busy, onIntake }: { run: RunSummary; busy: boolean; onIntake: (body: IntakeRequest) => void }) {
+  const [text, setText] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState('');
+  const ready = !busy && (file !== null || text.trim().length > 0);
+
+  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!ready) return;
+    setError('');
+    try {
+      if (file) {
+        const upload = await toUpload(file);
+        onIntake({ base: run.id, name: upload.name, content: upload.content });
+      } else {
+        onIntake({ base: run.id, text });
+      }
+    } catch {
+      setError('Файл не удалось прочитать');
+    }
+  };
+
+  return (
+    <div className="chg-doc">
+      <form className="form" autoComplete="off" onSubmit={(e) => { void onSubmit(e); }}>
+        <textarea
+          className="field chg-doc-text" data-testid="intake-text" rows={5} spellCheck={false} disabled={busy || file !== null}
+          aria-label="Текст документа с изменением условий"
+          placeholder="Станок M02 выведен в ремонт. Партия увеличена до 50 шт. Инструмент T05 списан."
+          value={text} onChange={(e) => setText(e.target.value)}
+        />
+        <div className="chg-doc-row">
+          <span className="chg-doc-file">
+            {/* Своя кнопка вместо системной: подпись системного поля выбора файла не переводится */}
+            <label className="btn" aria-disabled={busy}>
+              <input
+                type="file" hidden data-testid="intake-file" accept=".txt,.md,.docx,.pdf" disabled={busy}
+                onChange={(e) => { setFile(e.target.files?.[0] ?? null); e.target.value = ''; }}
+              />
+              {file ? file.name : 'Выбрать файл'}
+            </label>
+            {file && <button type="button" className="btn" disabled={busy} onClick={() => setFile(null)}>Убрать файл</button>}
+          </span>
+          <button type="submit" className="btn primary" data-testid="intake-button" disabled={!ready}>
+            <Icon name="rerun" />Прочитать и пересчитать
+          </button>
+        </div>
+        <p className="err" role="alert" hidden={!error}>{error}</p>
+      </form>
+      {run.intake ? <IntakeResult intake={run.intake} runId={run.id} /> : null}
+    </div>
+  );
+}
+
 /* ---------- История прогонов ---------- */
 
 /** Время базового прогона для подписи перезапуска: только часы, если день тот же. */
@@ -511,10 +621,12 @@ function History({ runs, current, busy, onOpenRun, onCompare }: {
   );
 }
 
-export function ChangesTab({ run, runs, pending, onPendingChange, busy, onRerun, shown, onOpenRun, onCompare }: ChangesTabProps) {
+export function ChangesTab({
+  run, runs, pending, onPendingChange, busy, onRerun, onIntake, shown, onOpenRun, onCompare,
+}: ChangesTabProps) {
   const current = run ? runs.find((r) => r.id === run.id) ?? { id: run.id, part: run.part } as RunListItem : null;
   // На экране один раздел. Появилось сравнение (пересчёт закончился, выбраны два прогона) — открывается «Что изменилось»
-  const [part, setPartId] = usePart<'cond' | 'diff' | 'history'>('changes', shown ? 'diff' : run ? 'cond' : 'history');
+  const [part, setPartId] = usePart<'cond' | 'doc' | 'diff' | 'history'>('changes', shown ? 'diff' : run ? 'cond' : 'history');
   useEffect(() => { if (shown) setPartId('diff'); }, [shown, setPartId]);
   return (
     <div className="chg-tab parts" data-testid="changes-tab">
@@ -522,6 +634,7 @@ export function ChangesTab({ run, runs, pending, onPendingChange, busy, onRerun,
         label="Раздел изменений" value={part} onChange={setPartId}
         items={[
           { id: 'cond', label: 'Условия пересчёта' },
+          { id: 'doc', label: 'Документ' },
           { id: 'diff', label: 'Что изменилось' },
           { id: 'history', label: 'История прогонов', note: runs.length || null },
         ]}
@@ -532,6 +645,14 @@ export function ChangesTab({ run, runs, pending, onPendingChange, busy, onRerun,
           <div className="sub-body">
             {run
               ? <Conditions run={run} pending={pending} onPendingChange={onPendingChange} busy={busy} onRerun={onRerun} />
+              : <p className="empty">Сначала рассчитайте деталь</p>}
+          </div>
+        </section>
+        <section data-testid="intake" data-on={part === 'doc'}>
+          <div className="sub-head name">Документ с изменением условий</div>
+          <div className="sub-body">
+            {run && onIntake
+              ? <DocumentIntake run={run} busy={busy} onIntake={onIntake} />
               : <p className="empty">Сначала рассчитайте деталь</p>}
           </div>
         </section>

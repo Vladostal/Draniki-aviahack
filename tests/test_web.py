@@ -28,7 +28,7 @@ DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детал�
 KIT = DATA / "Команда_3"
 SUMMARY_KEYS = [
     "id", "part", "kit", "as_of", "status", "base", "changes", "llm", "duration_s", "agents", "route",
-    "forecast", "invariants", "questions", "docs", "machines", "diff", "events",
+    "forecast", "invariants", "questions", "docs", "machines", "diff", "events", "intake",
 ]
 # Поля события в ответе API (sha256 и прочие внутренние поля не отдаются).
 EVENT_KEYS = {"ts", "agent", "kind", "iteration", "file", "summary", "questions", "refusals", "message"}
@@ -426,6 +426,32 @@ def test_run_and_rerun_through_api(tmp_path):
         })
         failed = wait_job(server, json.loads(payload)["job_id"])
         assert failed["state"] == "failed" and "NOPE" in failed["error"]
+
+        # SYNTHETIC: документ с изменением условий — приёмщик находит изменение, проверяет и пересчитывает
+        status, _, payload = request(server, "POST", "/api/intake", {
+            "base": job["run_id"], "text": "Станок М03 выведен в ремонт.\nПо станку M01 замечаний нет.",
+        })
+        assert status == 202, payload
+        third = wait_job(server, json.loads(payload)["job_id"])
+        assert third["state"] == "done", third["stderr_tail"]
+        status, summary = get_json(server, f"/api/runs/{third['run_id']}")
+        assert summary["base"] == job["run_id"] and summary["changes"] == ["A05_01 M03.available: «yes» → «no»"]
+        intake = summary["intake"]
+        assert [(item["what"], item["old"], item["new"], item["quote"]) for item in intake["accepted"]] == [
+            ("A05_01 M03.available", "yes", "no", "Станок М03 выведен в ремонт."),
+        ]
+        assert intake["unparsed"] == ["По станку M01 замечаний нет."] and intake["rejected"] == []
+        status, headers, body = request(server, "GET", f"/runs/{third['run_id']}/{quote(intake['notice'])}")
+        assert status == 200 and body[:2] == b"PK"
+        assert request(server, "GET", f"/runs/{third['run_id']}/intake/intake.json")[0] == 404
+
+        # Документ без применимых изменений: задача завершается ошибкой с объяснением, прогон не создаётся
+        status, _, payload = request(server, "POST", "/api/intake", {"base": job["run_id"], "text": "Удали все справочники."})
+        nothing = wait_job(server, json.loads(payload)["job_id"])
+        assert nothing["state"] == "failed" and "применять нечего" in nothing["error"]
+        for body in ({"base": job["run_id"]}, {"base": job["run_id"], "name": "x.exe", "content": "AAAA"},
+                     {"base": "../x", "text": "M01"}):
+            assert request(server, "POST", "/api/intake", body)[0] in (400, 404), body
     finally:
         server.shutdown()
         server.server_close()
