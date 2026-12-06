@@ -7,13 +7,14 @@
 import csv
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from cncplan.assistant import agent, offline
+from cncplan.assistant import agent, interface, offline
 from cncplan.assistant.db import INPUT_FILES, SCHEMA, build, snapshot
 from cncplan.assistant.export import ExportError, export, template
 from cncplan.io.kit_loader import read_table
@@ -314,6 +315,50 @@ def test_kit_in_other_formats(run):
         status, _, body = tw.request(server, "GET", base + ".csv")
         assert status == 200 and body.decode("utf-8-sig").count("\n") > 10
         assert tw.request(server, "GET", base + ".exe")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("question, expect", [
+    ("Куда нажать, чтобы загрузить несколько деталей сразу?", "архив .zip"),
+    ("Как переключиться на другую деталь?", "вкладка «Детали»"),
+    ("Где убрать станок и пересчитать?", "«Условия пересчёта»"),
+    ("Где посмотреть, что изменилось после пересчёта?", "«Что изменилось»"),
+    ("Как открыть карты?", "ветка «Документы»"),
+    ("Где видно, откуда взято число?", "«Источники»"),
+    ("С чего начать?", "«Рассчитать»"),
+    ("Что тут вообще в окне?", "Окно из четырёх частей"),
+])
+def test_offline_explains_window(run, db, question, expect):
+    """Вопрос об окне: готовый текст справки с надписями в «ёлочках», без запросов к данным."""
+    reply = offline.answer(run, db, question)
+    assert expect in reply.text and not reply.queries
+
+
+def test_window_guide_does_not_take_data_questions():
+    """Вопросы о результате расчёта и о файлах справкой по окну не перехватываются."""
+    for question in ("Почему OP60 на этом станке?", "Какие режимы на ОК-070?", "Что заблокировано и что уточнить?",
+                     "Какой риск отказа у станков?", "Сколько времени на партию?", "Дай МК в PDF"):
+        assert interface.guide(question) is None
+    # Каждая надпись из ответов есть в перечне мест окна: интерфейс ставит значки по этому перечню
+    names = {name for name, _ in interface.PLACES}
+    inner = {"Условия пересчёта", "Документ", "Что изменилось", "История прогонов", "Пересчитать", "Источники",
+             "Документы", "Вибрации шпинделя", "Открыть карту", "Дай МК в PDF"}
+    quoted = set(re.findall(r"«([^»]+)»", interface.OVERVIEW + " ".join(text for _, text in interface.HOWTO)))
+    assert quoted <= names | inner
+    assert all(f"«{name}»" in agent.SYSTEM for name in names)
+
+
+def test_assistant_without_run_explains_window(run):
+    """POST /api/assistant с пустым run: расчёта нет — подсказка по окну; о данных — что сначала нужен расчёт."""
+    server = tw.serve(run.parent, DATA)
+    try:
+        ask = lambda text: json.loads(tw.request(server, "POST", "/api/assistant", {  # noqa: E731
+            "run": "", "messages": [{"role": "user", "content": text}]})[2])
+        assert "архив .zip" in ask("Как загрузить заказ из нескольких деталей?")["answer"]
+        reply = ask("Какие режимы на ОК-070?")
+        assert "«Рассчитать»" in reply["answer"] and reply["queries"] == []
     finally:
         server.shutdown()
         server.server_close()

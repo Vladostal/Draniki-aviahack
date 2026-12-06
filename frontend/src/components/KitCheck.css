@@ -1,0 +1,17 @@
+/* Значок проверки данных комплекта в шапке и список расхождений */
+.kit-check .kc-open { gap: 5px; padding: 0 8px; font-family: var(--mono); }
+.kit-check .kc-open.bad, .kit-check .kc-open.bad .ico { color: #ff8a80; }
+.kit-check .kc-open.warn, .kit-check .kc-open.warn .ico { color: #f5c46b; }
+.kit-check .kc-list { left: 0; right: auto; width: 520px; max-height: 60vh; overflow: auto; padding: 0; }
+.kit-check .kc-head {
+  position: sticky; top: 0; display: flex; justify-content: space-between; gap: 12px; padding: 9px 12px;
+  background: var(--panel-2); border-bottom: 1px solid var(--line); font-weight: 600;
+}
+.kit-check .kc-head span { color: var(--text-2); font-weight: 400; font-family: var(--mono); }
+.kit-check .kc-item { display: grid; grid-template-columns: 18px 1fr; gap: 8px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
+.kit-check .kc-item:last-child { border-bottom: 0; }
+.kit-check .kc-item > .ico { margin-top: 2px; }
+.kit-check .kc-item.bad > .ico { color: var(--bad); }
+.kit-check .kc-item.warn > .ico { color: var(--warn); }
+.kit-check .kc-item p { margin: 0; line-height: 1.4; color: var(--text); }
+.kit-check .kc-item small { display: block; margin-top: 3px; color: var(--text-2); font-family: var(--mono); }

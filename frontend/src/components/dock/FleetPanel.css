@@ -1,0 +1,11 @@
+/* Раздел «Отказ станка»: выбор станка, ход пересчёта и детали под угрозой */
+.fleet { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.fleet-bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+.fleet-bar label { color: var(--text-2); }
+.fleet-bar select { height: var(--ctl); min-width: 90px; }
+.fleet-bar .btn { display: inline-flex; align-items: center; gap: 6px; }
+.fleet-progress { color: var(--text-2); font-family: var(--mono); }
+.fleet-progress b { color: var(--bad); }
+.fleet-error { margin: 8px 10px; color: var(--bad); }
+.fleet tr.blocked td { background: var(--bad-bg); }
+.fleet .dim { color: var(--text-3); }

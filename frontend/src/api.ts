@@ -4,8 +4,8 @@
 // ?mock=empty — прогонов ещё нет; ?mock=replan — расчёт с синтетическим возвратом A4 → A3.
 
 import type {
-  ApiError, AssistantMessage, AssistantReply, Diff, Engineering, Job, JobEvent, JobKind, JobStarted, Kit, KitTemplate,
-  IntakeRequest, PartModel, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry, UploadFile, VibroRecord, VibroResult,
+  AlternativesResult, Analysis, AnalysisKind, ApiError, AssistantMessage, AssistantReply, Diff, Engineering, FleetState, Job, JobEvent, JobKind, JobStarted, Kit, KitCheck, KitTemplate,
+  IntakeRequest, Order, PartModel, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry, UnblockResult, UploadFile, VibroRecord, VibroResult,
 } from './types';
 import { MOCK_VIBRO_RECORD, mockVibro } from './mock/vibro';
 
@@ -88,6 +88,16 @@ export interface Api {
   getTemplates(): Promise<KitTemplate[]>;
   /** Загрузка своего комплекта: сервер проверяет файлы и возвращает новый комплект. */
   uploadKit(files: UploadFile[]): Promise<Kit>;
+  /** Проверка данных комплекта до расчёта: расхождения CSV и STEP, формат, задание. */
+  getKitCheck(kitId: string): Promise<KitCheck>;
+  /** Разбор прогона пробными пересчётами: состояние и итог (как снять блокировку, другие маршруты). */
+  getAnalysis<T extends UnblockResult | AlternativesResult>(runId: string, kind: AnalysisKind): Promise<Analysis<T>>;
+  /** Запустить разбор в фоне; готовый или идущий возвращается как есть. */
+  startAnalysis<T extends UnblockResult | AlternativesResult>(runId: string, kind: AnalysisKind): Promise<Analysis<T>>;
+  /** Массовый пересчёт всех деталей без станка; второй одновременно сервер не запускает (409). */
+  startFleet(machine: string): Promise<FleetState>;
+  /** Состояние пересчёта по id; без id — последний (null, если их ещё не было). */
+  getFleet(id?: string): Promise<FleetState | null>;
   /** Вопрос помощнику технолога по данным прогона. */
   ask(runId: string, messages: AssistantMessage[]): Promise<AssistantReply>;
   /** Записи вибраций шпинделя (data/vibro): параметры по заголовку. */
@@ -96,6 +106,22 @@ export interface Api {
   getVibro(id: string): Promise<VibroResult>;
   /** Загрузка записи .dat осциллографа: сервер проверяет заголовок и шаг и кладёт её в data/vibro/загружено. */
   uploadVibro(file: UploadFile): Promise<VibroRecord>;
+  /** Заказы цеха: несколько деталей одной загрузкой и очередь их расчётов. */
+  getOrders(): Promise<Order[]>;
+  /** Архив .zip с несколькими деталями → заказ; детали проверяются и считаются по очереди на сервере. */
+  uploadOrder(archive: UploadFile): Promise<Order>;
+  /** Остановить очередь заказа (идущий расчёт досчитается). */
+  stopOrder(id: string): Promise<Order>;
+  /** Досчитать остановленные и упавшие детали заказа. */
+  resumeOrder(id: string): Promise<Order>;
+  /** Удалить заказ (не идущий) и папки его деталей из архива; расчёты остаются в истории. */
+  deleteOrder(id: string): Promise<unknown>;
+  /** Убрать деталь из заказа; ответ — заказ без неё (или {deleted}, если деталей не осталось). */
+  deleteOrderPart(id: string, index: number): Promise<Order | { id: string; deleted: true }>;
+  /** Удалить свою загруженную деталь (выданные не удаляются). */
+  deleteKit(kitId: string): Promise<unknown>;
+  /** Дополнить непринятую деталь заказа недостающими файлами; всё на месте — деталь встаёт в очередь. */
+  completeOrderPart(id: string, index: number, files: UploadFile[]): Promise<Order>;
 }
 
 /** Первый расчёт длинной записи (десятки МБ, БПФ по всей записи) — до десятков секунд, дальше из кэша. */
@@ -106,6 +132,9 @@ export const ASSISTANT_TIMEOUT_MS = 120_000;
 
 /** Загрузка комплекта: файлы до десятков МБ в base64 и проверка комплекта (разбор STEP) на сервере. */
 export const UPLOAD_TIMEOUT_MS = 120_000;
+
+/** Архив заказа: десятки МБ в base64 и разбор архива на сервере. */
+export const ORDER_TIMEOUT_MS = 300_000;
 
 /** Модель строится из STEP при первом запросе (OCC): ждём дольше обычного ответа. */
 export const MODEL_TIMEOUT_MS = 60_000;
@@ -132,6 +161,20 @@ export const realApi: Api = {
   getVibro: (id) => http<VibroResult>('GET', `/api/vibro/${enc(id)}`, undefined, VIBRO_TIMEOUT_MS),
   uploadVibro: (file) => http<VibroRecord>('POST', '/api/vibro', file, VIBRO_TIMEOUT_MS),
   uploadKit: (files) => http<Kit>('POST', '/api/kits', { files }, UPLOAD_TIMEOUT_MS),
+  getOrders: () => http<Order[]>('GET', '/api/orders'),
+  uploadOrder: (archive) => http<Order>('POST', '/api/orders', archive, ORDER_TIMEOUT_MS),
+  stopOrder: (id) => http<Order>('POST', `/api/orders/${enc(id)}/stop`, {}),
+  resumeOrder: (id) => http<Order>('POST', `/api/orders/${enc(id)}/resume`, {}),
+  deleteOrder: (id) => http('POST', `/api/orders/${enc(id)}/delete`, {}),
+  deleteOrderPart: (id, index) => http<Order | { id: string; deleted: true }>('POST', `/api/orders/${enc(id)}/parts/${index}/delete`, {}),
+  deleteKit: (kitId) => http('POST', `/api/kits/${enc(kitId)}/delete`, {}),
+  completeOrderPart: (id, index, files) => http<Order>('POST', `/api/orders/${enc(id)}/parts/${index}/files`, { files }, UPLOAD_TIMEOUT_MS),
+  // Первая проверка разбирает STEP (OCC): ждём дольше обычного запроса
+  getKitCheck: (kitId) => http<KitCheck>('GET', `/api/kits/${encodeURIComponent(kitId)}/check`, undefined, MODEL_TIMEOUT_MS),
+  getAnalysis: (runId, kind) => http('GET', `/api/runs/${encodeURIComponent(runId)}/${kind}`),
+  startAnalysis: (runId, kind) => http('POST', `/api/runs/${encodeURIComponent(runId)}/${kind}`, {}),
+  startFleet: (machine) => http<FleetState>('POST', '/api/fleet', { machine }),
+  getFleet: (id) => http<FleetState | null>('GET', id ? `/api/fleet/${encodeURIComponent(id)}` : '/api/fleet'),
   ask: (runId, messages) => http<AssistantReply>('POST', '/api/assistant', { run: runId, messages }, ASSISTANT_TIMEOUT_MS),
 };
 
@@ -273,6 +316,48 @@ export function createMockApi(mode: string | null): Api {
     },
     async uploadKit() {
       throw new HttpError('В режиме образцов загрузка комплекта недоступна: откройте интерфейс через сервер', 0);
+    },
+    // Образцы без сервера: заказов нет, очередь считать некому
+    async getOrders() {
+      return [];
+    },
+    async uploadOrder() {
+      throw new HttpError('В режиме образцов загрузка заказа недоступна: откройте интерфейс через сервер', 0);
+    },
+    async stopOrder() {
+      throw new HttpError('В режиме образцов заказов нет', 0);
+    },
+    async resumeOrder() {
+      throw new HttpError('В режиме образцов заказов нет', 0);
+    },
+    async deleteOrder() {
+      throw new HttpError('В режиме образцов заказов нет', 0);
+    },
+    async deleteOrderPart() {
+      throw new HttpError('В режиме образцов заказов нет', 0);
+    },
+    async deleteKit() {
+      throw new HttpError('В режиме образцов детали не удаляются', 0);
+    },
+    async completeOrderPart() {
+      throw new HttpError('В режиме образцов заказов нет', 0);
+    },
+    // У образцов нет STEP и CSV комплекта: проверять нечего
+    async getKitCheck() {
+      return { ok: true, errors: 0, warnings: 0, findings: [] };
+    },
+    // Образцы без сервера: пробные пересчёты некому выполнять
+    async getAnalysis(runId, kind) {
+      return { state: 'none', kind, run: runId };
+    },
+    async startAnalysis() {
+      throw new HttpError('В режиме образцов пробные пересчёты недоступны: откройте интерфейс через сервер', 0);
+    },
+    async startFleet() {
+      throw new HttpError('В режиме образцов массовый пересчёт недоступен: откройте интерфейс через сервер', 0);
+    },
+    async getFleet() {
+      return null;
     },
     async ask() {
       return {

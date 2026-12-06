@@ -23,7 +23,7 @@ uv run --locked python -m cncplan.agents.a6_forecast --a08 A08.csv --a09 A09.csv
 uv run --locked pytest -q tests/test_a6_forecast.py
 ```
 
-`scripts/run_a6.py` и `python -m cncplan.agents.a6_forecast` — одна и та же программа. При настроенном Qwen отдельный запуск добавляет пояснения к оценкам в `a07_02_rows.csv`. Провайдер выбирается через `--llm` или `CNCPLAN_LLM_PROVIDER`. Общий раннер записывает одно пояснение по всем станкам в `06_forecast.qwen.json` (или `06_forecast.anthropic.json` для Claude) и учитывает расход API в `events.jsonl`. При `rerun` совпадение провайдера, модели и запроса позволяет взять успешное пояснение из базового прогона. Для выбора модели задайте `QWEN_MODEL` или `A6_LLM_MODEL` для Claude. Для офлайн-запуска укажите `--llm none`.
+`scripts/run_a6.py` и `python -m cncplan.agents.a6_forecast` — одна и та же программа. При настроенной модели `LLM_MODEL` отдельный запуск добавляет пояснения к оценкам в `a07_02_rows.csv`. Провайдер выбирается через `--llm` или `CNCPLAN_LLM_PROVIDER`. Общий раннер записывает одно пояснение по всем станкам в `06_forecast.qwen.json` (или `06_forecast.anthropic.json` для Claude) и учитывает расход API в `events.jsonl`. При `rerun` совпадение провайдера, модели и запроса позволяет взять успешное пояснение из базового прогона. Для выбора модели задайте `LLM_MODEL` (OpenAI-совместимый сервер) или `A6_LLM_MODEL` для Claude. Для офлайн-запуска укажите `--llm none`.
 
 Значений по умолчанию под конкретную деталь нет: без `--kit` момент прогноза обязателен.
 Граница проверки U09 по умолчанию 19.11.2026 00:00 мск (`pipeline.DEFAULT_SPLIT`), метрики и разбиение NP-03 — в `a6_metrics_report.md`.

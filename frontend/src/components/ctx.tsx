@@ -6,7 +6,7 @@ import type { Focus, Sel } from '../selection';
 import type { Engineering, RunSummary } from '../types';
 
 /** Вкладки дока под 3D-видом. */
-export type DockTab = 'route' | 'reqs' | 'control' | 'machines' | 'refs' | 'changes' | 'questions' | 'log';
+export type DockTab = 'route' | 'reqs' | 'control' | 'machines' | 'refs' | 'changes' | 'options' | 'questions' | 'log';
 
 export interface Workspace {
   run: RunSummary | null;

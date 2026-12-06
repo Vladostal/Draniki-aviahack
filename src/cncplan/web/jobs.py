@@ -208,6 +208,13 @@ class JobManager:
             job.run_id = path.name
             return
 
+    def kit_busy(self, folder: Path) -> bool:
+        """Идёт расчёт комплекта из этой папки: её нельзя удалять, пока процесс читает файлы."""
+        target = Path(folder).resolve()
+        with self.lock:
+            return any(job.state == "running" and job.kit_path and Path(job.kit_path).resolve() == target
+                       for job in self.jobs.values())
+
     @staticmethod
     def owns(job: Job, path: Path) -> bool:
         """Папка прогона принадлежит задаче по manifest.json; нечитаемый manifest — пока нет."""

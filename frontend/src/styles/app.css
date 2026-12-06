@@ -339,6 +339,34 @@ body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 .tree-row.head > .ico:not(.caret) { width: 16px; height: 16px; }
 .tree-row.bad .lbl { color: var(--bad); }
 
+/* ---------- Панель «Детали»: все детали и очередь заказа ---------- */
+.plist-find { display: flex; gap: 6px; padding: 6px 8px; position: sticky; top: 0; z-index: 1; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
+.plist-find .field { flex: 1 1 auto; min-width: 0; height: 28px; }
+.plist-find .btn { flex: none; height: 28px; }
+.plist-group { display: flex; align-items: center; }
+.plist-group:not(:first-child) { border-top: 1px solid var(--line-soft); margin-top: 2px; }
+.plist-group .tree-row.head { flex: 1 1 auto; min-width: 0; border-top: 0; margin-top: 0; }
+.plist-group .btn { flex: none; height: 24px; margin-right: 6px; white-space: nowrap; }
+.plist .tree-row > .ico { width: 15px; height: 15px; margin-right: 3px; flex: none; color: var(--text-3); }
+.plist .tree-row > .ico.ok { color: var(--ok); } .plist .tree-row > .ico.warn { color: var(--warn); } .plist .tree-row > .ico.bad { color: var(--bad); }
+.plist .tree-row > .spin { flex: none; width: 11px; height: 11px; margin: 0 5px 0 2px; border: 2px solid var(--line); border-top-color: var(--accent-fill); border-radius: 50%; animation: spin 0.7s linear infinite; }
+.plist .tree-row .meta { font-family: var(--font); }
+.plist .tree-row .meta.ok { color: var(--ok); } .plist .tree-row .meta.warn { color: var(--warn); } .plist .tree-row .meta.bad { color: var(--bad); }
+.plist .tree-row:disabled { cursor: default; }
+.plist .tree-row .dim { color: var(--text-3); }
+/* Строка детали с крестиком удаления справа: крестик виден при наведении и у выбранной строки */
+.plist-item { display: flex; align-items: center; }
+.plist-item > .tree-row { flex: 1 1 auto; min-width: 0; }
+.plist-item > .plist-del { flex: none; width: 24px; height: 24px; margin-right: 4px; opacity: 0; color: var(--text-3); }
+.plist-item:hover > .plist-del, .plist-item:focus-within > .plist-del, .plist-item > .tree-row[aria-selected="true"] + .plist-del { opacity: 1; }
+.plist-del:hover { color: var(--bad); }
+.plist-group .plist-del { width: 24px; padding: 0; color: var(--text-3); }
+.plist-error { margin: 0; padding: 0 10px 4px 42px; color: var(--bad); font-size: var(--fs-s); line-height: 1.3; overflow-wrap: anywhere; }
+.plist-skipped { padding: 4px 10px 6px 42px; font-size: var(--fs-s); color: var(--text-2); }
+.plist-skipped summary { cursor: pointer; width: fit-content; }
+.plist-skipped p { margin: 3px 0 0; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .plist .tree-row > .spin { animation: none; } }
+
 /* ---------- Свойства (инспектор) ---------- */
 .insp { font-size: var(--fs); }
 .insp-title { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px 9px; border-bottom: 1px solid var(--line); }
@@ -560,3 +588,16 @@ body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 .menu .stepper .ibtn { font-size: 16px; line-height: 1; }
 .menu .seg button { display: inline-flex; align-items: center; gap: 6px; }
 .menu .seg button[aria-pressed="true"] { background: var(--sel); color: var(--text); font-weight: 500; }
+
+
+/* Место окна, которое показал помощник: рамка мигает и гаснет (uiPlaces.showPlace) */
+[data-spot] { outline: 2px solid var(--accent); outline-offset: -2px; animation: ui-spot 0.65s ease-in-out 4; }
+@keyframes ui-spot { 50% { outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { [data-spot] { animation: none; } }
+
+/* Вкладка «Варианты»: разбор прогона пробными пересчётами */
+.options-body { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.options-body .dim, .options-hint { color: var(--text-3); }
+.options-hint { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding-right: 8px; font-size: var(--fs-s); }
+.options-actions { margin: 4px 0; padding: 0 12px 6px 30px; }
+.options-body .spin { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; border: 2px solid var(--line); border-top-color: var(--accent-fill); border-radius: 50%; animation: spin 0.7s linear infinite; }

@@ -232,7 +232,8 @@ export function ruText(text: string | null | undefined): string {
     // «недоступен (A05_01.available = no)» → «выключен в A05_01»: без имени поля и английского «no»
     .replace(/(?:недоступен\s*)?\(?A05_01\.available\s*=\s*no\)?/g, 'выключен в A05_01')
     .replace(/\(?A05_01\.available\s*=\s*yes\)?/g, 'включён в A05_01')
-    .replace(/(?<![\w.])(\d+(?:\.\d+)?)e([+-]?\d+)(?!\w|\.\d)/gi, (m) => risk(Number(m)))
+    // Экспонента и с точкой, и с запятой: офлайн-помощник пишет «1,3e-07»
+    .replace(/(?<![\w.,])(\d+(?:[.,]\d+)?)e([+-]?\d+)(?!\w|\.\d)/gi, (m) => risk(Number(m.replace(',', '.'))))
     // Число и в конце фразы («Ra 1.6.»): после него не цифра и не «.цифра» — даты «28.11.2026» не задеты
     .replace(/(?<![\d.])(\d+)\.(\d+)(?!\d|\.\d)/g, '$1,$2')
     .replace(/\b(low|medium|high|unknown)\b/g, (m) => LEVEL_RU[m as RiskLevel])

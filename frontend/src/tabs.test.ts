@@ -28,6 +28,6 @@ describe('tabs: адрес окна', () => {
   it('адрес собирается обратно; вкладок восемь — под клавиши 1–8', () => {
     expect(hashOf('a b', 'reqs')).toBe('#run=a%20b&tab=reqs');
     expect(tabFromHash(hashOf('x', 'control'))).toBe('control');
-    expect(DOCK_TABS).toHaveLength(8);
+    expect(DOCK_TABS).toHaveLength(9);
   });
 });

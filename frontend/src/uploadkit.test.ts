@@ -1,7 +1,7 @@
 // Свой комплект: вид файла по содержимому (как на сервере), замена файла того же вида, чего не хватает.
 
 import { describe, expect, it } from 'vitest';
-import { csvColumns, kindOf, mergePicked, missingKinds, type Picked } from './uploadkit';
+import { classifyPicked, csvColumns, kindOf, mergePicked, missingKinds, profileColumns, type Picked } from './uploadkit';
 
 const file = (name: string) => ({ name }) as File;
 
@@ -35,5 +35,25 @@ describe('выбранные файлы', () => {
     expect(picked.map((p) => p.file.name)).toEqual(['b.step', 'r.csv']);
     picked = mergePicked(picked, [{ file: file('o.csv'), kind: 'order' }]);
     expect(missingKinds(picked)).toEqual([]);
+  });
+});
+
+describe('профиль импорта', () => {
+  const profile = '﻿что,было,стало\nстолбец,Обозначение,requirement_id\nстолбец,Элемент,element_id\nстолбец,Параметр,parameter\nвид,Отв.,Сквозное отверстие\n';
+  const factory = 'Обозначение;Деталь;Элемент;Вид;Параметр;Номинал\nRQ-01;NP-03;A;Отв.;Диам.;10\n';
+
+  it('профиль узнаётся по первой строке, его переименования столбцов читаются', () => {
+    expect(kindOf('профиль.csv', profile)).toBe('profile');
+    expect(profileColumns(profile).get('обозначение')).toBe('requirement_id');
+  });
+
+  it('заводская таблица («;», русские столбцы) узнаётся только с профилем', () => {
+    expect(kindOf('треб.csv', factory)).toBeNull();
+    const file = (name: string) => new File([''], name);
+    const picked = classifyPicked([
+      { file: file('треб.csv'), head: factory, kind: null },
+      { file: file('профиль.csv'), head: profile, kind: 'profile' },
+    ]);
+    expect(picked[0].kind).toBe('A02');
   });
 });

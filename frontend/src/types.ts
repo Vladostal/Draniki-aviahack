@@ -52,10 +52,100 @@ export interface Kit {
   part: string | null;
   /** Комплект загружен оператором через интерфейс (POST /api/kits), а не взят из data/. */
   uploaded?: boolean;
+  /** Проверка данных, которую сервер делает сразу при загрузке (только в ответе POST /api/kits). */
+  check?: KitCheck | null;
+  /** Профиль импорта применён: какие заводские названия заменены (только в ответе POST /api/kits). */
+  import_log?: string[];
+}
+
+/** Находка проверки данных комплекта (GET /api/kits/<id>/check, kit_check.py). */
+export interface KitCheckFinding {
+  level: 'error' | 'warn';
+  text: string;
+  /** Файл, строка (requirement_id или поле задания) и столбец, где смотреть. */
+  file: string;
+  row: string;
+  column: string;
+  /** Сравниваемые значения: в CSV и в STEP. */
+  csv: string | null;
+  step: string | null;
+}
+
+/** Проверка данных комплекта до расчёта: CSV против STEP, формат U06, задание. */
+export interface KitCheck {
+  ok: boolean;
+  errors: number;
+  warnings: number;
+  findings: KitCheckFinding[];
+}
+
+/** Итог детали в массовом пересчёте без станка (fleet.py). */
+export type FleetVerdict = 'unaffected' | 'moved' | 'threat' | 'no_machine' | 'error';
+
+export interface FleetItem {
+  kit: string;
+  label: string;
+  part: string | null;
+  state: 'queued' | 'running' | 'done';
+  verdict: FleetVerdict | null;
+  reason: string;
+  /** Базовый прогон детали и пересчёт без станка. */
+  base: string | null;
+  run: string | null;
+  used_ops?: string[];
+  moved?: { op: string; from: string; to: string | null }[];
+  blocked?: { op: string; why: string }[];
+  minutes_before?: number | null;
+  minutes_after?: number | null;
+}
+
+/** Массовый пересчёт всех деталей после отказа станка (POST /api/fleet, GET /api/fleet/<id>). */
+export interface FleetState {
+  id: string;
+  machine: string;
+  state: 'running' | 'done' | 'stopped';
+  started: string;
+  finished: string | null;
+  items: FleetItem[];
+}
+
+/** Состояние детали заказа (web/orders.py): ждёт проверки, не принята, в очереди, считается, посчитана, сбой, остановлена. */
+export type OrderPartState = 'checking' | 'rejected' | 'queued' | 'running' | 'done' | 'failed' | 'stopped';
+
+/** Деталь заказа цеха. */
+export interface OrderPart {
+  /** Обозначение детали (по STEP-файлу). */
+  part: string;
+  state: OrderPartState;
+  /** Идентификатор комплекта детали в /api/kits; null — файлы ещё не проверены или не приняты. */
+  kit: string | null;
+  path: string | null;
+  job_id: string | null;
+  /** Прогон детали, когда она посчитана. */
+  run_id: string | null;
+  /** Почему деталь не принята или расчёт упал. */
+  error: string | null;
+  elapsed_s: number | null;
+  /** Непринятая деталь: её файлы сохранены (pid), видно, какие уже есть и каких не хватает. */
+  pid?: string;
+  files?: { name: string; kind: KitFileKind; title: string }[];
+  missing?: string[];
+}
+
+/** Заказ цеха: несколько деталей одной загрузкой, расчёты идут по очереди. */
+export interface Order {
+  id: string;
+  name: string;
+  created: string;
+  /** running — очередь идёт; stopped — остановлена, есть недосчитанные; done — очередь закончилась. */
+  state: 'running' | 'done' | 'stopped';
+  parts: OrderPart[];
+  /** Файлы архива, которые не попали в заказ, с причиной. */
+  skipped: string[];
 }
 
 /** Вид файла комплекта: 3D-модель, требования, задание или справочник цеха (web/uploads.py). */
-export type KitFileKind = 'step' | 'A02' | 'order' | 'A05_01' | 'A05_02' | 'A05_03' | 'A06_01' | 'A06_02' | 'A08' | 'A09';
+export type KitFileKind = 'step' | 'A02' | 'order' | 'A05_01' | 'A05_02' | 'A05_03' | 'A06_01' | 'A06_02' | 'A08' | 'A09' | 'profile';
 
 /** Шаблон CSV для оператора (GET /api/templates). */
 export interface KitTemplate {
@@ -950,4 +1040,85 @@ export interface VibroResult {
     sources: Record<string, string>;
   };
   channels: VibroChannel[];
+}
+
+/* ---------- Разбор прогона пробными пересчётами (GET/POST /api/runs/<id>/unblock|alternatives; orchestrator/trials.py) ---------- */
+
+/** Операция маршрута пробного пересчёта. */
+export interface TrialOp {
+  key: string;
+  seq: string | null;
+  op_code: string | null;
+  name: string | null;
+  machine: string | null;
+  status: 'planned' | 'conditional' | 'blocked';
+  t_batch: number | null;
+}
+
+/** Изменение условий в формате rerun --change. */
+export interface TrialChange {
+  table: string;
+  key: string;
+  field: string | null;
+  value: string | number | null;
+  op: 'set' | 'drop' | 'add';
+}
+
+/** Предложение снять блокировку: изменения и итог их пробного пересчёта. */
+export interface UnblockOption {
+  text: string;
+  why: string;
+  /** Прогон, от которого считать с этими изменениями. */
+  base: string;
+  changes: TrialChange[];
+  change_texts: string[];
+  /** Пробный пересчёт выполнен; solves — после него заблокированных операций нет. */
+  verified: boolean;
+  error: string;
+  solves: boolean;
+  unblocked: string[];
+  still_blocked: string[];
+  new_blocked: string[];
+  readiness: string | null;
+  minutes_before: number | null;
+  minutes_after: number | null;
+}
+
+export interface UnblockResult {
+  run: string;
+  blocked: string[];
+  options: UnblockOption[];
+  /** Действия в цехе, которые изменением справочника не проверить (например, активный отказ станка). */
+  actions: { text: string; why: string }[];
+}
+
+/** Выполнимый вариант маршрута и его первое отличие от выбранного. */
+export interface RouteVariant {
+  title: string;
+  condition: string[];
+  machines: string[];
+  transfers: number;
+  minutes: number | null;
+  readiness: string | null;
+  ops: TrialOp[];
+  first_difference: { op: string; current: string | null; variant: string | null; why_current: string } | null;
+}
+
+export interface AlternativesResult {
+  run: string;
+  current: { ops: TrialOp[]; minutes: number | null; machines: string[]; transfers: number; readiness: string | null };
+  variants: RouteVariant[];
+  tried: { title: string; ok: boolean; blocked: number; error: string }[];
+  note?: string;
+}
+
+export type AnalysisKind = 'unblock' | 'alternatives';
+
+/** Состояние фонового разбора прогона. */
+export interface Analysis<T> {
+  state: 'none' | 'running' | 'done' | 'failed';
+  kind: AnalysisKind;
+  run: string;
+  result?: T;
+  error?: string;
 }

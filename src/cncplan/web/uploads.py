@@ -18,9 +18,16 @@ import csv
 import io
 import re
 import shutil
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from docx.opc.exceptions import PackageNotFoundError
+
+from cncplan.io.import_profile import ProfileError, is_profile
+from cncplan.io.import_profile import apply as apply_profile
+from cncplan.io.import_profile import parse as parse_profile
+from cncplan.io.import_profile import template as profile_template
 from cncplan.io.kit_loader import COMMON_DIRECTORY, files_under, load_kit, read_order
 
 # Вид CSV по столбцам: (код, обязательные столбцы). Проверяется по порядку: первый подошедший.
@@ -37,11 +44,17 @@ CSV_KINDS: tuple[tuple[str, frozenset[str]], ...] = (
 # Справочники цеха, которые можно заменить своими (остальные общие файлы — Word-шаблоны).
 SHOP_CODES = ("A05_01", "A05_02", "A05_03", "A06_01", "A06_02", "A08", "A09")
 REQUIRED = ("step", "A02", "order")
+# Профиль импорта в комплекте: исходные заводские файлы и журнал замен (скрытая папка — загрузчик её не читает).
+IMPORT_DIR = ".импорт"
+JOURNAL = "журнал.txt"
+# Столбцы A02, без которых агенты не прочитают требование (формат выданных комплектов).
+A02_COLUMNS = ("requirement_id", "part_id", "element_id", "feature_type", "parameter", "nominal_or_limit",
+               "lower_deviation", "upper_deviation")
 TITLES = {
     "step": "3D-модель STEP", "A02": "Требования A02", "order": "Производственное задание",
     "A05_01": "A05_01 Оборудование", "A05_02": "A05_02 Операции", "A05_03": "A05_03 Переходы",
     "A06_01": "A06_01 Оснастка", "A06_02": "A06_02 Режимы", "A08": "A08 История показаний",
-    "A09": "A09 Журнал событий",
+    "A09": "A09 Журнал событий", "profile": "Профиль импорта",
 }
 # Пределы загрузки: число файлов и общий размер, байт.
 MAX_FILES = 12
@@ -87,6 +100,15 @@ def classify(name: str, data: bytes) -> str:
     raise UploadError(f"{name}: не удалось понять, что это за таблица (столбцы: {', '.join(header[:6])}…)")
 
 
+def recognized(name: str, data: bytes) -> bool:
+    """Файл уже в схеме программы (вид узнаётся без профиля): профиль меняет в нём только значения."""
+    try:
+        classify(name, data)
+    except UploadError:
+        return False
+    return True
+
+
 def default_common(data_dir: Path) -> Path:
     """Стандартные справочники цеха: 00_Общие_материалы рядом с комплектами участников."""
     common = data_dir / COMMON_DIRECTORY
@@ -108,6 +130,34 @@ def save_kit(uploads: Path, data_dir: Path, files: list[tuple[str, bytes]]) -> P
         raise UploadError(f"Слишком много файлов: {len(files)} (не больше {MAX_FILES})")
     if sum(len(data) for _, data in files) > MAX_TOTAL:
         raise UploadError(f"Файлы больше {MAX_TOTAL // (1024 * 1024)} МБ")
+    # Профиль импорта (заводские названия столбцов и значений → схема комплекта) применяется к CSV до
+    # определения их вида; исходные файлы и журнал замен сохраняются в комплекте (папка .импорт)
+    profiles = [(name, data) for name, data in files if Path(name).suffix.lower() == ".csv" and is_profile(data)]
+    if len(profiles) > 1:
+        raise UploadError(f"Два профиля импорта: {profiles[0][0]} и {profiles[1][0]}; нужен один")
+    profile = None
+    if profiles:
+        try:
+            profile = parse_profile(*profiles[0])
+        except ProfileError as error:
+            raise UploadError(str(error)) from None
+    originals: list[tuple[str, bytes]] = []
+    journal: list[str] = []
+    converted = []
+    for name, data in files:
+        if profile is not None and (name, data) == profiles[0]:
+            continue
+        if profile is not None and Path(name).suffix.lower() == ".csv":
+            try:
+                new, log = apply_profile(profile, name, data, columns=not recognized(name, data))
+            except (UnicodeDecodeError, ValueError) as error:
+                raise UploadError(f"{name}: профиль импорта не применён: {error}") from None
+            if log:
+                originals.append((name, data))
+                journal += log
+            data = new
+        converted.append((name, data))
+    files = converted
     kinds: dict[str, tuple[str, bytes]] = {}
     for name, data in files:
         kind = classify(name, data)
@@ -117,6 +167,10 @@ def save_kit(uploads: Path, data_dir: Path, files: list[tuple[str, bytes]]) -> P
     missing = [TITLES[kind] for kind in REQUIRED if kind not in kinds]
     if missing:
         raise UploadError("Не хватает: " + ", ".join(missing))
+    a02_name, a02_data = kinds["A02"]
+    absent = [column for column in A02_COLUMNS if column not in csv_header(a02_data)]
+    if absent:
+        raise UploadError(f"{a02_name}: в требованиях A02 нет столбцов {', '.join(absent)}")
 
     uploads.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -132,10 +186,22 @@ def save_kit(uploads: Path, data_dir: Path, files: list[tuple[str, bytes]]) -> P
             part = read_order(order_path).part_id
         except ValueError as error:
             raise UploadError(str(error).replace(order_path.name, order_name)) from None
+        except (KeyError, zipfile.BadZipFile, PackageNotFoundError):
+            raise UploadError(f"{order_name}: файл Word повреждён или это не задание") from None
         stem = SAFE.sub("_", part).strip("_") or "деталь"
         order_path.rename(staging / f"{stem}_Задание{order_suffix}")
         (staging / f"{stem}.step").write_bytes(kinds["step"][1])
         (staging / f"{stem}_Требования.csv").write_bytes(kinds["A02"][1])
+        if profile is not None:
+            imported = staging / IMPORT_DIR
+            imported.mkdir()
+            (imported / Path(profiles[0][0]).name).write_bytes(profiles[0][1])
+            for name, data in originals:
+                (imported / Path(name).name).write_bytes(data)
+            (imported / JOURNAL).write_text(
+                f"Профиль импорта: {Path(profiles[0][0]).name}\n" + ("\n".join(journal) or "замен нет") + "\n",
+                encoding="utf-8",
+            )
         # Справочники цеха: копия стандартных, присланные заменяют свои файлы
         common = staging / COMMON_DIRECTORY
         shutil.copytree(default_common(data_dir), common)
@@ -184,6 +250,7 @@ def templates(data_dir: Path) -> dict[str, tuple[str, bytes]]:
             stream = io.StringIO()
             csv.writer(stream).writerows(order_cells(order).items())
             result["Пример_Задание.csv"] = ("order", ("﻿" + stream.getvalue()).encode("utf-8"))
+    result["Пример_Профиль_импорта.csv"] = ("profile", profile_template())
     common = data_dir / COMMON_DIRECTORY
     if common.is_dir():
         for code in SHOP_CODES:

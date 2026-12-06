@@ -11,6 +11,7 @@ export const DOCK_TABS: readonly { id: DockTab; label: string; icon: IconName }[
   { id: 'machines', label: 'Станки', icon: 'machine' },
   { id: 'refs', label: 'Справочники', icon: 'book' },
   { id: 'changes', label: 'Изменения', icon: 'compare' },
+  { id: 'options', label: 'Варианты', icon: 'checks' },
   { id: 'questions', label: 'Вопросы', icon: 'help' },
   { id: 'log', label: 'Журнал', icon: 'list' },
 ];

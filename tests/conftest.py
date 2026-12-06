@@ -7,3 +7,4 @@ def isolate_llm_credentials(monkeypatch):
     monkeypatch.setenv("CNCPLAN_LLM_PROVIDER", "none")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("QWEN_API_KEY", "")
+    monkeypatch.setenv("LLM_API_KEY", "")
