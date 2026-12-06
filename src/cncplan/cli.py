@@ -25,7 +25,7 @@ from .llm.provider import API_PROVIDERS, LLM_PROVIDERS, QWEN_BASE_URL, QWEN_MODE
 from .orchestrator.checks import check_kit  # noqa: E402
 from .orchestrator.diff import diff_runs, render_markdown, summary_lines  # noqa: E402
 from .orchestrator.runner import (  # noqa: E402
-    DEFAULT_PLUGINS, MODELS, Manifest, chain_summary, code_hash, execute, new_run_dir, read_manifest, release_documents, save,
+    DEFAULT_PLUGINS, MODELS, Manifest, chain_summary, execute, new_run_dir, read_manifest, release_documents, save,
 )
 from .orchestrator.timing import RunTiming  # noqa: E402
 
@@ -190,12 +190,14 @@ def base_inputs(base: Path, manifest: Manifest) -> dict[str, Path]:
 
 
 def rerunnable(base: Path) -> Manifest:
-    """Манифест базового прогона, если от него можно пересчитывать этой версией кода."""
+    """Манифест базового прогона, от которого можно пересчитывать.
+
+    Если код изменился после базового прогона, rerun всё равно разрешён: входы берутся из снимков
+    базового прогона, а результаты агентов не переиспользуются (см. runner: кэш только при том же code_sha256).
+    """
     previous = read_manifest(base)
     if previous.status in {"failed", "invalid", "running"} or previous.documents_from:
         raise ValueError("Для повторного расчёта нужен завершённый базовый прогон")
-    if previous.code_sha256 != code_hash():
-        raise ValueError("Код изменился. Выполните новый базовый прогон этой версией.")
     return previous
 
 

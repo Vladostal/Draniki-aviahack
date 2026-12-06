@@ -434,7 +434,12 @@ def execute(
             return a1_norms.run(kit, sketch=manifest.sketch != "none" and "A5" in plugins), (
                 "recomputed" if previous is not None else "output"
             )
-        same_inputs = previous is not None and previous.fingerprints.get(agent) == manifest.fingerprints[agent]
+        # Кэш из базового прогона только при той же версии кода: иначе агент пересчитывается новым кодом.
+        same_inputs = (
+            previous is not None
+            and previous.code_sha256 == manifest.code_sha256
+            and previous.fingerprints.get(agent) == manifest.fingerprints[agent]
+        )
         if same_inputs and base is not None:
             path = base / FILES[agent]
             expected = previous.output_hashes.get(agent)
@@ -446,6 +451,8 @@ def execute(
         kind = "recomputed" if previous is not None else "output"
         if same_inputs:
             manifest.agents[agent] = "пересчёт (базовый результат непригоден для кэша)"
+        elif previous is not None and previous.code_sha256 != manifest.code_sha256:
+            manifest.agents[agent] = "пересчёт (изменилась версия кода)"
         else:
             manifest.agents[agent] = "пересчёт (изменились входы)" if previous is not None else "расчёт"
         spec = plugins.get(agent, DEFAULT_PLUGINS[agent])
