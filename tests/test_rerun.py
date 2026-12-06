@@ -193,6 +193,22 @@ def test_rerun_machine_unavailable(base, tmp_path):
     assert result["readiness"]["status"] == "ready"
 
 
+def test_rerun_after_code_change_recomputes(base, tmp_path):
+    """Базовый прогон сделан другой версией кода: rerun не падает, агенты пересчитываются, кэш не берётся."""
+    old = tmp_path / "old_base"
+    shutil.copytree(base, old)
+    manifest = read_json(old / "manifest.json")
+    manifest["code_sha256"] = "0" * 64  # SYNTHETIC: имитация прогона прежней версией кода
+    (old / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    run_dir, _, _ = rerun(old, tmp_path, "--set", "A05_01.M02.available=no")
+    result = read_json(run_dir / "manifest.json")
+    assert result["code_sha256"] == code_hash()
+    for agent in ("A2", "A6"):
+        assert "cache_hit" not in kinds(run_dir, agent)
+        assert result["agents"][agent] == "пересчёт (изменилась версия кода)"
+    assert all(op["machine_id"] != "M02" for op in ops(run_dir).values())
+
+
 @pytest.mark.parametrize(("changes", "status", "code", "reason"), [
     (["--set", "A05_01.M02.available=no", "--as-of", "2026-11-20T15:00:00+03:00"],
      "complete", "review_required", "conditional_operations"),
