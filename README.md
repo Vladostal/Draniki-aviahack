@@ -9,13 +9,17 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.12-0b6aa2" alt="Python 3.12">
-  <img src="https://img.shields.io/badge/Open%20CASCADE-7.9-1d9bf0" alt="Open CASCADE 7.9">
-  <img src="https://img.shields.io/badge/scikit--learn-1.9-0b6aa2" alt="scikit-learn 1.9">
-  <img src="https://img.shields.io/badge/pydantic-2-1d9bf0" alt="pydantic 2">
-  <img src="https://img.shields.io/badge/React-19-0b6aa2" alt="React 19">
-  <img src="https://img.shields.io/badge/three.js-0.187-1d9bf0" alt="three.js 0.187">
-  <img src="https://img.shields.io/badge/тесты-469-2e9e6a" alt="469 тестов">
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12-3776ab?style=flat&logo=python&logoColor=white" alt="Python 3.12"></a>
+  <a href="https://dev.opencascade.org/"><img src="https://img.shields.io/badge/Open%20CASCADE-7.9-1d6fa5?style=flat" alt="Open CASCADE 7.9 (OCP)"></a>
+  <a href="https://numpy.org/"><img src="https://img.shields.io/badge/NumPy-2-013243?style=flat&logo=numpy&logoColor=white" alt="NumPy 2"></a>
+  <a href="https://scikit-learn.org/"><img src="https://img.shields.io/badge/scikit--learn-1.9-f7931e?style=flat&logo=scikitlearn&logoColor=white" alt="scikit-learn 1.9"></a>
+  <a href="https://docs.pydantic.dev/"><img src="https://img.shields.io/badge/pydantic-2-e92063?style=flat&logo=pydantic&logoColor=white" alt="pydantic 2"></a>
+  <a href="https://python-docx.readthedocs.io/"><img src="https://img.shields.io/badge/python--docx-1.2-2b579a?style=flat" alt="python-docx 1.2"></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-149eca?style=flat&logo=react&logoColor=white" alt="React 19"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-7-3178c6?style=flat&logo=typescript&logoColor=white" alt="TypeScript 7"></a>
+  <a href="https://threejs.org/"><img src="https://img.shields.io/badge/three.js-0.187-000000?style=flat&logo=threedotjs&logoColor=white" alt="three.js 0.187"></a>
+  <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite-8-646cff?style=flat&logo=vite&logoColor=white" alt="Vite 8"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/тесты-598-2e9e6a?style=flat&logo=pytest&logoColor=white" alt="598 тестов: 442 pytest и 156 vitest"></a>
 </p>
 
 <p align="center">
