@@ -300,3 +300,22 @@ def test_rejected_part_completed_with_missing_file(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_run_all_recalculates_every_accepted_part(tmp_path):
+    """«Рассчитать все»: посчитанные детали считаются заново, непринятая остаётся как есть; идущий заказ не трогается."""
+    server = tw.serve(tmp_path / "runs", DATA)
+    jobs = FakeJobs()
+    server.orders.jobs = jobs
+    try:
+        status, _, payload = tw.request(server, "POST", "/api/orders", {"name": "Две детали", "kits": ["Команда_1", "Команда_3"]})
+        order = wait_order(server.orders, json.loads(payload)["id"])
+        assert [part["state"] for part in order["parts"]] == ["done", "done"] and len(jobs.started) == 2
+        status, _, payload = tw.request(server, "POST", f"/api/orders/{order['id']}/run", {})
+        assert status == 200
+        final = wait_order(server.orders, order["id"])
+        assert [part["state"] for part in final["parts"]] == ["done", "done"] and len(jobs.started) == 4
+        assert tw.request(server, "POST", "/api/orders/000000000000/run", {})[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()

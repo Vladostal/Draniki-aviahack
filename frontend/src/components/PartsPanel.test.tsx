@@ -93,6 +93,23 @@ describe('PartsPanel', () => {
     expect(del.order).toHaveBeenCalledWith(expect.objectContaining({ id: 'ffffffffffff' }));
   });
 
+  it('«Рассчитать все»: у заказа — все его детали, у «Комплектов» — найденные детали одним заказом', () => {
+    const run = { order: vi.fn(), kits: vi.fn() };
+    const done: Order = { ...ORDER, id: 'ffffffffffff', state: 'done', parts: ORDER.parts.map((p) => ({ ...p, state: p.state === 'rejected' ? 'rejected' : 'done' })) };
+    render(
+      <PartsPanel
+        kits={KITS} kitId="Команда_3" runId={null} runs={RUNS} orders={[ORDER, done]} onKit={vi.fn()} onRun={vi.fn()}
+        onStop={vi.fn()} onResume={vi.fn()} onRunOrder={run.order} onRunKits={run.kits}
+      />,
+    );
+    // Идущий заказ пересчитать нельзя — у него «Остановить»
+    expect(screen.queryByTestId(`order-run-${ORDER.id}`)).toBeNull();
+    fireEvent.click(screen.getByTestId('order-run-ffffffffffff'));
+    expect(run.order).toHaveBeenCalledWith('ffffffffffff');
+    fireEvent.click(screen.getByTestId('kits-run-all'));
+    expect(run.kits).toHaveBeenCalledWith(['Команда_1', 'Команда_3']);
+  });
+
   it('очередь останавливается и досчитывается кнопкой в строке заказа', () => {
     const on = setup();
     fireEvent.click(screen.getByTestId(`order-stop-${ORDER.id}`));

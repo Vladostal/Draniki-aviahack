@@ -343,10 +343,13 @@ body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 .plist-find { display: flex; gap: 6px; padding: 6px 8px; position: sticky; top: 0; z-index: 1; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
 .plist-find .field { flex: 1 1 auto; min-width: 0; height: 28px; }
 .plist-find .btn { flex: none; height: 28px; }
-.plist-group { display: flex; align-items: center; }
+.plist-group { display: flex; flex-direction: column; align-items: stretch; }
+.plist-tools { display: flex; align-items: center; gap: 4px; padding: 0 6px 4px 30px; }
+.plist-tools .plist-del { margin-left: auto; }
 .plist-group:not(:first-child) { border-top: 1px solid var(--line-soft); margin-top: 2px; }
-.plist-group .tree-row.head { flex: 1 1 auto; min-width: 0; border-top: 0; margin-top: 0; }
-.plist-group .btn { flex: none; height: 24px; margin-right: 6px; white-space: nowrap; }
+.plist-group .tree-row.head { flex: none; min-width: 0; border-top: 0; margin-top: 0; }
+.plist-group .btn { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; white-space: nowrap; }
+.plist-group .btn .ico { width: 13px; height: 13px; }
 .plist .tree-row > .ico { width: 15px; height: 15px; margin-right: 3px; flex: none; color: var(--text-3); }
 .plist .tree-row > .ico.ok { color: var(--ok); } .plist .tree-row > .ico.warn { color: var(--warn); } .plist .tree-row > .ico.bad { color: var(--bad); }
 .plist .tree-row > .spin { flex: none; width: 11px; height: 11px; margin: 0 5px 0 2px; border: 2px solid var(--line); border-top-color: var(--accent-fill); border-radius: 50%; animation: spin 0.7s linear infinite; }

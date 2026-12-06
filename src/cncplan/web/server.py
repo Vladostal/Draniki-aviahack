@@ -22,7 +22,7 @@
                                      run "" — расчёта ещё нет, ответ только по окну программы
   GET  /api/orders, /api/orders/<id> → заказы цеха: детали одной загрузкой и очередь их расчётов (orders.py)
   POST /api/orders                 → 201 заказ: архив .zip {"name", "content" (base64)} или комплекты {"name", "kits": [id]}
-  POST /api/orders/<id>/stop, /resume → остановить очередь заказа или досчитать остановленное
+  POST /api/orders/<id>/stop, /resume, /run → остановить очередь, досчитать остановленное или рассчитать все детали заново
   POST /api/orders/<id>/delete     → удалить заказ (не идущий) и папки его деталей из архива; расчёты остаются
   POST /api/orders/<id>/parts/<n>/delete → убрать деталь №n (с нуля) из заказа
   POST /api/orders/<id>/parts/<n>/files → дополнить непринятую деталь: {"files": [{name, content}]} → заказ;
@@ -789,11 +789,12 @@ class Handler(BaseHTTPRequestHandler):
         if len(segments) == 4 and segments[:2] == ["api", "kits"] and segments[3] == "delete":
             self.send_json(self.delete_kit(segments[2]))
             return
-        if len(segments) == 4 and segments[:2] == ["api", "orders"] and segments[3] in {"stop", "resume"}:
+        if len(segments) == 4 and segments[:2] == ["api", "orders"] and segments[3] in {"stop", "resume", "run"}:
             if not ORDER_ID.match(segments[2]):
                 raise ApiError(404, f"Заказ {segments[2]} не найден")
-            action = server.orders.stop if segments[3] == "stop" else server.orders.resume
-            self.send_json(self.found_order(action(segments[2]), segments[2]))
+            actions = {"stop": server.orders.stop, "resume": server.orders.resume,
+                       "run": lambda order_id: server.orders.resume(order_id, everything=True)}
+            self.send_json(self.found_order(actions[segments[3]](segments[2]), segments[2]))
             return
         if path == "/api/assistant":
             self.send_json(self.ask_assistant(body))
