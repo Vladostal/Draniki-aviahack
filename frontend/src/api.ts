@@ -21,7 +21,7 @@ export class HttpError extends Error {
 }
 
 /** Сколько ждём ответа сервера, мс: сервер отвечает сразу (расчёт идёт в фоне, POST даёт 202). */
-export const HTTP_TIMEOUT_MS = 5000;
+const HTTP_TIMEOUT_MS = 5000;
 
 /**
  * Запрос к API: JSON в теле и ответе; ошибка сервера — HttpError с его текстом.
@@ -68,8 +68,11 @@ export async function http<T>(
 export interface Api {
   /** true — данные из образцов, сервер не нужен. */
   readonly mock: boolean;
+  /** Комплекты деталей: выданные и загруженные. */
   getKits(): Promise<Kit[]>;
+  /** История прогонов, новые первыми. */
   getRuns(): Promise<RunListItem[]>;
+  /** Сводка прогона: маршрут, прогноз, документы, вопросы, журнал. */
   getRun(id: string): Promise<RunSummary>;
   /** Инженерные данные прогона: элементы, требования, переходы с режимами, выполнимость, контроль, справочники. */
   getEngineering(id: string): Promise<Engineering | null>;
@@ -77,8 +80,11 @@ export interface Api {
   getTelemetry(id: string): Promise<Telemetry | null>;
   /** Diff прогонов: before — первый аргумент, after — второй. */
   compareRuns(before: string, after: string): Promise<Diff>;
+  /** Запустить расчёт комплекта в фоне. */
   postRun(body: RunRequest): Promise<JobStarted>;
+  /** Перезапуск прогона с изменёнными условиями. */
   postRerun(body: RerunRequest): Promise<JobStarted>;
+  /** Состояние фоновой задачи расчёта и её события. */
   getJob(id: string): Promise<Job>;
   /** 3D-модель детали: по комплекту (до расчёта) или по прогону (с шагами маршрута); null — модели нет. */
   getModel(scope: 'kits' | 'runs', id: string): Promise<PartModel | null>;
@@ -127,24 +133,25 @@ export interface Api {
 }
 
 /** Первый расчёт длинной записи (десятки МБ, БПФ по всей записи) — до десятков секунд, дальше из кэша. */
-export const VIBRO_TIMEOUT_MS = 120_000;
+const VIBRO_TIMEOUT_MS = 120_000;
 
 /** Помощник: несколько запросов к базе и ответ модели — до минуты и больше. */
-export const ASSISTANT_TIMEOUT_MS = 120_000;
+const ASSISTANT_TIMEOUT_MS = 120_000;
 
 /** Загрузка комплекта: файлы до десятков МБ в base64 и проверка комплекта (разбор STEP) на сервере. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 
 /** Архив заказа: десятки МБ в base64 и разбор архива на сервере. */
-export const ORDER_TIMEOUT_MS = 300_000;
+const ORDER_TIMEOUT_MS = 300_000;
 
 /** Модель строится из STEP при первом запросе (OCC): ждём дольше обычного ответа. */
-export const MODEL_TIMEOUT_MS = 60_000;
+const MODEL_TIMEOUT_MS = 60_000;
 
+/** Часть адреса из id: кодируется, чтобы «/» и пробелы в имени не ломали путь. */
 const enc = encodeURIComponent;
 
 /** Клиент настоящего сервера. */
-export const realApi: Api = {
+const realApi: Api = {
   mock: false,
   getKits: () => http<Kit[]>('GET', '/api/kits'),
   getRuns: () => http<RunListItem[]>('GET', '/api/runs'),
@@ -173,11 +180,11 @@ export const realApi: Api = {
   deleteKit: (kitId) => http('POST', `/api/kits/${enc(kitId)}/delete`, {}),
   completeOrderPart: (id, index, files) => http<Order>('POST', `/api/orders/${enc(id)}/parts/${index}/files`, { files }, UPLOAD_TIMEOUT_MS),
   // Первая проверка разбирает STEP (OCC): ждём дольше обычного запроса
-  getKitCheck: (kitId) => http<KitCheck>('GET', `/api/kits/${encodeURIComponent(kitId)}/check`, undefined, MODEL_TIMEOUT_MS),
-  getAnalysis: (runId, kind) => http('GET', `/api/runs/${encodeURIComponent(runId)}/${kind}`),
-  startAnalysis: (runId, kind) => http('POST', `/api/runs/${encodeURIComponent(runId)}/${kind}`, {}),
+  getKitCheck: (kitId) => http<KitCheck>('GET', `/api/kits/${enc(kitId)}/check`, undefined, MODEL_TIMEOUT_MS),
+  getAnalysis: (runId, kind) => http('GET', `/api/runs/${enc(runId)}/${kind}`),
+  startAnalysis: (runId, kind) => http('POST', `/api/runs/${enc(runId)}/${kind}`, {}),
   startFleet: (machine) => http<FleetState>('POST', '/api/fleet', { machine }),
-  getFleet: (id) => http<FleetState | null>('GET', id ? `/api/fleet/${encodeURIComponent(id)}` : '/api/fleet'),
+  getFleet: (id) => http<FleetState | null>('GET', id ? `/api/fleet/${enc(id)}` : '/api/fleet'),
   ask: (runId, messages) => http<AssistantReply>('POST', '/api/assistant', { run: runId, messages }, ASSISTANT_TIMEOUT_MS),
 };
 
@@ -194,6 +201,7 @@ const MOCK_TAIL_MS = 200;
 /** Через сколько мс после старта A4 эмулируется ошибка в режиме ?mock=fail. */
 const MOCK_FAIL_AFTER_MS = 500;
 
+/** Прогоны-образцы режима ?mock. */
 interface Samples {
   base: RunSummary;
   rerun: RunSummary;
@@ -221,6 +229,7 @@ interface MockEvent {
   event: JobEvent;
 }
 
+/** Задача эмуляции: прогон-образец, время старта и его журнал. */
 interface MockJob {
   kind: JobKind;
   run: RunSummary;

@@ -33,13 +33,13 @@ import numpy as np
 
 from .disco_dat import read_disco, read_header
 
-SENSITIVITY_V_PER_MS2 = 0.0039   # KD13 с кабелем, слайд 4 задания
-BAND_HZ = (10.0, 5000.0)         # ГОСТ Р 72040.1-2025, п. 6.1
-WINDOW_S = 0.5                   # окно СКЗ и пика
-STEP_S = 0.1                     # шаг окна
-EDGE_S = 0.1                     # сглаживаемый и отбрасываемый край записи (1 / нижняя граница полосы)
+SENSITIVITY_V_PER_MS2 = 0.0039  # KD13 с кабелем, слайд 4 задания
+BAND_HZ = (10.0, 5000.0)  # ГОСТ Р 72040.1-2025, п. 6.1
+WINDOW_S = 0.5  # окно СКЗ и пика
+STEP_S = 0.1  # шаг окна
+EDGE_S = 0.1  # сглаживаемый и отбрасываемый край записи (1 / нижняя граница полосы)
 ZONES_MM_S = (("A", 1.1), ("B", 2.8), ("C", 7.1))  # верхние границы зон A, B, C; выше — D (слайд 6)
-MIN_LEVELS = 64                  # меньше уровней квантования — сигнал на уровне шума разряда
+MIN_LEVELS = 64  # меньше уровней квантования — сигнал на уровне шума разряда
 AXES = {"A": "вдоль оси шпинделя", "B": "радиально"}  # docs/DISCO_DAT_format.md, слайд 3 задания
 # Режимы файлов архива АВИА: слайд 5 задания (обороты, глубина, подача, диаметр фрезы, число зубьев).
 KNOWN_MODES = {
@@ -81,13 +81,13 @@ def velocity(acc: np.ndarray, fs: float, band: tuple[float, float] = BAND_HZ) ->
 
 def windows(signal: np.ndarray, fs: float, window_s: float = WINDOW_S, step_s: float = STEP_S) -> dict:
     """СКЗ, пик и пик-фактор в скользящем окне: окно — k блоков по step_s, время — середина окна."""
-    step = max(1, int(round(step_s * fs)))
-    k = max(1, int(round(window_s / step_s)))
+    step = max(1, round(step_s * fs))
+    k = max(1, round(window_s / step_s))
     blocks = len(signal) // step
     if blocks < k:
         return {"t": [], "rms": [], "peak": [], "crest": []}
     body = signal[: blocks * step].reshape(blocks, step)
-    energy = np.einsum("ij,ij->i", body, body)          # сумма v² по блоку
+    energy = np.einsum("ij,ij->i", body, body)  # сумма v² по блоку
     peak = np.abs(body).max(axis=1)
     cumulative = np.concatenate([[0.0], np.cumsum(energy)])
     rms = np.sqrt((cumulative[k:] - cumulative[:-k]) / (k * step))
@@ -119,7 +119,9 @@ def channel_notes(volts: np.ndarray) -> tuple[bool, list[str]]:
         edges = float(np.mean((volts <= low + 0.1 * span) | (volts >= high - 0.1 * span)))
         if edges > 0.5:
             reliable = False
-            notes.append("сигнал импульсный, значения у краёв диапазона: похоже на отметчик оборотов, а не на акселерометр")
+            notes.append(
+                "сигнал импульсный, значения у краёв диапазона: похоже на отметчик оборотов, а не на акселерометр"
+            )
         clipped = max(float(np.mean(volts == high)), float(np.mean(volts == low)))
         if reliable and clipped > 0.001:
             notes.append(f"{clipped:.1%} отсчётов на краю шкалы: возможно ограничение сигнала")
@@ -168,25 +170,27 @@ def analyze(path: Path) -> dict:
     channels = []
     for name, volts in record.channels.items():
         acc = acceleration(volts)
-        vel = velocity(acc, fs)[edge: len(acc) - edge]
-        acc_inner = acc[edge: len(acc) - edge]
+        vel = velocity(acc, fs)[edge : len(acc) - edge]
+        acc_inner = acc[edge : len(acc) - edge]
         reliable, notes = channel_notes(volts)
-        rms = float(np.sqrt(np.mean(vel ** 2))) if len(vel) else 0.0
+        rms = float(np.sqrt(np.mean(vel**2))) if len(vel) else 0.0
         peak = float(np.abs(vel).max()) if len(vel) else 0.0
         series = windows(vel, fs)
         series["t"] = [round(t + EDGE_S, 4) for t in series["t"]]
-        channels.append({
-            "name": name,
-            "axis": AXES.get(name, ""),
-            "reliable": reliable,
-            "notes": notes,
-            "acc_rms_m_s2": round(float(np.sqrt(np.mean(acc_inner ** 2))), 4) if len(acc_inner) else 0.0,
-            "vel_rms_mm_s": round(rms, 4),
-            "vel_peak_mm_s": round(peak, 4),
-            "crest": round(peak / rms, 3) if rms > 0 else None,
-            "zone": zone(rms),
-            "series": {key: [round(v, 5) for v in values] for key, values in series.items()},
-        })
+        channels.append(
+            {
+                "name": name,
+                "axis": AXES.get(name, ""),
+                "reliable": reliable,
+                "notes": notes,
+                "acc_rms_m_s2": round(float(np.sqrt(np.mean(acc_inner**2))), 4) if len(acc_inner) else 0.0,
+                "vel_rms_mm_s": round(rms, 4),
+                "vel_peak_mm_s": round(peak, 4),
+                "crest": round(peak / rms, 3) if rms > 0 else None,
+                "zone": zone(rms),
+                "series": {key: [round(v, 5) for v in values] for key, values in series.items()},
+            }
+        )
     return {
         "name": path.name,
         "fs_hz": round(fs, 3),
@@ -233,9 +237,12 @@ def list_records(root: Path) -> list[dict]:
         }
         try:
             header = read_header(path)
-            item |= {"fs_hz": header["fs"] and round(header["fs"], 3), "samples": header["samples"],
-                     "channels": header["channels"],
-                     "duration_s": round(header["samples"] / header["fs"], 3) if header["fs"] else None}
+            item |= {
+                "fs_hz": header["fs"] and round(header["fs"], 3),
+                "samples": header["samples"],
+                "channels": header["channels"],
+                "duration_s": round(header["samples"] / header["fs"], 3) if header["fs"] else None,
+            }
         except (OSError, ValueError) as error:
             item["error"] = str(error)
         result.append(item)
@@ -270,8 +277,10 @@ def save_record(root: Path, name: str, data: bytes) -> Path:
     try:
         header = read_header(temporary)
         if not header["fs"]:
-            raise ValueError(f"{name}: неизвестен шаг дискретизации (код {header['period_code']:#x}), "
-                             "сверьте с ручкой «Дискретизация» на скриншоте DiSco")
+            raise ValueError(
+                f"{name}: неизвестен шаг дискретизации (код {header['period_code']:#x}), "
+                "сверьте с ручкой «Дискретизация» на скриншоте DiSco"
+            )
     except ValueError as error:
         temporary.unlink(missing_ok=True)
         raise ValueError(str(error).replace(temporary.name, name)) from None
@@ -288,9 +297,10 @@ def find_record(root: Path, record: str) -> Path:
 
 
 def analyze_cached(path: Path, cache_dir: Path) -> dict:
-    """Расчёт записи с кэшем на диске: ключ — имя, размер, время изменения файла и версия метода."""
+    """Расчёт записи с кэшем на диске: ключ — полный путь, размер, время изменения файла и версия метода."""
     stat = path.stat()
-    key = hashlib.sha256(f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{METHOD_VERSION}".encode()).hexdigest()[:24]
+    fingerprint = f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{METHOD_VERSION}"
+    key = hashlib.sha256(fingerprint.encode()).hexdigest()[:24]
     cached = cache_dir / f"{key}.json"
     if cached.is_file():
         try:
@@ -322,8 +332,11 @@ def _main(argv: list[str]) -> None:
         print(f"{path.name}: fs={last['fs_hz']} Гц, {last['duration_s']} с, режим {last['mode'] or '—'}")
         for ch in last["channels"]:
             flag = "" if ch["reliable"] else "  [ненадёжен]"
-            print(f"  {ch['name']} ({ch['axis']}): a СКЗ {ch['acc_rms_m_s2']:.3f} м/с², v СКЗ {ch['vel_rms_mm_s']:.3f} мм/с, "
-                  f"v пик {ch['vel_peak_mm_s']:.3f} мм/с, пик-фактор {ch['crest']}, зона {ch['zone']}{flag}")
+            print(
+                f"  {ch['name']} ({ch['axis']}): a СКЗ {ch['acc_rms_m_s2']:.3f} м/с², "
+                f"v СКЗ {ch['vel_rms_mm_s']:.3f} мм/с, "
+                f"v пик {ch['vel_peak_mm_s']:.3f} мм/с, пик-фактор {ch['crest']}, зона {ch['zone']}{flag}"
+            )
             for note in ch["notes"]:
                 print(f"     — {note}")
     if "--json" in argv and last is not None:

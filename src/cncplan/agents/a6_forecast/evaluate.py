@@ -1,4 +1,5 @@
 """Метрики позднего периода: AP, ROC-AUC, Brier, события, упреждение, ложные эпизоды, бутстреп."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -10,11 +11,11 @@ from .load import HOUR, Event
 from .model import Point, xy
 
 CADENCE = 3 * HOUR
-MERGE_GAP = 2 * CADENCE   # соседние тревоги (разрыв до 6 ч) объединяются в один эпизод
+MERGE_GAP = 2 * CADENCE  # соседние тревоги (разрыв до 6 ч) объединяются в один эпизод
 DAY = 24 * HOUR
 
 
-def safe(f, y_true, score):
+def safe(f, y_true, score) -> float | None:
     """Метрика по меткам y_true; None, если в выборке один класс и метрика не определена.
 
     Без этой проверки sklearn для выборки без отказов возвращает AP = 0.0 с предупреждением,
@@ -46,12 +47,18 @@ def event_metrics(pts: list[Point], alert: np.ndarray, events: list[Event]) -> d
         if hits:
             found += 1
             lead.append((e.start - min(hits)) / HOUR)
-        detail.append({"event_id": e.event_id, "machine_id": e.machine_id, "detected": bool(hits),
-                       "lead_h": (e.start - min(hits)) / HOUR if hits else None})
+        detail.append(
+            {
+                "event_id": e.event_id,
+                "machine_id": e.machine_id,
+                "detected": bool(hits),
+                "lead_h": (e.start - min(hits)) / HOUR if hits else None,
+            }
+        )
     eps_total = eps_false = 0
     for m in sorted({p.machine for p in pts}):
         idx = [i for i, p in enumerate(pts) if p.machine == m]
-        cur, prev_t = None, None
+        prev_t = None
         episodes: list[list[int]] = []
         for i in idx:
             if not alert[i]:
@@ -65,12 +72,18 @@ def event_metrics(pts: list[Point], alert: np.ndarray, events: list[Event]) -> d
             eps_total += 1
             eps_false += int(not any(pts[i].y == 1 for i in ep))
     weeks = len(pts) * CADENCE / HOUR / 168
-    return {"events_total": total, "events_detected": found,
-            "event_recall": f"{found}/{total}", "lead_time_h_median": float(np.median(lead)) if lead else None,
-            "lead_time_h_min": float(min(lead)) if lead else None,
-            "alert_episodes": eps_total, "false_episodes": eps_false,
-            "false_episodes_per_machine_week": round(eps_false / weeks, 4) if weeks else None,
-            "machine_weeks": round(weeks, 3), "events": detail}
+    return {
+        "events_total": total,
+        "events_detected": found,
+        "event_recall": f"{found}/{total}",
+        "lead_time_h_median": float(np.median(lead)) if lead else None,
+        "lead_time_h_min": float(min(lead)) if lead else None,
+        "alert_episodes": eps_total,
+        "false_episodes": eps_false,
+        "false_episodes_per_machine_week": round(eps_false / weeks, 4) if weeks else None,
+        "machine_weeks": round(weeks, 3),
+        "events": detail,
+    }
 
 
 def bootstrap_ap(pts: list[Point], score: np.ndarray, n: int = 1000, seed: int = 0) -> list[float] | None:
@@ -93,8 +106,7 @@ def bootstrap_ap(pts: list[Point], score: np.ndarray, n: int = 1000, seed: int =
 def score_block(pts: list[Point], score: np.ndarray, alert: np.ndarray, events: list[Event]) -> dict:
     """AP, ROC-AUC и событийные метрики одного набора оценок на периоде проверки."""
     y = np.array([p.y for p in pts])
-    out = {"average_precision": safe(average_precision_score, y, score),
-           "roc_auc": safe(roc_auc_score, y, score)}
+    out = {"average_precision": safe(average_precision_score, y, score), "roc_auc": safe(roc_auc_score, y, score)}
     out.update({k: v for k, v in event_metrics(pts, alert, events).items() if k != "events"})
     return out
 
@@ -104,14 +116,19 @@ def baselines(train: list[Point], val: list[Point], events: list[Event]) -> dict
     Xt, yt = xy(train)
     Xv, yv = xy(val)
     prior = float(yt.mean())
-    out = {"prior": {"constant_risk": round(prior, 4), "average_precision": safe(average_precision_score, yv, np.full(len(yv), prior)),
-                     "brier": float(brier_score_loss(yv, np.full(len(yv), prior)))}}
+    out = {
+        "prior": {
+            "constant_risk": round(prior, 4),
+            "average_precision": safe(average_precision_score, yv, np.full(len(yv), prior)),
+            "brier": float(brier_score_loss(yv, np.full(len(yv), prior))),
+        }
+    }
     for name, feat in (("warning_rule", "warn_sum_24h"), ("vibration_rule", "vib_ratio_7d")):
         j = BASE_FEATURES.index(feat)
         st = np.nan_to_num(Xt[:, j], nan=0.0)
         sv = np.nan_to_num(Xv[:, j], nan=0.0)
         best_q, best_f1 = None, -1.0
-        for q in sorted(set(st.tolist())):       # порог — максимум F1 на train
+        for q in sorted(set(st.tolist())):  # порог — максимум F1 на train
             a = st >= q
             tp = int((a & (yt == 1)).sum())
             f1 = 2 * tp / max(int(a.sum()) + int((yt == 1).sum()), 1)

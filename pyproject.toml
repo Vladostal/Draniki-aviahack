@@ -34,3 +34,18 @@ packages = ["src/cncplan"]
 [tool.pytest.ini_options]
 # Корень проекта в путях импорта: тесты импортируют scripts.* (например, tests/test_pilot_metrics.py)
 pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["frontend", "src/cncplan/web/static", "samples"]
+
+[tool.ruff.lint]
+# Ошибки и стиль (E, W, F), порядок импортов (I), современный синтаксис (UP), вероятные ошибки (B),
+# упрощения (SIM, C4, PIE) и правила ruff (RUF). RUF001–RUF003: кириллица в строках и комментариях — это норма проекта.
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "C4", "PIE", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# cli.py ограничивает потоки BLAS до импорта numpy: импорты ниже кода — намеренно
+"src/cncplan/cli.py" = ["E402"]

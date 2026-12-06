@@ -1,4 +1,4 @@
-"""Помощник технолога на Claude: отвечает простыми словами, но только по данным прогона.
+"""Помощник технолога на LLM (Claude или сервер МАИ): отвечает простыми словами, но только по данным прогона.
 
 Как ограничены выдумки:
 1. Данные — только из инструментов: sql (один SELECT к базе прогона на чтение, см. sql.py), export_document
@@ -21,18 +21,19 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
-from anthropic import APIConnectionError, APIError, Anthropic
+from anthropic import Anthropic, APIConnectionError, APIError
 from dotenv import dotenv_values
 
-from cncplan.llm.provider import fact_tokens, read_llm_environment
+from cncplan.llm.provider import QWEN_BASE_URL, QWEN_MODEL, fact_tokens, read_llm_environment
 
 from . import export as ex
-from .export import file_url
 from . import offline
 from .db import INPUT_FILES, SCHEMA, build
+from .export import file_url
 from .interface import GUIDE
 from .sql import QueryError, query
 
@@ -41,7 +42,8 @@ MAX_STEPS = 6
 MAX_HISTORY = 8
 MAX_TEXT = 2000
 
-SYSTEM = """Ты помощник технолога в программе Draniki. Программа уже рассчитала учебный техпроцесс детали: маршрут \
+SYSTEM = (
+    """Ты помощник технолога в программе Draniki. Программа уже рассчитала учебный техпроцесс детали: маршрут \
 по станкам (A3), операционные карты с переходами и режимами (A4), карту технического контроля, прогноз отказов \
 станков (A6) и документы (A5). Ты объясняешь технологу результат этого прогона простыми словами и выдаёшь документы.
 
@@ -75,7 +77,9 @@ SYSTEM = """Ты помощник технолога в программе Drani
 Одной фразой скажи, что помогаешь с техпроцессом этой детали и документами, и предложи два-три примера вопросов, \
 например «Почему операция на этом станке?», «Какие режимы при развёртывании?», «Дай маршрутную карту в PDF».
 
-""" + GUIDE
+"""
+    + GUIDE
+)
 
 SQL_TOOL = {
     "name": "sql",
@@ -132,7 +136,10 @@ LIST_MARKER = re.compile(r"(?m)^\s*(?:\d+[.)]|[-—•*])\s+")
 
 
 def assistant_mode() -> str:
-    """CNCPLAN_ASSISTANT из окружения или .env: auto, claude, llm (OpenAI-совместимый сервер, прежнее имя mai) или offline."""
+    """Режим помощника CNCPLAN_ASSISTANT из окружения или .env: auto, claude, mai или offline.
+
+    llm и openai — синонимы mai (OpenAI-совместимый сервер).
+    """
     local = dotenv_values(".env", interpolate=False)
     mode = (os.environ.get("CNCPLAN_ASSISTANT") or local.get("CNCPLAN_ASSISTANT") or "auto").strip().lower()
     return "mai" if mode in {"llm", "openai"} else mode
@@ -142,10 +149,10 @@ def settings() -> tuple[str | None, str]:
     """Ключ Claude и модель помощника; None — Claude не используется (нет ключа, offline или выбран сервер МАИ)."""
     env = read_llm_environment()
     local = dotenv_values(".env", interpolate=False)
-    option = lambda name, default: (os.environ.get(name) or local.get(name) or default).strip()  # noqa: E731
+    model = (os.environ.get("CNCPLAN_ASSISTANT_MODEL") or local.get("CNCPLAN_ASSISTANT_MODEL") or MODEL).strip()
     key = env.get("ANTHROPIC_API_KEY") or None
     mode = assistant_mode()
-    return (None if mode in {"offline", "mai"} else key), option("CNCPLAN_ASSISTANT_MODEL", MODEL)
+    return (None if mode in {"offline", "mai"} else key), model
 
 
 def mai_settings() -> tuple[str, str, str] | None:
@@ -160,8 +167,6 @@ def mai_settings() -> tuple[str, str, str] | None:
         return None
     if mode == "auto" and env.get("ANTHROPIC_API_KEY"):
         return None
-    from cncplan.llm.provider import QWEN_BASE_URL, QWEN_MODEL
-
     return env["QWEN_API_KEY"], env.get("QWEN_BASE_URL") or QWEN_BASE_URL, env.get("QWEN_MODEL") or QWEN_MODEL
 
 
@@ -186,7 +191,8 @@ def clean_history(messages: list[dict]) -> list[dict]:
 class Tools:
     """Выполнение инструментов модели с записью запросов и файлов для оператора."""
 
-    def __init__(self, run_dir: Path, db: Path):
+    def __init__(self, run_dir: Path, db: Path) -> None:
+        """run_dir — папка прогона (для выгрузки файлов), db — его база помощника."""
         self.run_dir, self.db = run_dir, db
         self.queries: list[dict] = []
         self.files: list[dict] = []
@@ -201,7 +207,9 @@ class Tools:
                 self.queries.append({"sql": sql, **result})
                 text = json.dumps(result, ensure_ascii=False, default=str)
                 # Для проверки — сами значения ячеек: в JSON перевод строки пишется «\n» и слипается с кодом
-                self.evidence.append(" ".join(str(value) for row in result["rows"] for value in row if value is not None))
+                self.evidence.append(
+                    " ".join(str(value) for row in result["rows"] for value in row if value is not None)
+                )
             elif name == "export_document":
                 path = ex.export(self.run_dir, str(data.get("document") or ""), str(data.get("format") or ""))
                 url = file_url(self.run_dir, path)
@@ -225,7 +233,9 @@ FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "cla
 
 def ask_claude(client: Anthropic, model: str, messages: list[dict], tools: Tools) -> str | None:
     """Цикл модели с инструментами; текст ответа или None (отказ, обрыв, слишком много шагов)."""
-    fallback = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"} if model in FALLBACK_MODELS else {}
+    fallback = (
+        {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"} if model in FALLBACK_MODELS else {}
+    )
     for _ in range(MAX_STEPS):
         response = client.beta.messages.create(
             model=model,
@@ -254,8 +264,13 @@ def ask_claude(client: Anthropic, model: str, messages: list[dict], tools: Tools
 
 
 # Те же инструменты в формате Chat Completions (сервер МАИ: deepseek, qwen)
-MAI_TOOLS = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                                 "parameters": t["input_schema"]}} for t in TOOLS]
+MAI_TOOLS = [
+    {
+        "type": "function",
+        "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]},
+    }
+    for t in TOOLS
+]
 
 
 def ask_mai(cfg: tuple[str, str, str], messages: list[dict], tools: Tools) -> str | None:
@@ -264,10 +279,16 @@ def ask_mai(cfg: tuple[str, str, str], messages: list[dict], tools: Tools) -> st
     with httpx.Client(timeout=90.0, follow_redirects=False) as client:
         for _ in range(MAX_STEPS):
             response = client.post(
-                f"{base_url.rstrip('/')}/chat/completions", headers={"Authorization": f"Bearer {key}"},
-                json={"model": model, "max_tokens": 1500, "temperature": 0.1, "tools": MAI_TOOLS,
-                      "messages": [{"role": "system", "content": SYSTEM}, *messages],
-                      "chat_template_kwargs": {"enable_thinking": False}},
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json={
+                    "model": model,
+                    "max_tokens": 1500,
+                    "temperature": 0.1,
+                    "tools": MAI_TOOLS,
+                    "messages": [{"role": "system", "content": SYSTEM}, *messages],
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
             )
             response.raise_for_status()
             choice = response.json()["choices"][0]
@@ -303,18 +324,24 @@ def answer(run_dir: Path, messages: list[dict]) -> dict:
     tools = Tools(run_dir, db)
     conversation = [*history]
 
-    def checked(ask) -> tuple[str, list[str]]:
+    def checked(ask: Callable[[list[dict]], str | None]) -> tuple[str, list[str]]:
         """Ответ модели и значения, которых нет в данных; лишнее нашлось — одна попытка переписать."""
         text = ask(conversation)
         if text is None:
             raise RuntimeError("нет ответа модели")
         extra = unverified(text, " ".join([question, run_dir.name, *tools.evidence]))
         if extra:
-            conversation.append({"role": "user", "content": (
-                "Проверка программы: в ответе есть значения, которых нет в результатах запросов: "
-                + ", ".join(extra) + ". Перепиши ответ, используя только значения из результатов запросов. "
-                "Если нужных данных нет — так и скажи."
-            )})
+            conversation.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Проверка программы: в ответе есть значения, которых нет в результатах запросов: "
+                        + ", ".join(extra)
+                        + ". Перепиши ответ, используя только значения из результатов запросов. "
+                        "Если нужных данных нет — так и скажи."
+                    ),
+                }
+            )
             text = ask(conversation) or ""
             extra = unverified(text, " ".join([question, run_dir.name, *tools.evidence]))
         return text, extra
@@ -336,6 +363,10 @@ def answer(run_dir: Path, messages: list[dict]) -> dict:
         return offline.Answer(
             "Не показываю ответ: в нём нашлись числа или коды, которых нет в данных прогона. Ниже — запросы "
             "и строки, которые удалось получить. Спросите точнее: номер операции, станок, требование или файл.",
-            tools.queries, tools.files, mode="llm", blocked=True, unverified=extra,
+            tools.queries,
+            tools.files,
+            mode="llm",
+            blocked=True,
+            unverified=extra,
         ).as_dict()
     return offline.Answer(text, tools.queries, tools.files, mode="llm").as_dict()

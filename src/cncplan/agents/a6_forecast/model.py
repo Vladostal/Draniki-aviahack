@@ -1,8 +1,10 @@
 """Датасет, временное разбиение, расширяющийся CV с очисткой окон, L2-логрегрессия, хеш модели."""
+
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -16,11 +18,11 @@ from .features import features_at
 from .labels import H, label_point
 from .load import Event, Series
 
-C_GRID = (0.01, 0.03, 0.1, 0.3, 1.0)   # верхняя граница 1.0: при больших C вероятности вырождаются в 0/1
+C_GRID = (0.01, 0.03, 0.1, 0.3, 1.0)  # верхняя граница 1.0: при больших C вероятности вырождаются в 0/1
 N_SPLITS = 4
-AP_TOL = 0.002   # допуск по CV-AP, внутри которого C различаются по Brier
+AP_TOL = 0.002  # допуск по CV-AP, внутри которого C различаются по Brier
 FEATURE_SET_VERSION = "fs1"
-MIN_LEVEL_POS = 5   # меньше отказов в OOF — квантильные пороги уровней считаются ненадёжными
+MIN_LEVEL_POS = 5  # меньше отказов в OOF — квантильные пороги уровней считаются ненадёжными
 
 
 @dataclass
@@ -30,13 +32,12 @@ class Point:
     machine: str
     t: int
     x: np.ndarray | None
-    y: int | None                 # None — точка не годится для обучения/оценки
-    skip: str | None = None       # причина исключения: активный отказ, неполное окно, мало истории
+    y: int | None  # None — точка не годится для обучения/оценки
+    skip: str | None = None  # причина исключения: активный отказ, неполное окно, мало истории
     flags: list[str] = field(default_factory=list)
 
 
-def build_points(series: dict[str, Series], events: list[Event], machines: list[str],
-                 labels_until: int) -> list[Point]:
+def build_points(series: dict[str, Series], events: list[Event], machines: list[str], labels_until: int) -> list[Point]:
     """Точки на каждой строке A08. Признаки — только из строк <= t; метка — по A09 (U08).
     Метка известна лишь если t+24ч <= labels_until (конец периода, покрытого журналом A09)."""
     pts: list[Point] = []
@@ -72,11 +73,13 @@ def split_points(pts: list[Point], split: int, train_inclusive: bool = False) ->
 
 def make_pipe(C: float) -> Pipeline:
     """Конвейер: медианное заполнение пропусков, стандартизация, L2-логрегрессия."""
-    return Pipeline([
-        ("imp", SimpleImputer(strategy="median", keep_empty_features=True)),
-        ("sc", StandardScaler()),
-        ("lr", LogisticRegression(C=C, max_iter=5000)),
-    ])
+    return Pipeline(
+        [
+            ("imp", SimpleImputer(strategy="median", keep_empty_features=True)),
+            ("sc", StandardScaler()),
+            ("lr", LogisticRegression(C=C, max_iter=5000)),
+        ]
+    )
 
 
 def xy(pts: list[Point]) -> tuple[np.ndarray, np.ndarray]:
@@ -84,7 +87,7 @@ def xy(pts: list[Point]) -> tuple[np.ndarray, np.ndarray]:
     return np.vstack([p.x for p in pts]), np.array([p.y for p in pts], int)
 
 
-def expanding_folds(pts: list[Point], n_splits: int = N_SPLITS):
+def expanding_folds(pts: list[Point], n_splits: int = N_SPLITS) -> Iterator[tuple[list[Point], list[Point]]]:
     """Расширяющиеся временные фолды. Пример k проверяется на k-м блоке времени, обучается на
     точках, чьё окно (t, t+24ч] целиком закончилось до начала проверочного блока (очистка пересечений)."""
     times = np.array(sorted({p.t for p in pts}))
@@ -125,8 +128,7 @@ def cv_select_c(pts: list[Point]) -> tuple[float, dict, np.ndarray, list[Point]]
     return best_c, table, np.concatenate(predictions[best_c]), [point for _, val in folds for point in val]
 
 
-def levels_from_oof(oof: np.ndarray, y_oof: np.ndarray, high_share: float = 0.10,
-                    medium_share: float = 0.20) -> dict:
+def levels_from_oof(oof: np.ndarray, y_oof: np.ndarray, high_share: float = 0.10, medium_share: float = 0.20) -> dict:
     """Пороги по бюджету тревог: high — верхние 10 % OOF-рисков, medium — следующие 20 % (допущение).
 
     Пороги вырождены, если в OOF меньше MIN_LEVEL_POS отказов или квантили совпали
@@ -135,10 +137,16 @@ def levels_from_oof(oof: np.ndarray, y_oof: np.ndarray, high_share: float = 0.10
     high = float(np.quantile(oof, 1 - high_share))
     medium = float(np.quantile(oof, 1 - high_share - medium_share))
     n_pos = int(np.sum(y_oof))
-    return {"high": high, "medium": medium, "high_share": high_share, "medium_share": medium_share,
-            "n_oof": int(len(oof)), "n_oof_pos": n_pos,
-            "degenerate": n_pos < MIN_LEVEL_POS or medium >= high,
-            "chosen_on": "OOF расширяющегося временного CV внутри обучающей выборки"}
+    return {
+        "high": high,
+        "medium": medium,
+        "high_share": high_share,
+        "medium_share": medium_share,
+        "n_oof": len(oof),
+        "n_oof_pos": n_pos,
+        "degenerate": n_pos < MIN_LEVEL_POS or medium >= high,
+        "chosen_on": "OOF расширяющегося временного CV внутри обучающей выборки",
+    }
 
 
 def level_of(risk: float, lv: dict) -> str:
@@ -154,11 +162,16 @@ def fit_model(pts: list[Point], C: float) -> Pipeline:
 
 def model_hash(pipe: Pipeline, names: list[str], C: float) -> str:
     """Хеш обученной модели: версия набора признаков, имена, медианы, масштаб, коэффициенты."""
-    payload = {"fs": FEATURE_SET_VERSION, "features": names, "C": C,
-               "median": np.round(pipe["imp"].statistics_, 10).tolist(),
-               "mean": np.round(pipe["sc"].mean_, 10).tolist(), "scale": np.round(pipe["sc"].scale_, 10).tolist(),
-               "coef": np.round(pipe["lr"].coef_[0], 10).tolist(),
-               "intercept": round(float(pipe["lr"].intercept_[0]), 10)}
+    payload = {
+        "fs": FEATURE_SET_VERSION,
+        "features": names,
+        "C": C,
+        "median": np.round(pipe["imp"].statistics_, 10).tolist(),
+        "mean": np.round(pipe["sc"].mean_, 10).tolist(),
+        "scale": np.round(pipe["sc"].scale_, 10).tolist(),
+        "coef": np.round(pipe["lr"].coef_[0], 10).tolist(),
+        "intercept": round(float(pipe["lr"].intercept_[0]), 10),
+    }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 

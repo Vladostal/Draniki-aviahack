@@ -1,11 +1,12 @@
 """Векторная карта эскизов A07_01: масштабные виды, размеры, базы и реквизиты ОК."""
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from textwrap import wrap
 
-from reportlab.lib.colors import HexColor, white
+from reportlab.lib.colors import Color, HexColor, white
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
@@ -16,7 +17,7 @@ from cncplan.agents.a2_geometry.brep import near
 
 from .content import DocInput
 from .sketch import Sketch, SketchPage, font_candidates
-from .sketch_geometry import Curve, SketchUnavailable, closed_outlines
+from .sketch_geometry import Curve, Point2D, SketchUnavailable, closed_outlines
 
 INK = HexColor("#192932")
 RULE = HexColor("#73838C")
@@ -45,41 +46,56 @@ class Viewport:
     y: float
     scale: float
 
-    def point(self, x, y):
+    def point(self, x: float, y: float) -> Point2D:
+        """Переводит точку модели (мм) в точку листа (мм)."""
         return self.x + x * self.scale, self.y + y * self.scale
 
     def project(self, line: Curve) -> Curve:
+        """Переводит линию модели на лист."""
         return tuple(self.point(*point) for point in line)
 
 
 class Sheet:
     """Графические примитивы в мм для масштабного листа A4."""
 
-    def __init__(self, canvas: Canvas):
+    def __init__(self, canvas: Canvas) -> None:
         self.c = canvas
 
-    def text(self, x, y, label, size=9, *, bold=False, align="left"):
+    def text(self, x: float, y: float, label: str, size: float = 9, *, bold: bool = False, align: str = "left") -> None:
+        """Надпись кеглем size пт с выравниванием left, center или right относительно x."""
         font = "KE-Bold" if bold else "KE-Regular"
         self.c.setFont(font, size / mm)
         self.c.setFillColor(INK)
         draw = {"left": self.c.drawString, "center": self.c.drawCentredString, "right": self.c.drawRightString}
         draw[align](x, y, label)
 
-    def multiline(self, x, y, label, columns=150, size=9, count=3):
+    def multiline(self, x: float, y: float, label: str, columns: int = 150, size: float = 9, count: int = 3) -> None:
+        """Надпись в несколько строк; не больше count строк, иначе лист не выпускается."""
         lines = wrap(label, columns, break_long_words=False, break_on_hyphens=False)
         if len(lines) > count:
             raise SketchUnavailable("Реквизиты операции не помещаются на листе КЭ в читаемом кегле.")
         for i, line in enumerate(lines):
             self.text(x, y - 4 * i, line, size)
 
-    def line(self, x1, y1, x2, y2, color=INK, width=0.25, dash=()):
+    def line(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        color: Color = INK,
+        width: float = 0.25,
+        dash: Sequence[float] = (),
+    ) -> None:
+        """Отрезок заданного цвета, толщины и штриха."""
         self.c.setStrokeColor(color)
         self.c.setLineWidth(width)
         self.c.setDash(list(dash))
         self.c.line(x1, y1, x2, y2)
         self.c.setDash()
 
-    def path(self, lines, *, closed=False):
+    def path(self, lines: Iterable[Curve], *, closed: bool = False):
+        """Контур из ломаных листа; closed замыкает каждую ломаную."""
         path = self.c.beginPath()
         for start, *points in lines:
             path.moveTo(*start)
@@ -89,14 +105,15 @@ class Sheet:
                 path.close()
         return path
 
-    def paths(self, lines, color=INK, width=0.25, *, fill=False):
+    def paths(self, lines: Iterable[Curve], color: Color = INK, width: float = 0.25, *, fill: bool = False) -> None:
+        """Рисует ломаные; fill заливает замкнутые контуры цветом выделения."""
         self.c.setStrokeColor(color)
         self.c.setLineWidth(width)
         self.c.setFillColor(FILL)
         path = self.path(lines, closed=fill)
         self.c.drawPath(path, stroke=1, fill=int(fill), fillMode=0)
 
-    def hatch(self, lines: tuple[Curve, ...], viewport: Viewport, width: float, height: float):
+    def hatch(self, lines: tuple[Curve, ...], viewport: Viewport, width: float, height: float) -> None:
         """Обрезает штриховку по замкнутым контурам материала на разрезе."""
         rings = [viewport.project(ring) for ring in closed_outlines(lines)]
         if not rings:
@@ -109,7 +126,8 @@ class Sheet:
             self.line(x + offset, y, x + offset + h, y + h, HATCH, 0.13)
         self.c.restoreState()
 
-    def arrow(self, x, y, dx, dy):
+    def arrow(self, x: float, y: float, dx: float, dy: float) -> None:
+        """Стрелка размерной линии с остриём в (x, y), направленная по (dx, dy)."""
         bx, by = x + dx * 1.8, y + dy * 1.8
         self.c.setFillColor(RULE)
         path = self.c.beginPath()
@@ -119,7 +137,8 @@ class Sheet:
         path.close()
         self.c.drawPath(path, stroke=0, fill=1)
 
-    def horizontal(self, x1, x2, y, from1, from2, label):
+    def horizontal(self, x1: float, x2: float, y: float, from1: float, from2: float, label: str) -> None:
+        """Горизонтальный размер: выносные линии от from1 и from2, стрелки и подпись."""
         for x, origin in ((x1, from1), (x2, from2)):
             self.line(x, origin, x, y + (1.3 if y > origin else -1.3), RULE, 0.16)
         inward = 1 if x2 - x1 >= 7 else -1
@@ -132,7 +151,10 @@ class Sheet:
         self.c.rect(center - width / 2 - 0.4, y + 0.5, width + 0.8, 3.7, stroke=0, fill=1)
         self.text(center, y + 1.1, label, bold=True, align="center")
 
-    def vertical(self, y1, y2, x, from1, from2, label, *, rotated=False):
+    def vertical(
+        self, y1: float, y2: float, x: float, from1: float, from2: float, label: str, *, rotated: bool = False
+    ) -> None:
+        """Вертикальный размер: выносные линии, стрелки и подпись (rotated — вдоль размерной линии)."""
         for y, origin in ((y1, from1), (y2, from2)):
             self.line(origin, y, x + (1.3 if x > origin else -1.3), y, RULE, 0.16)
         inward = 1 if y2 - y1 >= 7 else -1
@@ -148,7 +170,8 @@ class Sheet:
         else:
             self.text(x + 2.5, (y1 + y2) / 2, label, bold=True)
 
-    def datum(self, x, y, dx, dy, letter):
+    def datum(self, x: float, y: float, dx: float, dy: float, letter: str) -> None:
+        """Обозначение базы: выноска со стрелкой и буква в рамке."""
         self.line(x, y, x + dx, y + dy, RULE)
         length = abs(dx) + abs(dy)
         self.arrow(x, y, dx / length, dy / length)
@@ -169,16 +192,18 @@ def scale_of(part) -> float:
 
 def base_point(lines, axis: int, fraction: float, level: float = 0) -> float:
     """Выбирает место выноски на реальном ребре соответствующей базы."""
-    intervals = [(min(first[1 - axis], last[1 - axis]), max(first[1 - axis], last[1 - axis]))
-                 for first, last in ((line[0], line[-1]) for line in lines)
-                 if all(near(point[axis], level) for point in (first, last))]
+    intervals = [
+        (min(first[1 - axis], last[1 - axis]), max(first[1 - axis], last[1 - axis]))
+        for first, last in ((line[0], line[-1]) for line in lines)
+        if all(near(point[axis], level) for point in (first, last))
+    ]
     if not intervals or all(near(low, high) for low, high in intervals):
         raise SketchUnavailable("На выбранном виде не подтверждено ребро для обозначения базы.")
     low, high = max(intervals, key=lambda limits: (limits[1] - limits[0], limits[0]))
     return low + (high - low) * fraction
 
 
-def draw_geometry(sheet: Sheet, sketch: Sketch, page: SketchPage, divisor: float):
+def draw_geometry(sheet: Sheet, sketch: Sketch, page: SketchPage, divisor: float) -> None:
     """Рисует вид со стороны обработки и разрез с выделенными гранями."""
     view = page.views
     if view is None:
@@ -232,13 +257,20 @@ def draw_geometry(sheet: Sheet, sketch: Sketch, page: SketchPage, divisor: float
     if "part_y" in dim:
         sheet.vertical(top.y, upper, right + 7, right, right, dim["part_y"], rotated=True)
     if "part_z" in dim:
-        sheet.vertical(sec.y, section_top, section_right + 7,
-                       sec.point(base_point(view.section, 1, 0.9), 0)[0],
-                       sec.point(base_point(view.section, 1, 0.9, size[2]), size[2])[0], dim["part_z"])
+        sheet.vertical(
+            sec.y,
+            section_top,
+            section_right + 7,
+            sec.point(base_point(view.section, 1, 0.9), 0)[0],
+            sec.point(base_point(view.section, 1, 0.9, size[2]), size[2])[0],
+            dim["part_z"],
+        )
     if "depth" in dim:
         ref_at = view.wall_at if view.wall_at is not None else view.bounds.upper[view.axis]
         reference, _ = sec.point(ref_at, level)
-        limits = (floor, section_top, depth_right, reference) if view.side > 0 else (sec.y, floor, reference, depth_right)
+        limits = (
+            (floor, section_top, depth_right, reference) if view.side > 0 else (sec.y, floor, reference, depth_right)
+        )
         sheet.vertical(limits[0], limits[1], section_right + 7, limits[2], limits[3], dim["depth"])
     if "width" in dim:
         left, _ = sec.point(view.bounds.lower[view.axis], level)
@@ -325,7 +357,13 @@ def write(d: DocInput, sketch: Sketch, out: Path) -> Path:
             sheet.text(285, y, source, 8.5, align="right")
         if page.views and (page.views.outlines or page.views.machined):
             sheet.line(205, 105, 216, 105, ACCENT, 0.7)
-            legend = "Область контроля" if control else "Контур обработки" if not page.views.fill else "Обрабатываемые поверхности"
+            legend = (
+                "Область контроля"
+                if control
+                else "Контур обработки"
+                if not page.views.fill
+                else "Обрабатываемые поверхности"
+            )
             sheet.text(219, 104, legend)
         shown_bases = {letter: rid for letter, rid in sketch.bases.items() if letter in page.datum_labels}
         if shown_bases:
@@ -335,17 +373,25 @@ def write(d: DocInput, sketch: Sketch, out: Path) -> Path:
             sheet.text(205, 90 - i * 5, f"{letter}   {axis} = 0   ·   {rid}")
         sheet.text(205, 70, "Переходы по МК и A05_03" if sketch.transfer else "Переходы операции", 9, bold=True)
         for i, transition in enumerate(page.transitions):
-            sheet.multiline(205, 64 - i * 9, f"{transition.tr_no} / {transition.tid}  {transition.text}",
-                            columns=46, count=2)
+            sheet.multiline(
+                205, 64 - i * 9, f"{transition.tr_no} / {transition.tid}  {transition.text}", columns=46, count=2
+            )
         if len(page.transitions) > 2:
             raise SketchUnavailable("На листе КЭ не помещается перечень переходов элемента.")
         sheet.line(12, 38, 285, 38, RULE)
         setup_label = "Оснастка" if sketch.transfer else "Базы и закрепление"
-        sheet.multiline(12, 32, f"{setup_label} ({card.card_id}): {page.setup or card.setup_text}", columns=158, count=3)
-        sources = ("МК · A05_03 · A06_01" if sketch.transfer else
-                   f"{d.kit.path('step').name} · {d.kit.path('A02').name} · A07_01 · A05_03 · A06_01")
+        sheet.multiline(
+            12, 32, f"{setup_label} ({card.card_id}): {page.setup or card.setup_text}", columns=158, count=3
+        )
+        sources = (
+            "МК · A05_03 · A06_01"
+            if sketch.transfer
+            else f"{d.kit.path('step').name} · {d.kit.path('A02').name} · A07_01 · A05_03 · A06_01"
+        )
         sheet.multiline(12, 18, f"Источники: {sources}", count=2)
-        note = page.note or ("" if sketch.transfer else "Показан профиль готовой детали. Места прижимов уточняются при наладке.")
+        note = page.note or (
+            "" if sketch.transfer else "Показан профиль готовой детали. Места прижимов уточняются при наладке."
+        )
         if note:
             sheet.multiline(12, 8, note, columns=174, size=8, count=2)
         canvas.showPage()

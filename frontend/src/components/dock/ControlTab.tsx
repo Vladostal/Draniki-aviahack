@@ -6,6 +6,7 @@ import { useWorkspace } from '../ctx';
 import { Icon } from '../../icons';
 import { Ref, Val, rowState, useReveal } from '../kit';
 
+/** Вкладка «Контроль»: пункты ОК технического контроля. */
 export function ControlTab() {
   const { run, eng, sel, focus, select } = useWorkspace();
   const ref = useReveal<HTMLDivElement>(JSON.stringify(sel));

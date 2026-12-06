@@ -5,7 +5,9 @@
 
 import type { AssistantReply } from './types';
 
+/** Ключ истории чатов в localStorage. */
 export const CHATS_KEY = 'cncplan-assistant-chats';
+/** Сколько последних чатов хранится. */
 export const MAX_CHATS = 30;
 /** Строк запроса в «Откуда данные» показывается столько же. */
 export const MAX_ROWS = 8;
@@ -36,6 +38,7 @@ export function chatTitle(turns: Turn[]): string {
   return first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1).trimEnd()}…` : first;
 }
 
+/** Новый id чата: время создания и случайный хвост, чтобы два чата в одну миллисекунду не совпали. */
 export function newChatId(now = Date.now()): string {
   return `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -47,6 +50,7 @@ function compact(turn: Turn): Turn {
   return { ...turn, reply: { ...turn.reply, queries } };
 }
 
+/** Запись из localStorage похожа на чат: повреждённые и чужие записи отбрасываются. */
 function isChat(value: unknown): value is Chat {
   const c = value as Chat;
   return !!c && typeof c.id === 'string' && typeof c.runId === 'string' && typeof c.title === 'string'
@@ -85,6 +89,7 @@ export function upsertChat(chats: Chat[], chat: Chat): Chat[] {
   return [stored, ...rest].slice(0, MAX_CHATS);
 }
 
+/** История без удалённого чата. */
 export function removeChat(chats: Chat[], id: string): Chat[] {
   return chats.filter((c) => c.id !== id);
 }

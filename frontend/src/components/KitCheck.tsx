@@ -1,4 +1,4 @@
-// Значок проверки данных комплекта в шапке, рядом с выбором детали.
+// Значок проверки данных выбранного комплекта в шапке окна.
 // Сервер сверяет CSV требований с моделью STEP и формат файлов сразу при выборе или загрузке комплекта
 // (GET /api/kits/<id>/check), ничего не рассчитывая. Расхождений нет — значка нет; есть — красный значок
 // с числом ошибок (или жёлтый, если только замечания), щелчок открывает список: что, где и какие значения.
@@ -13,6 +13,7 @@ import './KitCheck.css';
 /** Где искать находку: файл · строка · столбец (пустые части пропускаются). */
 export const findingPlace = (item: KitCheckFinding): string => [item.file, item.row, item.column].filter(Boolean).join(' · ');
 
+/** Значок и список расхождений данных выбранного комплекта. */
 export function KitCheck({ api, kitId }: { api: Api; kitId: string }) {
   const [check, setCheck] = useState<Check | null>(null);
   const [failed, setFailed] = useState('');

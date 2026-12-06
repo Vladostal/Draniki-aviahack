@@ -1,10 +1,15 @@
-"""Параллельный старт A1/A2/A6, согласование A3/A4 и выпуск результата."""
+"""Оркестратор прогона: параллельный старт A1/A2/A6, согласование A3 ⇄ A4 и выпуск документов A5.
+
+Каждый прогон — самостоятельная папка: снимки входов с хешами, результаты агентов по контрактам,
+журнал событий, проверки инвариантов и паспорт manifest.json. При пересчёте (rerun) результаты A2/A6
+берутся из базового прогона, если их входы и версия кода не изменились.
+"""
 
 import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
@@ -24,18 +29,35 @@ from cncplan.io.change_applier import AppliedChange
 from cncplan.io.kit_loader import Kit, build_kit, participant_path, source_ref
 from cncplan.llm.facts import forecast_facts, local_forecast_explanation, norms_facts, route_facts
 from cncplan.llm.provider import (
-    API_KEYS, API_PROVIDERS, LLMResult, LLMSettings, explain, explain_qwen, explanation_prompt, read_llm_environment,
+    API_KEYS,
+    API_PROVIDERS,
+    LLMResult,
+    LLMSettings,
+    explain,
+    explain_qwen,
+    explanation_prompt,
+    read_llm_environment,
 )
 
 from .checks import (
-    Readiness, assess_readiness, check_documents, check_forecast, check_geometry,
-    check_inspection_coverage, check_kit, check_route,
+    Readiness,
+    assess_readiness,
+    check_documents,
+    check_forecast,
+    check_geometry,
+    check_inspection_coverage,
+    check_kit,
+    check_route,
 )
 from .timing import RunTiming, milliseconds
 
 FILES = {
-    "A1": "01_norms.json", "A2": "02_geometry.json", "A6": "06_forecast.json",
-    "A3": "03_route.json", "A4": "04_process.json", "A5": "05_docs.json",
+    "A1": "01_norms.json",
+    "A2": "02_geometry.json",
+    "A6": "06_forecast.json",
+    "A3": "03_route.json",
+    "A4": "04_process.json",
+    "A5": "05_docs.json",
 }
 MODELS = {"A2": GeometryReport, "A4": ProcessPlan, "A5": DocsReport, "A6": ForecastReport}
 SAVED_MODELS = MODELS | {"A1": NormsReport, "A3": RoutePlan}
@@ -47,8 +69,12 @@ DEFAULT_PLUGINS = {
     "A6": "cncplan.agents.a6_forecast.agent:run",
 }
 AGENT_NAMES = {
-    "A1": "Нормативы", "A2": "Геометрия", "A6": "Прогноз ML",
-    "A3": "Маршрут", "A4": "Переходы", "A5": "Документы",
+    "A1": "Нормативы",
+    "A2": "Геометрия",
+    "A6": "Прогноз ML",
+    "A3": "Маршрут",
+    "A4": "Переходы",
+    "A5": "Документы",
 }
 # Входные файлы, от которых зависит результат агента. При rerun совпадение отпечатка → результат из базы.
 # A1 не кэшируется: его причины зависят от задания и таблиц комплекта, а разбор A04 занимает миллисекунды.
@@ -107,7 +133,9 @@ def save(path: Path, value: BaseModel | dict | list) -> None:
 
 
 def snapshot_inputs(
-    originals: dict[str, SourceRef], run_dir: Path, source_paths: dict[str, Path] | None,
+    originals: dict[str, SourceRef],
+    run_dir: Path,
+    source_paths: dict[str, Path] | None,
 ) -> dict[str, SourceRef]:
     """Копирует исходный комплект по кодам файлов и проверяет его хеши."""
     snapshots = {}
@@ -156,6 +184,7 @@ def fingerprint(agent: str, kit: Kit, as_of: datetime) -> str:
     """Отпечаток входов агента A2/A6: хеши его файлов, для A6 ещё момент прогноза и список станков."""
     data: dict = {key: kit.files[key].sha256 for key in AGENT_INPUTS[agent] if key in kit.files}
     if agent == "A6":
+        # Импорт по месту: модуль A6 тянет numpy/sklearn.
         from cncplan.agents.a6_forecast.agent import forecast_machines
 
         data["as_of"] = as_of.isoformat()
@@ -177,7 +206,8 @@ def rebase_cached_sources(result: Envelope, kit: Kit) -> Envelope:
     """Источники переиспользованного результата указывают на снимки текущего прогона."""
     paths = {(ref.sha256, Path(ref.file).name): ref.file for ref in kit.files.values()}
 
-    def rebase(value):
+    def rebase(value: object) -> None:
+        """Заменяет пути источников на месте во вложенных списках и словарях."""
         if isinstance(value, list):
             for entry in value:
                 rebase(entry)
@@ -214,7 +244,9 @@ def plugin_result(agent: str, spec: str, ctx: RunContext) -> Envelope:
         raise ValueError("Адаптер задаётся в формате пакет.модуль:функция")
     handler = getattr(import_module(module), function)
     isolated = RunContext(
-        ctx.kit.model_copy(deep=True), ctx.as_of, ctx.run_dir,
+        ctx.kit.model_copy(deep=True),
+        ctx.as_of,
+        ctx.run_dir,
         {key: result.model_copy(deep=True) for key, result in ctx.results.items()},
     )
     try:
@@ -230,7 +262,7 @@ def plugin_result(agent: str, spec: str, ctx: RunContext) -> Envelope:
 
 def new_run_dir(root: Path) -> Path:
     """Создаёт папку нового прогона <время UTC>-<случайный суффикс>."""
-    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    now = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     run_dir = participant_path(root) / f"{now}-{uuid4().hex[:8]}"
     run_dir.mkdir(parents=True)
     return run_dir
@@ -242,17 +274,26 @@ def validate_refusals(plan: RoutePlan, refusals: list[Infeasibility]) -> list[In
     for refusal in refusals:
         features = set(refusal.features)
         matches = [
-            op for op in plan.ops if op.op_code == refusal.op_code and op.machine_id == refusal.machine_id
+            op
+            for op in plan.ops
+            if op.op_code == refusal.op_code
+            and op.machine_id == refusal.machine_id
             and (refusal.operation_key is None or refusal.operation_key == op.key)
             and features <= set(op.features)
         ]
         if len(matches) != 1:
-            raise ValueError(f"A4: отказ {refusal.op_code}@{refusal.machine_id} не соответствует одной позиции маршрута")
-        op, = matches
-        verified.append(refusal.model_copy(update={
-            "operation_key": op.key,
-            "features": refusal.features or (op.features if op.key != op.op_code else []),
-        }))
+            raise ValueError(
+                f"A4: отказ {refusal.op_code}@{refusal.machine_id} не соответствует одной позиции маршрута"
+            )
+        (op,) = matches
+        verified.append(
+            refusal.model_copy(
+                update={
+                    "operation_key": op.key,
+                    "features": refusal.features or (op.features if op.key != op.op_code else []),
+                }
+            )
+        )
     return verified
 
 
@@ -276,31 +317,44 @@ def block_refused(route: Envelope[RoutePlan], refusals: list[Infeasibility]) -> 
         op.t_pz = op.t_sht = op.t_batch = None
         elements = ", ".join(refusal.features or op.features) or "—"
         untried = [c.machine for c in op.candidates if c.verdict == "feasible"]
-        questions.append(Question(
-            qid=f"runner-{op.key}", origin_agent="runner", severity="blocker",
-            text=(
-                f"Операция {op.seq} {op.op_code} «{op.name}» (элементы {elements}; требования "
-                f"{', '.join(op.requirement_ids) or '—'}): после {MAX_ITERATIONS} итераций согласования "
-                f"A3↔A4 станок не назначен. Последний отказ A4 на {machine}: "
-                f"{refusal.reason_code}{'. ' + refusal.text if refusal.text else ''}"
-                + (f". Допустимы по A05/A06, но не проверены A4: {', '.join(untried)}" if untried else "")
-            ),
-            affected_ops=[op.seq],
-            what_to_clarify=f"Какой станок, инструмент или режим допустить для {op.op_code}",
-            default_assumed="Операция заблокирована, вместо ОК выпускается лист-заглушка с причиной отказа A4",
-        ))
+        questions.append(
+            Question(
+                qid=f"runner-{op.key}",
+                origin_agent="runner",
+                severity="blocker",
+                text=(
+                    f"Операция {op.seq} {op.op_code} «{op.name}» (элементы {elements}; требования "
+                    f"{', '.join(op.requirement_ids) or '—'}): после {MAX_ITERATIONS} итераций согласования "
+                    f"A3↔A4 станок не назначен. Последний отказ A4 на {machine}: "
+                    f"{refusal.reason_code}{'. ' + refusal.text if refusal.text else ''}"
+                    + (f". Допустимы по A05/A06, но не проверены A4: {', '.join(untried)}" if untried else "")
+                ),
+                affected_ops=[op.seq],
+                what_to_clarify=f"Какой станок, инструмент или режим допустить для {op.op_code}",
+                default_assumed="Операция заблокирована, вместо ОК выпускается лист-заглушка с причиной отказа A4",
+            )
+        )
     plan.questions.extend(questions)
     plan.total_planned_minutes = round(sum(op.t_batch or 0 for op in plan.ops), 6)
     return route.model_copy(update={"payload": plan, "questions": [*route.questions, *questions]})
 
 
 def execute(
-    kit: Kit, as_of: datetime, root: Path, *, plugins: dict[str, str],
-    reports: dict[str, Path], changes: list[AppliedChange] | None = None,
-    base: Path | None = None, llm: LLMSettings | None = None, api_key: str | None = None,
-    run_dir: Path | None = None, source_inputs: dict[str, SourceRef] | None = None,
+    kit: Kit,
+    as_of: datetime,
+    root: Path,
+    *,
+    plugins: dict[str, str],
+    reports: dict[str, Path],
+    changes: list[AppliedChange] | None = None,
+    base: Path | None = None,
+    llm: LLMSettings | None = None,
+    api_key: str | None = None,
+    run_dir: Path | None = None,
+    source_inputs: dict[str, SourceRef] | None = None,
     source_paths: dict[str, Path] | None = None,
-    as_of_source: Literal["order", "cli"] = "order", control_kit_allowed: bool = False,
+    as_of_source: Literal["order", "cli"] = "order",
+    control_kit_allowed: bool = False,
     timing: RunTiming | None = None,
     refresh_forecast_explanation: bool = False,
     sketch: str | None = None,
@@ -314,8 +368,10 @@ def execute(
     timing = timing or RunTiming()
     llm = llm or LLMSettings()
     env = read_llm_environment() if api_key is None or qwen_api_key is None else {}
-    keys = {provider: env[API_KEYS[provider]] if key is None else key
-            for provider, key in (("anthropic", api_key), ("qwen", qwen_api_key))}
+    keys = {
+        provider: env[API_KEYS[provider]] if key is None else key
+        for provider, key in (("anthropic", api_key), ("qwen", qwen_api_key))
+    }
     active_provider = llm.effective_provider(keys["anthropic"], keys["qwen"])
     forecast_provider = llm.forecast_provider or ("qwen" if active_provider == "qwen" else "anthropic")
     if reports.keys() & plugins.keys():
@@ -336,31 +392,46 @@ def execute(
     run_dir = run_dir or new_run_dir(root)
     original_files = source_inputs or kit.files
     snapshots = snapshot_inputs(original_files, run_dir, source_paths)
-    kit = kit.model_copy(update={"files": {
-        key: snapshots[key] if key in snapshots and snapshots[key].sha256 == ref.sha256 else ref
-        for key, ref in kit.files.items()
-    }})
+    kit = kit.model_copy(
+        update={
+            "files": {
+                key: snapshots[key] if key in snapshots and snapshots[key].sha256 == ref.sha256 else ref
+                for key, ref in kit.files.items()
+            }
+        }
+    )
     kit = snapshot_telemetry(kit, run_dir)
     telemetry = kit.path("telemetry") if "telemetry" in kit.files else None
     manifest = Manifest(
-        kit=kit.folder, common=kit.common, as_of=as_of, as_of_source=as_of_source, code_sha256=code_hash(),
+        kit=kit.folder,
+        common=kit.common,
+        as_of=as_of,
+        as_of_source=as_of_source,
+        code_sha256=code_hash(),
         telemetry=telemetry,
         telemetry_snapshot=telemetry.relative_to(run_dir.resolve()).as_posix() if telemetry is not None else None,
         source_inputs=original_files,
-        input_snapshots={key: Path(ref.file).relative_to(run_dir.resolve()).as_posix()
-                         for key, ref in snapshots.items()},
+        input_snapshots={
+            key: Path(ref.file).relative_to(run_dir.resolve()).as_posix() for key, ref in snapshots.items()
+        },
         input_hashes={name: ref.sha256 for name, ref in kit.files.items()},
         reports={agent: source_ref(path) for agent, path in reports.items()},
         fingerprints={agent: fingerprint(agent, kit, as_of) for agent in AGENT_INPUTS},
-        plugins=plugins, changes=changes or [], reused_from=base, status="running", llm=llm,
-        control_kit_allowed=control_kit_allowed, issues=check_kit(kit),
-        sketch=sketch, sketch_target=sketch_target,
+        plugins=plugins,
+        changes=changes or [],
+        reused_from=base,
+        status="running",
+        llm=llm,
+        control_kit_allowed=control_kit_allowed,
+        issues=check_kit(kit),
+        sketch=sketch,
+        sketch_target=sketch_target,
     )
     results = {}
 
     def event(agent: str, kind: str, **fields) -> None:
         """Дописывает событие в events.jsonl."""
-        record = {"ts": datetime.now(timezone.utc).isoformat(), "agent": agent, "kind": kind, **fields}
+        record = {"ts": datetime.now(UTC).isoformat(), "agent": agent, "kind": kind, **fields}
         with (run_dir / "events.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -373,21 +444,32 @@ def execute(
         manifest.output_hashes[agent] = digest
         event(agent, kind, file=FILES[agent], sha256=digest)
 
-    def get_explanation(agent: str, task: str, facts: dict, provider: str,
-                        reuse: bool = False) -> tuple[LLMResult | None, bool, float, float | None]:
+    def get_explanation(
+        agent: str, task: str, facts: dict, provider: str, reuse: bool = False
+    ) -> tuple[LLMResult | None, bool, float, float | None]:
         """Получает пояснение из API, заглушки или совпадающего базового прогона."""
         started = perf_counter_ns()
         model = llm.model_for(agent, provider)
         result = None
-        if (provider in API_PROVIDERS and reuse and previous is not None
-                and (provider != "qwen" or previous.llm.qwen_base_url == llm.qwen_base_url)):
+        if (
+            provider in API_PROVIDERS
+            and reuse
+            and previous is not None
+            and (provider != "qwen" or previous.llm.qwen_base_url == llm.qwen_base_url)
+        ):
             filename = Path(FILES[agent]).with_suffix(f".{provider}.json").name
             previous_file = participant_path(base / filename)
             try:
                 cached = LLMResult.model_validate_json(previous_file.read_text(encoding="utf-8"))
             except (OSError, ValidationError, UnicodeError):
                 cached = None
-            if cached and cached.provider == provider and cached.status == "ok" and cached.model == model and cached.text:
+            if (
+                cached
+                and cached.provider == provider
+                and cached.status == "ok"
+                and cached.model == model
+                and cached.text
+            ):
                 _, _, prompt_hash = explanation_prompt(task, facts)
                 if cached.prompt_sha256 == prompt_hash:
                     result = cached
@@ -398,13 +480,22 @@ def execute(
             return None, False, milliseconds(started, perf_counter_ns()), None
         api_started = perf_counter_ns()
         if result is None:
-            result = (explain_qwen(model, task, facts, api_key=key, base_url=llm.qwen_base_url)
-                      if provider == "qwen" else explain(model, task, facts, api_key=key))
+            result = (
+                explain_qwen(model, task, facts, api_key=key, base_url=llm.qwen_base_url)
+                if provider == "qwen"
+                else explain(model, task, facts, api_key=key)
+            )
         finished = perf_counter_ns()
-        return result, reused, milliseconds(started, finished), milliseconds(api_started, finished) if requested else None
+        return (
+            result,
+            reused,
+            milliseconds(started, finished),
+            milliseconds(api_started, finished) if requested else None,
+        )
 
-    def record_explanation(agent: str, result: LLMResult | None, reused: bool,
-                           duration_ms: float, api_ms: float | None) -> None:
+    def record_explanation(
+        agent: str, result: LLMResult | None, reused: bool, duration_ms: float, api_ms: float | None
+    ) -> None:
         """Сохраняет пояснение и длительность его получения в общем журнале."""
         if result is None:
             manifest.llm_status[agent] = "missing_api_key"
@@ -417,9 +508,16 @@ def execute(
         manifest.outputs[f"{agent}_{label}"] = filename
         manifest.llm_status[agent] = result.status
         event(
-            agent, "llm_cache_hit" if reused else "llm", provider=result.provider,
-            model=result.model, status=result.status, reason=result.reason, duration_ms=duration_ms,
-            api_requested=api_ms is not None, api_ms=api_ms, response_model=result.response_model,
+            agent,
+            "llm_cache_hit" if reused else "llm",
+            provider=result.provider,
+            model=result.model,
+            status=result.status,
+            reason=result.reason,
+            duration_ms=duration_ms,
+            api_requested=api_ms is not None,
+            api_ms=api_ms,
+            response_model=result.response_model,
             usage=result.usage if api_ms is not None else None,
         )
 
@@ -459,19 +557,24 @@ def execute(
         return plugin_result(agent, spec, RunContext(kit, as_of, run_dir)), kind
 
     def timed_initial(agent: str) -> tuple[Envelope, str]:
+        """initial() с замером длительности этапа."""
         with timing.stage(agent):
             return initial(agent)
 
     save(run_dir / "manifest.json", manifest)
-    save(run_dir / "00_kit.json", {
-        "order": kit.order.model_dump(mode="json"),
-        "files": {name: ref.model_dump(mode="json") for name, ref in kit.files.items()},
-        "relative_files": {
-            name: path.relative_to(run_dir.resolve()).as_posix()
-            for name in kit.files if (path := kit.path(name)).is_relative_to(run_dir.resolve())
+    save(
+        run_dir / "00_kit.json",
+        {
+            "order": kit.order.model_dump(mode="json"),
+            "files": {name: ref.model_dump(mode="json") for name, ref in kit.files.items()},
+            "relative_files": {
+                name: path.relative_to(run_dir.resolve()).as_posix()
+                for name in kit.files
+                if (path := kit.path(name)).is_relative_to(run_dir.resolve())
+            },
+            "machines": {key: machine.model_dump(mode="json") for key, machine in kit.machines.items()},
         },
-        "machines": {key: machine.model_dump(mode="json") for key, machine in kit.machines.items()},
-    })
+    )
     save(run_dir / "changeset.json", [item.model_dump(mode="json") for item in manifest.changes])
     try:
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -542,8 +645,8 @@ def execute(
                 record_result("A4", process, "replan_limit")
                 if process.payload.infeasible:
                     manifest.issues.append(
-                        "A4 после блокировки по лимиту итераций сообщает отказы: " + ", ".join(
-                            sorted(f"{item.op_code}@{item.machine_id}" for item in process.payload.infeasible))
+                        "A4 после блокировки по лимиту итераций сообщает отказы: "
+                        + ", ".join(sorted(f"{item.op_code}@{item.machine_id}" for item in process.payload.infeasible))
                     )
 
         checks = check_route(kit, route.payload, process.payload if process else None)
@@ -564,20 +667,30 @@ def execute(
             # Параллельные запросы с одним ключом Qwen могут вызвать HTTP 429 на сервере МАИ.
             with ThreadPoolExecutor(max_workers=1 if active_provider == "qwen" else 2) as pool:
                 a1_text = pool.submit(
-                    get_explanation, "A1", "Объясни, какие группы нормативных правил использованы и зачем.",
-                    norms_facts(results["A1"].payload), active_provider, reuse=same_norms(base, results["A1"]),
+                    get_explanation,
+                    "A1",
+                    "Объясни, какие группы нормативных правил использованы и зачем.",
+                    norms_facts(results["A1"].payload),
+                    active_provider,
+                    reuse=same_norms(base, results["A1"]),
                 )
                 a3_text = pool.submit(
-                    get_explanation, "A3", "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
-                    route_facts(route.payload), active_provider,
+                    get_explanation,
+                    "A3",
+                    "Объясни выбор оборудования, влияние риска и причины блокировок маршрута.",
+                    route_facts(route.payload),
+                    active_provider,
                 )
                 record_explanation("A1", *a1_text.result())
                 record_explanation("A3", *a3_text.result())
         if llm.forecast_enabled:
             note, reused, duration_ms, api_ms = get_explanation(
-                "A6", "Кратко опиши готовые оценки риска и ключевые факторы. Если оценки нет, укажи статус. "
+                "A6",
+                "Кратко опиши готовые оценки риска и ключевые факторы. Если оценки нет, укажи статус. "
                 "Не называй причины отказа и не рекомендуй выбор станка.",
-                forecast_facts(forecast), forecast_provider, reuse=not refresh_forecast_explanation,
+                forecast_facts(forecast),
+                forecast_provider,
+                reuse=not refresh_forecast_explanation,
             )
             if note is not None and note.status == "fallback":
                 note = note.model_copy(update={"text": local_forecast_explanation(forecast)})
@@ -609,7 +722,12 @@ def execute(
                 manifest.agents[agent] = "расчёт"
         questions = [question for result in results.values() for question in result.questions]
         manifest.readiness = assess_readiness(
-            kit, route.payload, process.payload if process else None, questions, checks, docs_generated="A5" in results,
+            kit,
+            route.payload,
+            process.payload if process else None,
+            questions,
+            checks,
+            docs_generated="A5" in results,
         )
         save(run_dir / "questions.json", [question.model_dump() for question in questions])
     except Exception as error:
@@ -654,12 +772,20 @@ def release_documents(base: Path, root: Path, op: str, *, control_kit_allowed: b
         results[agent] = rebase_cached_sources(load_envelope(path, agent), kit)
     check_geometry(kit, results["A2"].payload)
     run_dir = new_run_dir(root)
-    manifest = manifest.model_copy(update={
-        "documents_from": base, "sketch": op, "sketch_result": None, "sketch_target": None,
-        "agents": {"A5": "повторный выпуск"}, "outputs": {}, "output_hashes": {},
-        "input_snapshots": {}, "telemetry_snapshot": None,
-        "control_kit_allowed": control_kit_allowed,
-    })
+    manifest = manifest.model_copy(
+        update={
+            "documents_from": base,
+            "sketch": op,
+            "sketch_result": None,
+            "sketch_target": None,
+            "agents": {"A5": "повторный выпуск"},
+            "outputs": {},
+            "output_hashes": {},
+            "input_snapshots": {},
+            "telemetry_snapshot": None,
+            "control_kit_allowed": control_kit_allowed,
+        }
+    )
     save(run_dir / "manifest.json", manifest)
     try:
         result = plugin_result("A5", manifest.plugins["A5"], RunContext(kit, manifest.as_of, run_dir, results))
@@ -737,8 +863,7 @@ def chain_summary(run_dir: Path, manifest: Manifest) -> list[str]:
         how = manifest.agents.get(agent, "расчёт")
         questions = len(data.get("questions") or [])
         lines.append(
-            f"  {name:<14} → {file:<17} {how}; {agent_facts(agent, data.get('payload') or {})}; "
-            f"вопросов: {questions}"
+            f"  {name:<14} → {file:<17} {how}; {agent_facts(agent, data.get('payload') or {})}; вопросов: {questions}"
         )
     lines.append(f"Статус: {manifest.status}; замечаний к входам: {len(manifest.issues)}")
     if manifest.readiness is not None:

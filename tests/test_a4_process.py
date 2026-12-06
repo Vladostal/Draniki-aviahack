@@ -15,8 +15,8 @@ import pytest
 
 from cncplan.agents import a1_norms, a3_route
 from cncplan.agents.a2_geometry.agent import analyze_kit
-from cncplan.agents.a4_process.agent import formed_bases, rebase_qid, refusal, run as a4_run, setup_text
-from cncplan.agents.a4_process.agent import rebase_question
+from cncplan.agents.a4_process.agent import formed_bases, rebase_qid, rebase_question, refusal, setup_text
+from cncplan.agents.a4_process.agent import run as a4_run
 from cncplan.agents.a4_process.facts import Bound, Depth, op_facts
 from cncplan.agents.a4_process.feasibility import check_pair, check_reach, check_transition
 from cncplan.agents.a4_process.inspection import build_lines, instrument_check, parse_instrument
@@ -34,6 +34,7 @@ MAX_ITERATIONS = 5
 
 
 # ---------- помощники ----------
+
 
 def copy_kit(tmp_path: Path, team: Path, table: str | None = None, edit=None) -> Path:
     """SYNTHETIC: копия общего каталога и комплекта; `edit(rows)` правит строки таблицы `table` (A05_01…)."""
@@ -57,11 +58,21 @@ def copy_kit(tmp_path: Path, team: Path, table: str | None = None, edit=None) ->
 def synthetic_forecast(kit) -> ForecastReport:
     """SYNTHETIC-прогноз: риск растёт по порядку станков (первый — низкий)."""
     levels = (("low", 0.05), ("medium", 0.2), ("high", 0.8))
-    return ForecastReport.model_validate({"data_type": "SYNTHETIC", "forecasts": [
-        {"machine_id": machine, "as_of": kit.order.as_of.isoformat(), "risk": levels[min(i, 2)][1],
-         "level": levels[min(i, 2)][0], "status": "ok"}
-        for i, machine in enumerate(kit.machine_tool_ids())
-    ]})
+    return ForecastReport.model_validate(
+        {
+            "data_type": "SYNTHETIC",
+            "forecasts": [
+                {
+                    "machine_id": machine,
+                    "as_of": kit.order.as_of.isoformat(),
+                    "risk": levels[min(i, 2)][1],
+                    "level": levels[min(i, 2)][0],
+                    "status": "ok",
+                }
+                for i, machine in enumerate(kit.machine_tool_ids())
+            ],
+        }
+    )
 
 
 def plan(kit_dir: Path, tmp_path: Path) -> dict:
@@ -87,11 +98,13 @@ def plan(kit_dir: Path, tmp_path: Path) -> dict:
 
 def set_cell(key_column: str, keys: set[str], column: str, value: str):
     """Правка для copy_kit: в строках с ключом из `keys` ставит `column` = `value`."""
+
     def edit(rows):
         for row in rows:
             if row[key_column] in keys:
                 row[column] = value
         return rows
+
     return edit
 
 
@@ -115,6 +128,7 @@ def regular(tmp_path_factory):
 
 
 # ---------- штатные комплекты ----------
+
 
 @pytest.mark.parametrize("team", [t.name for t in TEAMS])
 def test_regular_kit_is_feasible_with_clean_checks(regular, team):
@@ -155,12 +169,18 @@ def test_reach_uses_element_depth_not_cut(regular, team):
 def test_pre_ream_drilling_checks_allowance(regular, team):
     """Подготовительное сверление: Ø инструмента меньше нижнего предела, припуск под развёртку посчитан."""
     process = regular[team]["processes"][-1]
-    allowance = [c for row in process.payload.feasibility_table if row["chosen"]
-                 for c in row["checks"] if c["check"] == "allowance"]
+    allowance = [
+        c
+        for row in process.payload.feasibility_table
+        if row["chosen"]
+        for c in row["checks"]
+        if c["check"] == "allowance"
+    ]
     assert allowance and all(c["ok"] and "припуск под окончательную обработку" in c["text"] for c in allowance)
 
 
 # ---------- выполнимость по элементам ----------
+
 
 def test_partial_refusal_names_only_failed_elements(regular):
     """Узкий SYNTHETIC-карман в операции: отказ только на его fid, штатный карман остаётся."""
@@ -168,12 +188,14 @@ def test_partial_refusal_names_only_failed_elements(regular):
     shop = Shop(result["kit"])
     route = result["routes"][-1].payload
     op, tids, facts, pocket = next(
-        (op, tids, facts, e) for op in route.ops if op.machine_id and op.op_code
+        (op, tids, facts, e)
+        for op in route.ops
+        if op.machine_id and op.op_code
         for tids, facts in [op_facts_for(shop, result["geometry"], op)]
-        for e in facts.items if e.closed_width and e.fids
+        for e in facts.items
+        if e.closed_width and e.fids
     )
-    narrow = replace(pocket, element_id="SYN-P", fids=["SYN-F"],
-                     closed_width=Bound(0.5, [], "SYNTHETIC ширина 0,5 мм"))
+    narrow = replace(pocket, element_id="SYN-P", fids=["SYN-F"], closed_width=Bound(0.5, [], "SYNTHETIC ширина 0,5 мм"))
     facts.items.append(narrow)
     checks = check_pair(shop, op.op_code, op.machine_id, tids, facts, set(), result["geometry"].bbox)
     failed = [c for c in checks if not c.ok]
@@ -184,12 +206,14 @@ def test_partial_refusal_names_only_failed_elements(regular):
 
     # Если невыполнимы все элементы операции — отказ на всю операцию (features пуст).
     facts.items[:] = [replace(e, closed_width=Bound(0.5, [], "SYNTHETIC")) for e in facts.items]
-    failed = [c for c in check_pair(shop, op.op_code, op.machine_id, tids, facts, set(), result["geometry"].bbox)
-              if not c.ok]
+    failed = [
+        c for c in check_pair(shop, op.op_code, op.machine_id, tids, facts, set(), result["geometry"].bbox) if not c.ok
+    ]
     assert refusal(op, op.machine_id, failed, facts).features == []
 
 
 # ---------- возврат A4 → A3 на изменённых справочниках ----------
+
 
 def test_positioning_refusal_returns_to_a3(regular, tmp_path):
     """SYNTHETIC A05_01: у станка первой итерации точность позиционирования хуже допусков.
@@ -199,8 +223,9 @@ def test_positioning_refusal_returns_to_a3(regular, tmp_path):
     """
     base = regular["Команда_3"]
     machine = next(op.machine_id for op in base["routes"][0].payload.ops if op.features and op.machine_id)
-    kit_dir = copy_kit(tmp_path, DATA / "Команда_3", "A05_01",
-                       set_cell("machine_id", {machine}, "positioning_limit_mm", "10"))
+    kit_dir = copy_kit(
+        tmp_path, DATA / "Команда_3", "A05_01", set_cell("machine_id", {machine}, "positioning_limit_mm", "10")
+    )
     result = plan(kit_dir, tmp_path)
     first = result["processes"][0].payload.infeasible
     refused = [i for i in first if i.machine_id == machine and i.reason_code == "POSITIONING_LIMIT"]
@@ -222,9 +247,13 @@ def test_reach_refusal_reason_kept_in_blocked_card(regular, tmp_path):
     """
     base = regular["Команда_3"]
     shop = Shop(base["kit"])
-    op = next(o for o in base["routes"][0].payload.ops
-              if o.machine_id and o.op_code and any(shop.transition(t).get("cutting_resource_id")
-                                                    for t in shop.transition_ids(o.op_code)))
+    op = next(
+        o
+        for o in base["routes"][0].payload.ops
+        if o.machine_id
+        and o.op_code
+        and any(shop.transition(t).get("cutting_resource_id") for t in shop.transition_ids(o.op_code))
+    )
     tools = {shop.transition(t).get("tool_id") for t in shop.transition_ids(op.op_code)} - {""}
     kit_dir = copy_kit(tmp_path, DATA / "Команда_3", "A06_01", set_cell("resource_id", tools, "work_length_mm", "0.5"))
     result = plan(kit_dir, tmp_path)
@@ -239,8 +268,11 @@ def test_reach_refusal_reason_kept_in_blocked_card(regular, tmp_path):
 def test_blocked_inspection_keeps_single_card(regular, tmp_path):
     """SYNTHETIC A05_01: рабочие места контроля недоступны → одна ОК ТК со статусом blocked, без второй заглушки."""
     kit = regular["Команда_3"]["kit"]
-    inspection = next(op for op in regular["Команда_3"]["routes"][-1].payload.ops
-                      if op.op_code and op.op_code == regular["Команда_3"]["processes"][-1].payload.inspection_card["op_code"])
+    inspection = next(
+        op
+        for op in regular["Команда_3"]["routes"][-1].payload.ops
+        if op.op_code and op.op_code == regular["Команда_3"]["processes"][-1].payload.inspection_card["op_code"]
+    )
     places = set(kit.operations[inspection.op_code].machine_ids)
     kit_dir = copy_kit(tmp_path, DATA / "Команда_3", "A05_01", set_cell("machine_id", places, "available", "no"))
     result = plan(kit_dir, tmp_path)
@@ -258,8 +290,12 @@ def test_cards_on_blocked_bases_are_conditional(regular, tmp_path):
     """SYNTHETIC A05_01: станки первой операции (формирует базы) недоступны → последующие ОК условные."""
     kit = regular["Команда_3"]["kit"]
     first = regular["Команда_3"]["routes"][-1].payload.ops[0]
-    kit_dir = copy_kit(tmp_path, DATA / "Команда_3", "A05_01",
-                       set_cell("machine_id", set(kit.operations[first.op_code].machine_ids), "available", "no"))
+    kit_dir = copy_kit(
+        tmp_path,
+        DATA / "Команда_3",
+        "A05_01",
+        set_cell("machine_id", set(kit.operations[first.op_code].machine_ids), "available", "no"),
+    )
     result = plan(kit_dir, tmp_path)
     process = result["processes"][-1]
     assert any(c["op_code"] == first.op_code for c in process.payload.blocked_cards)
@@ -282,8 +318,13 @@ def test_missing_reference_rows_do_not_raise(regular, tmp_path):
     kit = result["kit"].model_copy(deep=True)
     shop = Shop(kit)
     machine = next(m for m in kit.machine_tool_ids())
-    tid = next(t for t, row in kit.transitions.items() if row.get("tool_id") and row.get("cutting_resource_id")
-               and machine in kit.resources.get(row["tool_id"], {}).get("machine_ids", ""))
+    tid = next(
+        t
+        for t, row in kit.transitions.items()
+        if row.get("tool_id")
+        and row.get("cutting_resource_id")
+        and machine in kit.resources.get(row["tool_id"], {}).get("machine_ids", "")
+    )
     row = kit.transitions[tid]
     kit.modes.pop(row["cutting_resource_id"])
     assert "MODE_MISSING" in {c.reason_code for c in check_transition(shop, tid, machine)}
@@ -293,8 +334,9 @@ def test_missing_reference_rows_do_not_raise(regular, tmp_path):
 
     # SYNTHETIC A06_01 без режущего инструмента: прогон проходит, позиция заблокирована с причиной.
     tool = row["tool_id"]
-    kit_dir = copy_kit(tmp_path, DATA / "Команда_3", "A06_01",
-                       lambda rows: [r for r in rows if r["resource_id"] != tool])
+    kit_dir = copy_kit(
+        tmp_path, DATA / "Команда_3", "A06_01", lambda rows: [r for r in rows if r["resource_id"] != tool]
+    )
     planned = plan(kit_dir, tmp_path)
     blocked = planned["processes"][-1].payload.blocked_cards
     assert blocked and all(card["feasibility_text"] for card in blocked)
@@ -327,6 +369,7 @@ def test_changed_machine_limits_reach_modes(regular, tmp_path):
 
 
 # ---------- карты, вопросы, ОК ТК ----------
+
 
 def test_rebase_question_matches_card_reference(regular):
     """Переустанов на сторону A (-Z): карта ссылается на вопрос, и он заполнен (что уточнить, что принято)."""
@@ -380,10 +423,18 @@ def test_first_op_forming_primary_base_does_not_rest_on_it(regular):
     result = regular["Команда_3"]
     shop = Shop(result["kit"])
     route = result["routes"][-1].payload
-    op = next(o for o in route.ops if o.machine_id and o.op_code and formed_bases(
-        shop, [(rq, shop.kit.requirements[rq]) for rq in o.requirement_ids if rq in shop.kit.requirements])
-        and not any("переустанов" in shop.transition(t).get("action", "").casefold()
-                    for t in shop.transition_ids(o.op_code)))
+    op = next(
+        o
+        for o in route.ops
+        if o.machine_id
+        and o.op_code
+        and formed_bases(
+            shop, [(rq, shop.kit.requirements[rq]) for rq in o.requirement_ids if rq in shop.kit.requirements]
+        )
+        and not any(
+            "переустанов" in shop.transition(t).get("action", "").casefold() for t in shop.transition_ids(o.op_code)
+        )
+    )
     tids, facts = op_facts_for(shop, result["geometry"], op)
     text = setup_text(shop, op.machine_id, facts, tids, rebase_qid(op), ready=set())
     primary = shop.base_elements()[0][0]
@@ -402,8 +453,11 @@ def test_inspection_questions_address_route_seq(regular):
     kit = base["kit"].model_copy(deep=True)
     numeric_rq = next(rq for rq, row in kit.requirements.items() if num(row["nominal_or_limit"]) is not None)
     kit.requirements[numeric_rq]["measurement_id"] = ""
-    text_rq = next(rq for rq, row in kit.requirements.items()
-                   if rq != numeric_rq and "базов" not in row.get("feature_type", "").casefold())
+    text_rq = next(
+        rq
+        for rq, row in kit.requirements.items()
+        if rq != numeric_rq and "базов" not in row.get("feature_type", "").casefold()
+    )
     kit.requirements[text_rq]["nominal_or_limit"] = "SYNTHETIC без числа"
     results = {"A1": a1_norms.run(kit), "A2": analyze_kit(kit), "A3": base["routes"][-1]}
     process = a4_run(RunContext(kit, kit.order.as_of, ROOT, results))
@@ -433,14 +487,20 @@ def test_passes_are_reported_for_each_pocket(regular):
     """Несколько глухих элементов в операции: вывод ap называет проходы каждого (SYNTHETIC второй элемент)."""
     result = regular["Команда_3"]
     shop = Shop(result["kit"])
-    op, tids, facts = next((op, tids, facts) for op in result["routes"][-1].payload.ops if op.machine_id and op.op_code
-                           for tids, facts in [op_facts_for(shop, result["geometry"], op)]
-                           if facts.depth.kind == "blind")
-    tid = next(t for t in tids if num(result["kit"].modes.get(shop.transition(t).get("cutting_resource_id", ""), {})
-                                      .get("ap_max_mm")))
+    op, tids, facts = next(
+        (op, tids, facts)
+        for op in result["routes"][-1].payload.ops
+        if op.machine_id and op.op_code
+        for tids, facts in [op_facts_for(shop, result["geometry"], op)]
+        if facts.depth.kind == "blind"
+    )
+    tid = next(
+        t
+        for t in tids
+        if num(result["kit"].modes.get(shop.transition(t).get("cutting_resource_id", ""), {}).get("ap_max_mm"))
+    )
     other = Depth(facts.depth.value / 2, "blind", [], "SYNTHETIC глубина второго кармана")
-    mode, _ = select_mode(shop, tid, op.machine_id, facts.depth.value, facts.depth,
-                          [("SYN-P", other.value, other)])
+    mode, _ = select_mode(shop, tid, op.machine_id, facts.depth.value, facts.depth, [("SYN-P", other.value, other)])
     assert "SYN-P: съём" in mode.ap.derivation and "прох." in mode.ap.derivation.split("SYN-P")[1]
 
 

@@ -1,4 +1,5 @@
 """Метки по U08: y(t)=1, если новый FAILURE начинается в (t, t+24ч]; активный отказ исключается."""
+
 from __future__ import annotations
 
 from .load import HORIZON_H, HOUR, Event
@@ -11,8 +12,10 @@ def active_failure(events: list[Event], machine: str, t: int, state: str | None 
     Событие без ended_at считается продолжающимся."""
     if state == "FAILURE":
         return True
-    return any(e.type == "FAILURE" and e.machine_id == machine and e.start <= t and (e.end is None or t < e.end)
-               for e in events)
+    return any(
+        e.type == "FAILURE" and e.machine_id == machine and e.start <= t and (e.end is None or t < e.end)
+        for e in events
+    )
 
 
 def label_point(events: list[Event], machine: str, t: int, state: str | None = None) -> int | None:

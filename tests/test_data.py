@@ -1,4 +1,5 @@
 """Проверка входных данных кейса: файлы на месте и читаются по правилу U06 (UTF-8 с BOM, запятая)."""
+
 import csv
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def test_common_csv_readable(rel, first_col):
     """Каждый общий CSV читается по U06 и начинается с ожидаемого ключевого столбца."""
     rows = read_u06(COMMON / rel)
     assert rows, f"{rel}: пустой файл"
-    assert list(rows[0])[0] == first_col
+    assert next(iter(rows[0])) == first_col
 
 
 @pytest.mark.parametrize("n", [1, 2, 3, 4])
@@ -46,7 +47,11 @@ def test_team_kit_complete(n):
 
 def test_no_jury_materials_in_repo():
     """Материалы жюри не должны попасть в репозиторий."""
-    bad = [p for p in ROOT.rglob("*")
-           if ".git" not in p.parts and ".venv" not in p.parts
-           and any(k in p.name for k in ("Kontrol_i_ekspert", "Только_для_жюри", "Rukovodstvo_eksperta", "NP-K"))]
+    bad = [
+        p
+        for p in ROOT.rglob("*")
+        if ".git" not in p.parts
+        and ".venv" not in p.parts
+        and any(k in p.name for k in ("Kontrol_i_ekspert", "Только_для_жюри", "Rukovodstvo_eksperta", "NP-K"))
+    ]
     assert not bad, bad

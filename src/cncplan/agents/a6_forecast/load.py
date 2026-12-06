@@ -3,6 +3,7 @@
 Все моменты времени хранятся как целые секунды Unix-эпохи, полученные из
 timezone-aware ISO-строк (наивное время — ошибка, U06 требует +03:00).
 """
+
 from __future__ import annotations
 
 import csv
@@ -21,8 +22,16 @@ HORIZON_H = 24
 
 STATES = ("RUN", "IDLE", "FAILURE", "PLANNED_MAINT", "OTHER_STOP")
 EVENT_TYPES = ("FAILURE", "PLANNED_MAINT", "OTHER_STOP")
-A08_COLS = ("machine_id", "timestamp", "state", "operating_hours_h", "spindle_load_pct",
-            "spindle_temp_c", "vibration_rms_mm_s", "warning_count")
+A08_COLS = (
+    "machine_id",
+    "timestamp",
+    "state",
+    "operating_hours_h",
+    "spindle_load_pct",
+    "spindle_temp_c",
+    "vibration_rms_mm_s",
+    "warning_count",
+)
 
 
 def parse_ts(value: str | datetime) -> int:
@@ -52,10 +61,11 @@ def read_u06(path: Path) -> list[dict]:
 @dataclass
 class Series:
     """Телеметрия одного станка, отсортированная по времени."""
+
     machine_id: str
-    ts: np.ndarray            # int64, секунды
+    ts: np.ndarray  # int64, секунды
     state: list[str]
-    hours: np.ndarray         # наработка operating_hours_h, ч
+    hours: np.ndarray  # наработка operating_hours_h, ч
     load: np.ndarray
     temp: np.ndarray
     vib: np.ndarray
@@ -73,7 +83,7 @@ class Event:
     event_id: str
     machine_id: str
     start: int
-    end: int | None           # None — событие не завершено на момент as_of
+    end: int | None  # None — событие не завершено на момент as_of
     type: str
 
 
@@ -81,7 +91,7 @@ class Event:
 class Telemetry:
     """Набор нормализованных строк A08 всех станков."""
 
-    rows: list[dict] = field(default_factory=list)   # нормализованные строки A08
+    rows: list[dict] = field(default_factory=list)  # нормализованные строки A08
 
     def series(self) -> dict[str, Series]:
         """Раскладывает строки по станкам и сортирует каждую серию по времени."""
@@ -94,10 +104,15 @@ class Telemetry:
         for m, rs in sorted(by.items()):
             rs = sorted(rs, key=lambda r: r["ts"])
             out[m] = Series(
-                m, np.array([r["ts"] for r in rs], dtype=np.int64), [r["state"] for r in rs],
-                np.array([r["hours"] for r in rs], float), np.array([r["load"] for r in rs], float),
-                np.array([r["temp"] for r in rs], float), np.array([r["vib"] for r in rs], float),
-                np.array([r["warn"] for r in rs], float))
+                m,
+                np.array([r["ts"] for r in rs], dtype=np.int64),
+                [r["state"] for r in rs],
+                np.array([r["hours"] for r in rs], float),
+                np.array([r["load"] for r in rs], float),
+                np.array([r["temp"] for r in rs], float),
+                np.array([r["vib"] for r in rs], float),
+                np.array([r["warn"] for r in rs], float),
+            )
         return out
 
 
@@ -110,10 +125,19 @@ def read_a08(path: Path) -> list[dict]:
             raise ValueError(f"{path}: нет колонок {miss}")
         if r["state"] not in STATES:
             raise ValueError(f"{path}:{i}: неизвестное состояние {r['state']!r}")
-        rows.append({"machine_id": r["machine_id"], "ts": parse_ts(r["timestamp"]), "state": r["state"],
-                     "hours": float(r["operating_hours_h"]), "load": float(r["spindle_load_pct"]),
-                     "temp": float(r["spindle_temp_c"]), "vib": float(r["vibration_rms_mm_s"]),
-                     "warn": float(r["warning_count"]), "src": f"{Path(path).name}:{i}"})
+        rows.append(
+            {
+                "machine_id": r["machine_id"],
+                "ts": parse_ts(r["timestamp"]),
+                "state": r["state"],
+                "hours": float(r["operating_hours_h"]),
+                "load": float(r["spindle_load_pct"]),
+                "temp": float(r["spindle_temp_c"]),
+                "vib": float(r["vibration_rms_mm_s"]),
+                "warn": float(r["warning_count"]),
+                "src": f"{Path(path).name}:{i}",
+            }
+        )
     return rows
 
 
@@ -148,8 +172,12 @@ def cut_events(events: list[Event], as_of: int) -> list[Event]:
 def active_failure_id(events: list[Event], machine: str, as_of: int) -> str | None:
     """Возвращает номер события A09 для отказа, активного на момент прогноза."""
     for event in events:
-        if (event.type == "FAILURE" and event.machine_id == machine and event.start <= as_of
-                and (event.end is None or as_of < event.end)):
+        if (
+            event.type == "FAILURE"
+            and event.machine_id == machine
+            and event.start <= as_of
+            and (event.end is None or as_of < event.end)
+        ):
             return event.event_id
     return None
 

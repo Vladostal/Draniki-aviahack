@@ -65,8 +65,12 @@ def test_fleet_marks_parts_under_threat(tmp_path):
 def fake_run(path: Path, ops: list[tuple[str, str, str]], readiness: str = "ready") -> Path:
     """SYNTHETIC: папка прогона с маршрутом (ключ, станок, статус) и готовностью."""
     path.mkdir(parents=True)
-    route = {"payload": {"ops": [{"key": k, "seq": k, "name": k, "machine_id": m, "status": s} for k, m, s in ops],
-                         "total_planned_minutes": 10.0}}
+    route = {
+        "payload": {
+            "ops": [{"key": k, "seq": k, "name": k, "machine_id": m, "status": s} for k, m, s in ops],
+            "total_planned_minutes": 10.0,
+        }
+    }
     (path / "03_route.json").write_text(json.dumps(route), encoding="utf-8")
     manifest = {"status": "complete", "readiness": {"status": readiness}}
     (path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")

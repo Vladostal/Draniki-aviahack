@@ -94,7 +94,9 @@ def instrument_check(shop: Shop, info: Instrument, row: dict[str, str], lower, u
     is_ra = row.get("parameter", "").casefold().startswith("ra")
     if info.visual:
         fits = False
-        notes.append(f"{info.resource_id} предназначено для визуального контроля и не измеряет {row.get('parameter', '')}")
+        notes.append(
+            f"{info.resource_id} предназначено для визуального контроля и не измеряет {row.get('parameter', '')}"
+        )
     elif is_ra and not info.roughness:
         fits = False
         notes.append(f"{info.resource_id} не измеряет шероховатость Ra (в A06_01 нет диапазона Ra)")
@@ -116,7 +118,11 @@ def instrument_check(shop: Shop, info: Instrument, row: dict[str, str], lower, u
             notes.append("деталь не входит в рабочий объём")
         else:
             notes.append("деталь в рабочем объёме")
-    if is_ra and info.min_hole is not None and "отверст" in row.get("feature_type", "").casefold() + row.get("locator", "").casefold():
+    if (
+        is_ra
+        and info.min_hole is not None
+        and "отверст" in row.get("feature_type", "").casefold() + row.get("locator", "").casefold()
+    ):
         dia = hole_diameter(shop, row["element_id"])
         if dia is not None and dia < info.min_hole:
             fits = False
@@ -128,7 +134,8 @@ def instrument_check(shop: Shop, info: Instrument, row: dict[str, str], lower, u
             fits = False
             notes.append(f"меньше {fmt(INSTRUMENT_RATIO_MIN)} (допущение)")
     if fits and (
-        not bounds or (info.lo is None and info.volume is None)
+        not bounds
+        or (info.lo is None and info.volume is None)
         or (lower is not None and upper is not None and not info.resolution)
     ):
         notes.append("в справочнике недостаточно характеристик для подтверждения измеримости")
@@ -153,11 +160,16 @@ def build_lines(shop: Shop, inspection_seq: str | None = None) -> tuple[list[Ins
         is_base = "базов" in row.get("feature_type", "").casefold() and not numeric
         if info is None:
             method = "СИ не задано в A02 — см. вопросы"
-            questions.append(Question(
-                qid=f"A4-SI-{rq}", origin_agent="A4", severity="warn",
-                text=f"{rq}: в A02 нет средства измерений (measurement_id) или его нет в A06_01.",
-                what_to_clarify="Какое средство измерений применить", affected_ops=affected,
-            ))
+            questions.append(
+                Question(
+                    qid=f"A4-SI-{rq}",
+                    origin_agent="A4",
+                    severity="warn",
+                    text=f"{rq}: в A02 нет средства измерений (measurement_id) или его нет в A06_01.",
+                    what_to_clarify="Какое средство измерений применить",
+                    affected_ops=affected,
+                )
+            )
             fits, note = None, ""
         else:
             sources.append(shop.ref("A06_01", iid, "description"))
@@ -166,32 +178,63 @@ def build_lines(shop: Shop, inspection_seq: str | None = None) -> tuple[list[Ins
             fits, note = instrument_check(shop, info, row, lower, upper) if numeric else (None, "")
             if numeric and fits is not True:
                 state = "пригодность не подтверждена" if fits is None else "средство может не подходить"
-                questions.append(Question(
-                    qid=f"A4-SI-{rq}", origin_agent="A4", severity="warn",
-                    text=f"{rq}: {iid}: {state} ({note}).",
-                    what_to_clarify="Подтвердить СИ или назначить другое", affected_ops=affected,
-                    default_assumed=f"оставлено {iid} по A02",
-                ))
+                questions.append(
+                    Question(
+                        qid=f"A4-SI-{rq}",
+                        origin_agent="A4",
+                        severity="warn",
+                        text=f"{rq}: {iid}: {state} ({note}).",
+                        what_to_clarify="Подтвердить СИ или назначить другое",
+                        affected_ops=affected,
+                        default_assumed=f"оставлено {iid} по A02",
+                    )
+                )
         if not numeric and not is_base:
-            questions.append(Question(
-                qid=f"A4-VAL-{rq}", origin_agent="A4", severity="warn",
-                text=f"{rq}: нечисловое значение «{row.get('nominal_or_limit')}» в параметре {row.get('parameter')}.",
-                what_to_clarify="Критерий годности", affected_ops=affected,
-            ))
+            questions.append(
+                Question(
+                    qid=f"A4-VAL-{rq}",
+                    origin_agent="A4",
+                    severity="warn",
+                    text=(
+                        f"{rq}: нечисловое значение «{row.get('nominal_or_limit')}» в параметре {row.get('parameter')}."
+                    ),
+                    what_to_clarify="Критерий годности",
+                    affected_ops=affected,
+                )
+            )
         if numeric and lower is None and upper is None:
-            questions.append(Question(
-                qid=f"A4-TOL-{rq}", origin_agent="A4", severity="warn",
-                text=f"{rq}: у числового параметра {row.get('parameter')} нет предела годности в A02.",
-                what_to_clarify="Подтвердить критерий годности или указать, что размер справочный.",
-                affected_ops=affected,
-            ))
-        result = "Подлежит измерению" if numeric else ("Подлежит проверке (база измерений)" if is_base else "Подлежит проверке")
-        lines.append(InspectionLine(
-            line_no=f"{index:02d}", requirement_id=rq, element_id=row["element_id"],
-            element_label=f"{row['element_id']} · {row.get('feature_type', '')}",
-            parameter=row.get("parameter", ""), lower=lower, upper=upper,
-            unit=UNITS_RU.get(row.get("unit", ""), row.get("unit", "")),
-            criterion_text=text, method=method, instrument_id=iid, instrument_ok=fits,
-            instrument_note=note, result=result, sources=sources,
-        ))
+            questions.append(
+                Question(
+                    qid=f"A4-TOL-{rq}",
+                    origin_agent="A4",
+                    severity="warn",
+                    text=f"{rq}: у числового параметра {row.get('parameter')} нет предела годности в A02.",
+                    what_to_clarify="Подтвердить критерий годности или указать, что размер справочный.",
+                    affected_ops=affected,
+                )
+            )
+        result = (
+            "Подлежит измерению"
+            if numeric
+            else ("Подлежит проверке (база измерений)" if is_base else "Подлежит проверке")
+        )
+        lines.append(
+            InspectionLine(
+                line_no=f"{index:02d}",
+                requirement_id=rq,
+                element_id=row["element_id"],
+                element_label=f"{row['element_id']} · {row.get('feature_type', '')}",
+                parameter=row.get("parameter", ""),
+                lower=lower,
+                upper=upper,
+                unit=UNITS_RU.get(row.get("unit", ""), row.get("unit", "")),
+                criterion_text=text,
+                method=method,
+                instrument_id=iid,
+                instrument_ok=fits,
+                instrument_note=note,
+                result=result,
+                sources=sources,
+            )
+        )
     return lines, questions

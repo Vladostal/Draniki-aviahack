@@ -12,7 +12,7 @@ import type { RunSummary } from '../types';
 export const KIT_FILE = 'Комплект_ТД.docx';
 
 /** Форматы комплекта: расширение и подпись в списке. */
-export const KIT_FORMATS = [
+const KIT_FORMATS = [
   ['docx', 'Word (.docx)'], ['pdf', 'PDF'], ['md', 'Markdown (.md)'], ['txt', 'Текст (.txt)'],
   ['csv', 'Таблицы CSV'], ['json', 'JSON'],
 ] as const;
@@ -51,6 +51,7 @@ function saveBlob(blob: Blob, name: string): void {
   URL.revokeObjectURL(href);
 }
 
+/** Сохранённый формат комплекта ТД; нет его или он неизвестен — docx. */
 function savedFormat(): KitFormat {
   try {
     const value = localStorage.getItem(FORMAT_KEY);

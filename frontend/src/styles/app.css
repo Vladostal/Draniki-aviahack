@@ -120,21 +120,6 @@ select.field { padding-right: 4px; }
 .brand-mark { display: grid; place-items: center; width: 26px; height: 26px; margin-right: 9px; border-radius: 4px; background: var(--accent-fill); color: var(--on-accent); }
 .brand-mark .ico { width: 17px; height: 17px; }
 
-/* Комплект: одно поле — подпись, выбранный комплект, стрелка */
-.kit-box {
-  position: relative; display: inline-flex; align-items: center; height: var(--ctl); min-width: 0; border-radius: 4px;
-  background: var(--top-2); box-shadow: inset 0 0 0 1px var(--top-line);
-}
-.kit-box:hover { box-shadow: inset 0 0 0 1px var(--top-dim); }
-.kit-box:focus-within { box-shadow: inset 0 0 0 1px var(--accent-fill); }
-.kit-box label { padding-left: 10px; color: var(--top-dim); white-space: nowrap; pointer-events: none; }
-.kit-box select {
-  appearance: none; height: var(--ctl); width: 250px; min-width: 0; padding: 0 30px 0 8px; border: 0; background: none;
-  color: var(--top-text); font-weight: 500; outline: none; cursor: pointer; text-overflow: ellipsis; color-scheme: dark;
-}
-.kit-box select:disabled { color: var(--top-dim); cursor: default; }
-.kit-box > .ico { position: absolute; right: 9px; width: 14px; height: 14px; color: var(--top-dim); pointer-events: none; }
-
 /* Кнопки шапки: плоские, фон появляется под курсором */
 .tbtn, .menu-box > .btn {
   display: inline-flex; align-items: center; gap: 7px; height: var(--ctl); padding: 0 10px; border: 0; border-radius: 4px;
@@ -183,13 +168,8 @@ select.field { padding-right: 4px; }
 body[data-resizing] { user-select: none; }
 body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 
-/* Панель: шапка с названием и содержимое с собственной прокруткой */
+/* Панель: содержимое с собственной прокруткой */
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.pane-head {
-  display: flex; align-items: center; gap: 6px; flex: none; min-height: 30px; padding: 0 4px 0 10px;
-  background: var(--panel-2); border-bottom: 1px solid var(--line); font-weight: 500; font-size: var(--fs-s); color: var(--text-2);
-}
-.pane-head .grow { flex: 1 1 auto; }
 .pane-body { flex: 1 1 auto; min-height: 0; overflow: auto; position: relative; }
 
 /* Вкладки панели */
@@ -262,11 +242,6 @@ body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 .grid tbody tr.rel td { background: var(--rel); }
 .grid tbody tr[aria-selected="true"] td { background: var(--sel); }
 .grid tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--accent-fill); }
-.grid tr.grp td {
-  background: var(--panel-2); font-weight: 500; color: var(--text); border-bottom: 1px solid var(--line);
-  position: sticky; top: var(--row); z-index: 1;
-}
-.grid tr.grp td .dim { font-weight: 400; margin-left: 10px; }
 .grid tr.blocked td { color: var(--bad); }
 .grid td .dot { vertical-align: 0; margin-right: 6px; }
 /* Доля от наибольшего значения столбца: тонкая полоса под числом */
@@ -421,14 +396,12 @@ body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 .mode-top { display: flex; align-items: baseline; gap: 8px; }
 .mode-top .name { color: var(--text-2); min-width: 22px; }
 .mode-top .val { font: 500 15px var(--mono); }
-.mode-top .grow { flex: 1 1 auto; }
 .range { position: relative; height: 16px; margin: 6px 0 2px; }
 .range .track { position: absolute; left: 0; right: 0; top: 6px; height: 4px; background: var(--line-soft); border-radius: 2px; }
 .range .band { position: absolute; top: 6px; height: 4px; background: var(--accent-fill); opacity: 0.35; border-radius: 2px; }
 .range .mark { position: absolute; top: 1px; width: 3px; height: 14px; margin-left: -1.5px; background: var(--accent-fill); border-radius: 1px; }
 .range .limit { position: absolute; top: 2px; width: 2px; height: 12px; margin-left: -1px; background: var(--bad); }
 .range-legend { display: flex; justify-content: space-between; font: 11.5px var(--mono); color: var(--text-3); }
-.mode .why { margin-top: 5px; color: var(--text-2); font-size: var(--fs-s); line-height: 1.35; overflow-wrap: anywhere; }
 
 /* ---------- 3D-вид ---------- */
 .view { position: relative; flex: 1 1 auto; min-height: 0; background: var(--view-bg); overflow: hidden; }
@@ -556,28 +529,6 @@ body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 .foot { min-width: 0; }
 .banner > .btn { flex: none; color: inherit; }
 
-/* ---------- Сценарии проверки (левая панель) ---------- */
-.scn h3 {
-  display: flex; align-items: center; gap: 7px; margin: 0; padding: 7px 10px; font-size: var(--fs-s); font-weight: 600; color: var(--text-2); background: var(--panel-2);
-  border-bottom: 1px solid var(--line-soft); border-top: 1px solid var(--line-soft); position: sticky; top: 0; z-index: 1;
-}
-.scn section:first-child h3 { border-top: 0; }
-.scn-row {
-  display: flex; gap: 8px; width: 100%; padding: 6px 10px 7px; border: 0; border-bottom: 1px solid var(--line-soft);
-  background: none; text-align: left; color: var(--text); font-size: var(--fs); line-height: 1.35;
-}
-.scn-row:hover { background: var(--hover); }
-.scn-row[aria-current="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent-fill); }
-.scn-n { flex: none; width: 18px; color: var(--text-3); text-align: right; }
-.scn h3 { color: var(--text); }
-.scn h3 .ico { width: 15px; height: 15px; color: var(--accent); }
-.scn-row > .ico { margin: 2px 0 0 auto; width: 15px; height: 15px; }
-.scn-text { flex: 1 1 auto; }
-.scn-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.scn-text b { font-weight: 500; }
-.scn-fact { color: var(--text-2); overflow-wrap: anywhere; }
-.scn-fact.none { color: var(--warn); }
-
 /* ---------- Меню «Вид» (верхняя панель) ---------- */
 .menu-box { position: relative; }
 .menu {
@@ -591,7 +542,6 @@ body[data-resizing] iframe, body[data-resizing] canvas { pointer-events: none; }
 .menu .stepper .ibtn { font-size: 16px; line-height: 1; }
 .menu .seg button { display: inline-flex; align-items: center; gap: 6px; }
 .menu .seg button[aria-pressed="true"] { background: var(--sel); color: var(--text); font-weight: 500; }
-
 
 /* Место окна, которое показал помощник: рамка мигает и гаснет (uiPlaces.showPlace) */
 [data-spot] { outline: 2px solid var(--accent); outline-offset: -2px; animation: ui-spot 0.65s ease-in-out 4; }

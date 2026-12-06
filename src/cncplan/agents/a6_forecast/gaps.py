@@ -1,5 +1,8 @@
 """Качество входа: дубли, разрывы каденции, сброс счётчика наработки, слияние новых показаний."""
+
 from __future__ import annotations
+
+from itertools import pairwise
 
 from .load import HOUR, fmt_ts
 
@@ -33,14 +36,27 @@ def scan_quality(rows: list[dict]) -> dict:
         by.setdefault(r["machine_id"], []).append(r)
     for m, rs in sorted(by.items()):
         rs.sort(key=lambda r: r["ts"])
-        for a, b in zip(rs, rs[1:]):
+        for a, b in pairwise(rs):
             if b["ts"] - a["ts"] != CADENCE_S:
-                gaps.append({"machine_id": m, "from": fmt_ts(a["ts"]), "to": fmt_ts(b["ts"]),
-                             "step_h": (b["ts"] - a["ts"]) / HOUR})
+                gaps.append(
+                    {
+                        "machine_id": m,
+                        "from": fmt_ts(a["ts"]),
+                        "to": fmt_ts(b["ts"]),
+                        "step_h": (b["ts"] - a["ts"]) / HOUR,
+                    }
+                )
             if b["hours"] < a["hours"]:
-                resets.append({"machine_id": m, "kind": "разрыв ряда наработки",
-                               "from": fmt_ts(a["ts"]), "at": fmt_ts(b["ts"]), "hours_before": a["hours"],
-                               "hours_after": b["hours"],
-                               "handling": "приращение наработки на стыке = пропуск (NaN), "
-                                           "заполняется медианой train; остальные признаки без изменений"})
+                resets.append(
+                    {
+                        "machine_id": m,
+                        "kind": "разрыв ряда наработки",
+                        "from": fmt_ts(a["ts"]),
+                        "at": fmt_ts(b["ts"]),
+                        "hours_before": a["hours"],
+                        "hours_after": b["hours"],
+                        "handling": "приращение наработки на стыке = пропуск (NaN), "
+                        "заполняется медианой train; остальные признаки без изменений",
+                    }
+                )
     return {"time_gaps": gaps, "operating_hours_resets": resets}

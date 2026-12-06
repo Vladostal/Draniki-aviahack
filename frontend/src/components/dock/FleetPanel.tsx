@@ -12,7 +12,7 @@ import { Mark } from '../kit';
 import './FleetPanel.css';
 
 /** Как часто спрашивать сервер о ходе пересчёта, мс. */
-export const FLEET_POLL_MS = 1000;
+const FLEET_POLL_MS = 1000;
 
 const VERDICT: Record<FleetVerdict, { text: string; tone: 'ok' | 'warn' | 'bad' | 'off' }> = {
   threat: { text: 'под угрозой', tone: 'bad' },
@@ -24,6 +24,7 @@ const VERDICT: Record<FleetVerdict, { text: string; tone: 'ok' | 'warn' | 'bad' 
 
 /** Детали под угрозой первыми, затем перенесённые, остальные — в порядке списка. */
 const ORDER: Record<string, number> = { threat: 0, error: 1, moved: 2, unaffected: 3, no_machine: 4 };
+/** Детали в порядке ORDER; при равном итоге — как прислал сервер. */
 export const sortItems = (items: readonly FleetItem[]): FleetItem[] => [...items].sort(
   (a, b) => (ORDER[a.verdict ?? ''] ?? 5) - (ORDER[b.verdict ?? ''] ?? 5),
 );
@@ -36,8 +37,9 @@ export function details(item: FleetItem): string {
 }
 
 /** Сколько неудачных опросов подряд терпим, прежде чем показать ошибку (сервер занят пересчётом). */
-export const FLEET_MISSES = 5;
+const FLEET_MISSES = 5;
 
+/** Раздел «Отказ станка»: выбор станка, запуск пересчёта всех деталей и его итог. */
 export function FleetPanel({ api, machines, initial, onOpenRun, onProgress }: {
   api: Api; machines: string[]; initial: string; onOpenRun: (id: string) => void;
   /** Посчитана ещё одна деталь или пересчёт закончился: окно обновляет историю прогонов и список деталей. */

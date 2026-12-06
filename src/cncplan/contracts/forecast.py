@@ -44,7 +44,9 @@ class MachineForecast(BaseModel):
     horizon_h: Literal[24] = 24
     horizon_end: AwareDatetime | None = None
     risk: float | None = Field(
-        default=None, ge=0, le=1,
+        default=None,
+        ge=0,
+        le=1,
         description="P(новый FAILURE в (as_of, as_of+24ч]); None при status != ok",
     )
     level: RiskLevel | None = None
@@ -57,11 +59,7 @@ class MachineForecast(BaseModel):
     @property
     def failed(self) -> bool:
         """Отказ активен на момент прогноза: станок нельзя назначать."""
-        return (
-            self.in_failure_at_as_of
-            or self.status == "in_failure"
-            or "in_failure_at_as_of" in self.data_flags
-        )
+        return self.in_failure_at_as_of or self.status == "in_failure" or "in_failure_at_as_of" in self.data_flags
 
 
 class ModelInfo(BaseModel):
@@ -87,15 +85,18 @@ class ForecastReport(BaseModel):
     agent: str = "A6_forecast"
     schema_version: str = SCHEMA_VERSION
     data_type: str | None = Field(
-        default=None, description="пометка происхождения данных A08/A09, например SYNTHETIC",
+        default=None,
+        description="пометка происхождения данных A08/A09, например SYNTHETIC",
     )
     as_of: AwareDatetime | None = None
     split: AwareDatetime | None = None
     model: ModelInfo | None = Field(
-        default=None, description="валидационная модель: обучена только до split, по ней все метрики",
+        default=None,
+        description="валидационная модель: обучена только до split, по ней все метрики",
     )
     inference_model: ModelInfo | None = Field(
-        default=None, description="итоговый refit на всех размеченных точках, по нему прогноз",
+        default=None,
+        description="итоговый refit на всех размеченных точках, по нему прогноз",
     )
     metrics: dict[str, Any] = Field(
         default_factory=dict,

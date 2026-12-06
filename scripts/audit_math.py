@@ -30,19 +30,23 @@ PAIR = {"OP50", "OP60"}
 
 
 def read(path: Path) -> dict:
+    """Читает JSON-файл прогона."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def payload(run: Path, agent: str) -> dict:
+    """Возвращает полезную нагрузку сохранённого ответа агента."""
     return read(run / FILES[agent])["payload"]
 
 
 def snapshot(run: Path, manifest: dict, key: str) -> Path:
+    """Путь к снимку входного справочника, с которым работал прогон."""
     return participant_path(run / manifest["input_snapshots"][key])
 
 
 def score_route(machine_ids: tuple[str | None, ...], choices: list[dict]) -> tuple:
-    assigned = [item[machine] for machine, item in zip(machine_ids, choices) if machine is not None]
+    """Ключ сравнения маршрутов: высокие риски, сумма уровней, переустановки, сумма риска, станки."""
+    assigned = [item[machine] for machine, item in zip(machine_ids, choices, strict=True) if machine is not None]
     sequence = [item["machine"] for item in assigned]
     return (
         sum(item["level"] == "high" for item in assigned),
@@ -56,8 +60,9 @@ def score_route(machine_ids: tuple[str | None, ...], choices: list[dict]) -> tup
 def exhaustive_route(route: dict, max_variants: int, forecast: dict) -> dict:
     """Сравнивает записанный выбор A3 с полным перебором той же области допустимости."""
     ops = [op for op in route["ops"] if op["op_code"] not in (None, "OP15")]
-    choices = [{item["machine"]: item for item in op["candidates"]
-                if item["verdict"] in {"feasible", "chosen"}} for op in ops]
+    choices = [
+        {item["machine"]: item for item in op["candidates"] if item["verdict"] in {"feasible", "chosen"}} for op in ops
+    ]
     options = [tuple(item) or (None,) for item in choices]
     pair = [i for i, op in enumerate(ops) if op["op_code"] in PAIR]
     if len(pair) == 2:
@@ -68,8 +73,9 @@ def exhaustive_route(route: dict, max_variants: int, forecast: dict) -> dict:
     if combinations > max_variants:
         raise ValueError(f"Для полного перебора нужно {combinations} вариантов, предел {max_variants}")
     # Сравниваем выбор решателя в снимке итерации до финальной блокировки по лимиту.
-    recorded = tuple(next((machine for machine, item in row.items() if item["verdict"] == "chosen"), None)
-                     for row in choices)
+    recorded = tuple(
+        next((machine for machine, item in row.items() if item["verdict"] == "chosen"), None) for row in choices
+    )
     actual = score_route(recorded, choices)
     scored = []
     for candidate in product(*options):
@@ -77,9 +83,10 @@ def exhaustive_route(route: dict, max_variants: int, forecast: dict) -> dict:
             continue
         scored.append(score_route(candidate, choices))
     best = min(scored)
-    eligible = all(machine in row for machine, row in zip(recorded, options))
+    eligible = all(machine in row for machine, row in zip(recorded, options, strict=True))
     return {
-        "iteration": route["iteration"], "candidates_checked": len(scored),
+        "iteration": route["iteration"],
+        "candidates_checked": len(scored),
         "chosen_key": [*actual[:3], str(actual[3]), list(actual[4])],
         "optimal_key": [*best[:3], str(best[3]), list(best[4])],
         "exact": eligible and actual == best,
@@ -100,34 +107,48 @@ def local_risk_switches(ops: list[dict], best: tuple, scored: list[tuple], forec
             continue
         p = Decimal(str(probability))
         limit = Decimal(str(upper))
-        rivals = [(p + (score[3] - best[3]) / (count - score[4].count(machine)), score[4])
-                  for score in same_priority if score[4].count(machine) < count]
+        rivals = [
+            (p + (score[3] - best[3]) / (count - score[4].count(machine)), score[4])
+            for score in same_priority
+            if score[4].count(machine) < count
+        ]
         if not rivals or min(rivals)[0] >= limit:
             continue
         threshold = min(rivals)[0]
         below = (p + threshold) / 2
         above = threshold + min((limit - threshold) / 2, max(threshold, Decimal("1e-12")) / 1000)
-        # Проверяем смену при росте риска полным перебором без перехода на новый уровень.
-        def rank_at(risk: Decimal) -> tuple:
-            return min(same_priority, key=lambda score: (score[3] + score[4].count(machine) * (risk - p), score[4]))
 
-        winner = rank_at(above)
-        switches.append({
-            "machine": machine, "risk": float(p), "threshold": float(threshold),
-            "factor": float(threshold / p) if p else None,
-            "checked_risks": [float(below), float(above)],
-            "exact": rank_at(below) == best and winner != best,
-            "changed_operations_above": [op["key"] for op, before, after in zip(ops, best[4], winner[4]) if before != after],
-        })
+        # Проверяем смену при росте риска полным перебором без перехода на новый уровень.
+        winner = best_at_risk(same_priority, machine, p, above)
+        switches.append(
+            {
+                "machine": machine,
+                "risk": float(p),
+                "threshold": float(threshold),
+                "factor": float(threshold / p) if p else None,
+                "checked_risks": [float(below), float(above)],
+                "exact": best_at_risk(same_priority, machine, p, below) == best and winner != best,
+                "changed_operations_above": [
+                    op["key"] for op, before, after in zip(ops, best[4], winner[4], strict=True) if before != after
+                ],
+            }
+        )
     return switches
 
 
+def best_at_risk(scored: list[tuple], machine: str, base: Decimal, risk: Decimal) -> tuple:
+    """Лучший маршрут, если риск станка вырастет с base до risk при прочих равных."""
+    return min(scored, key=lambda score: (score[3] + score[4].count(machine) * (risk - base), score[4]))
+
+
 def cutting_audit(run: Path, manifest: dict, process: dict) -> dict:
+    """Сверяет режимы резания A4 с политикой выбора внутри интервала A06_02 и паспорта станка."""
     machines = {row["machine_id"]: row for row in load.read_u06(snapshot(run, manifest, "A05_01"))}
     modes = {row["cutting_resource_id"]: row for row in load.read_u06(snapshot(run, manifest, "A06_02"))}
     tools = {row["resource_id"]: row for row in load.read_u06(snapshot(run, manifest, "A06_01"))}
-    actions = {row["transition_id"]: row["action"].casefold()
-               for row in load.read_u06(snapshot(run, manifest, "A05_03"))}
+    actions = {
+        row["transition_id"]: row["action"].casefold() for row in load.read_u06(snapshot(run, manifest, "A05_03"))
+    }
     checks = []
     speeds = []
     for card in process["op_cards"]:
@@ -152,8 +173,13 @@ def cutting_audit(run: Path, manifest: dict, process: dict) -> dict:
                 checks.append(lower <= value <= upper and math.isclose(value, expected, abs_tol=1e-9))
             diameter = tools.get(transition["tool_id"], {}).get("diameter_mm")
             if diameter:
-                speeds.append({"seq": card["seq"], "transition": transition["tid"],
-                               "vc_m_min": round(math.pi * float(diameter) * mode["n"]["value"] / 1000, 6)})
+                speeds.append(
+                    {
+                        "seq": card["seq"],
+                        "transition": transition["tid"],
+                        "vc_m_min": round(math.pi * float(diameter) * mode["n"]["value"] / 1000, 6),
+                    }
+                )
     return {"policy_and_interval": fraction(sum(checks), len(checks)), "surface_speeds": speeds}
 
 
@@ -176,8 +202,13 @@ def calibration(y: np.ndarray, p: np.ndarray) -> dict:
     brier = float(np.mean((p - y) ** 2))
     grouped_score = float(np.mean((grouped - y) ** 2))
     return {
-        "brier_raw": brier, "brier_grouped": grouped_score, "grouping_delta": brier - grouped_score,
-        "reliability": rel, "resolution": res, "uncertainty": uncertainty, "bins": bins,
+        "brier_raw": brier,
+        "brier_grouped": grouped_score,
+        "grouping_delta": brier - grouped_score,
+        "reliability": rel,
+        "resolution": res,
+        "uncertainty": uncertainty,
+        "bins": bins,
         "identity_error": grouped_score - (rel - res + uncertainty),
     }
 
@@ -221,8 +252,13 @@ def bootstrap_risks(points: list, report: dict, series: dict, as_of: int, n: int
         fitted = model.make_pipe(report["inference_model"]["C"]).fit(x[sample], y[sample])
         predictions.append(fitted.predict_proba(x_target)[:, 1])
     intervals = np.quantile(predictions, [0.05, 0.95], axis=0).T.tolist() if predictions else [None] * len(machines)
-    return {"samples": len(predictions), "requested": n, "blocks": len(days), "confidence": 0.90,
-            "by_machine": dict(zip(machines, intervals))}
+    return {
+        "samples": len(predictions),
+        "requested": n,
+        "blocks": len(days),
+        "confidence": 0.90,
+        "by_machine": dict(zip(machines, intervals, strict=True)),
+    }
 
 
 def forecast_audit(run: Path, manifest: dict, report: dict) -> dict:
@@ -256,14 +292,26 @@ def forecast_audit(run: Path, manifest: dict, report: dict) -> dict:
     ap = float(average_precision_score(y, p)) if 0 < y.sum() < len(y) else None
     alerts = evaluate.event_metrics(val, p >= report["levels"]["validation_model"]["high"], events)
     return {
-        "model_audited": True, "cv_folds": len(folds), "cv_grid": cv,
-        "reported_C": c, "best_C_by_policy": best["C"], "AP": ap, "calibration": cal,
-        "stationarity": stationarity(fitted, train, c), "risk_bootstrap": bootstrap_risks(points, report, series, as_of),
-        "events": alerts, "baseline_metrics": report["baselines"],
-        "points": {"train": len(train), "validation": len(val), "positive_validation": int(y.sum()),
-                   "train_window_overlap": sum(point.t + H >= split for point in train),
-                   "validation_outside_window": sum(not split <= point.t <= as_of - H for point in val)},
-        "exact": c == best["C"] and all(point.t + H < split for point in train)
+        "model_audited": True,
+        "cv_folds": len(folds),
+        "cv_grid": cv,
+        "reported_C": c,
+        "best_C_by_policy": best["C"],
+        "AP": ap,
+        "calibration": cal,
+        "stationarity": stationarity(fitted, train, c),
+        "risk_bootstrap": bootstrap_risks(points, report, series, as_of),
+        "events": alerts,
+        "baseline_metrics": report["baselines"],
+        "points": {
+            "train": len(train),
+            "validation": len(val),
+            "positive_validation": int(y.sum()),
+            "train_window_overlap": sum(point.t + H >= split for point in train),
+            "validation_outside_window": sum(not split <= point.t <= as_of - H for point in val),
+        },
+        "exact": c == best["C"]
+        and all(point.t + H < split for point in train)
         and all(split <= point.t <= as_of - H for point in val)
         and math.isclose(cal["brier_raw"], source["brier"], abs_tol=1e-10)
         and (source["pr_auc"] is None if ap is None else math.isclose(ap, source["pr_auc"], abs_tol=1e-10))
@@ -293,6 +341,7 @@ def repeated_values(data: dict) -> dict:
 
 
 def main() -> int:
+    """Проверяет прогоны из metrics.json и пишет отчёт аудита; код 1, если найдено расхождение."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("metrics", type=Path, help="metrics.json из scripts/benchmark.py")
     parser.add_argument("--out", type=Path, required=True)
@@ -315,32 +364,50 @@ def main() -> int:
         geometry = data["A2"]
         blank = read(run / "00_kit.json")["order"]["blank"]
         blank_volume = math.prod(blank[axis] for axis in "xyz")
-        iterations = [exhaustive_route(read(path)["payload"], args.max_variants, forecast)
-                      for path in sorted(run.glob("03_route.iter*.json"))]
-        results.append({
-            "run": run.name, "part": row["part_id"], "phase": row["phase"], "code_sha256": manifest["code_sha256"],
-            "removed_volume_mm3": blank_volume - geometry["volume_mm3"],
-            "A3_exhaustive": iterations,
-            "A4_cutting": cutting_audit(run, manifest, data["A4"]),
-        })
+        iterations = [
+            exhaustive_route(read(path)["payload"], args.max_variants, forecast)
+            for path in sorted(run.glob("03_route.iter*.json"))
+        ]
+        results.append(
+            {
+                "run": run.name,
+                "part": row["part_id"],
+                "phase": row["phase"],
+                "code_sha256": manifest["code_sha256"],
+                "removed_volume_mm3": blank_volume - geometry["volume_mm3"],
+                "A3_exhaustive": iterations,
+                "A4_cutting": cutting_audit(run, manifest, data["A4"]),
+            }
+        )
         key = (row["part_id"], row["phase"], row["input_signature"], manifest["code_sha256"])
         groups[key].append((repeated_values(data), data["A5"]["files"]))
 
     repeats = []
     for (part, phase, _, _), group in groups.items():
         if len(group) > 1:
-            samples, files = zip(*group)
-            repeats.append({"part": part, "phase": phase, "n": len(samples),
-                            "same_decisions": {agent: all(s[agent] == samples[0][agent] for s in samples[1:])
-                                               for agent in FILES},
-                            "same_document_bytes": all(s == files[0] for s in files[1:])})
+            samples, files = zip(*group, strict=True)
+            repeats.append(
+                {
+                    "part": part,
+                    "phase": phase,
+                    "n": len(samples),
+                    "same_decisions": {
+                        agent: all(s[agent] == samples[0][agent] for s in samples[1:]) for agent in FILES
+                    },
+                    "same_document_bytes": all(s == files[0] for s in files[1:]),
+                }
+            )
     report = {"runs": results, "repeated_payloads": repeats, "forecasts": list(forecasts.values())}
     out = participant_path(args.out)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     ok = all(row["validated"] for row in rows) and all(
-        row["A3_exhaustive"] and all(item["exact"] and all(switch["exact"] for switch in item["local_risk_switches"])
-                                    for item in row["A3_exhaustive"])
-        and row["A4_cutting"]["policy_and_interval"]["rate"] in {None, 1.0} for row in results
+        row["A3_exhaustive"]
+        and all(
+            item["exact"] and all(switch["exact"] for switch in item["local_risk_switches"])
+            for item in row["A3_exhaustive"]
+        )
+        and row["A4_cutting"]["policy_and_interval"]["rate"] in {None, 1.0}
+        for row in results
     )
     ok &= all(item["exact"] for item in forecasts.values() if item["model_audited"])
     ok &= all(all(item["same_decisions"].values()) for item in repeats)

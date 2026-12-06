@@ -8,7 +8,8 @@
 
 import type { Axis, ModelFeature, ModelStep, PartModel, Vec3 } from './types';
 
-export const AXES: readonly Axis[] = ['x', 'y', 'z'];
+/** Оси модели по порядку координат. */
+const AXES: readonly Axis[] = ['x', 'y', 'z'];
 const AXIS_INDEX: Record<Axis, number> = { x: 0, y: 1, z: 2 };
 
 /** Вид шага: что показывает анимация (см. web/model3d.py step_kind). */

@@ -12,12 +12,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import test_web as tw
 
 from cncplan.vibro import analysis as va
 from cncplan.vibro.disco_dat import read_disco, read_header
 from cncplan.web.server import WebServer
-
-import test_web as tw
 
 HEADER_LEN = 0x3B7B
 REAL = Path(__file__).resolve().parents[1] / "data" / "vibro"
@@ -52,23 +51,31 @@ def test_reader_and_header(tmp_path):
     record = read_disco(path)
     assert record.fs == pytest.approx(20_000) and set(record.channels) == {"A", "B"}
     assert np.allclose(record.channels["A"], volts)
-    assert read_header(path) == {"period_code": 0x32, "fs": pytest.approx(20_000), "samples": 20_000, "channels": ["A", "B"]}
+    assert read_header(path) == {
+        "period_code": 0x32,
+        "fs": pytest.approx(20_000),
+        "samples": 20_000,
+        "channels": ["A", "B"],
+    }
     for code, period in ((0x2E, 90e-6), (0x34, 30e-6), (0x35, 20e-6)):
         header = read_header(write_dat(tmp_path / f"{code}.dat", {"A": volts[:100]}, code))
         assert header["fs"] == pytest.approx(1 / period)
 
 
 def test_velocity_of_sine_is_exact():
-    """Синус ускорения A на частоте f: виброскорость A/(2πf), СКЗ = пик/√2, пик-фактор √2; смещение датчика не мешает."""
+    """Синус ускорения A на частоте f: виброскорость A/(2πf), СКЗ = пик/√2, пик-фактор √2.
+
+    Смещение датчика не мешает.
+    """
     fs, freq, amp = 20_000, 100.0, 10.0
     volts = sine_volts(fs, 4.0, freq, amp, bias=11.9)
     vel = va.velocity(va.acceleration(volts), fs)
-    inner = vel[int(0.2 * fs): -int(0.2 * fs)]
+    inner = vel[int(0.2 * fs) : -int(0.2 * fs)]
     expected_peak = amp / (2 * np.pi * freq) * 1000
     assert np.abs(inner).max() == pytest.approx(expected_peak, rel=0.01)
-    assert np.sqrt(np.mean(inner ** 2)) == pytest.approx(expected_peak / np.sqrt(2), rel=0.01)
+    assert np.sqrt(np.mean(inner**2)) == pytest.approx(expected_peak / np.sqrt(2), rel=0.01)
     # Вне полосы 10 Гц…5 кГц: 5 Гц не попадает в скорость
-    slow = va.velocity(va.acceleration(sine_volts(fs, 4.0, 5.0, amp)), fs)[int(0.2 * fs): -int(0.2 * fs)]
+    slow = va.velocity(va.acceleration(sine_volts(fs, 4.0, 5.0, amp)), fs)[int(0.2 * fs) : -int(0.2 * fs)]
     assert np.abs(slow).max() < 0.05 * amp / (2 * np.pi * 5) * 1000
 
 
@@ -82,7 +89,7 @@ def test_windows_rms_peak_crest():
     assert len(series["t"]) == 26 and series["t"][0] == pytest.approx(0.25)
     crest = np.array(series["crest"])
     centers = np.array(series["t"])
-    hit = (centers - 0.25 <= 1.5) & (1.5 < centers + 0.25)  # окна, в которые попал удар
+    hit = (centers - 0.25 <= 1.5) & (centers + 0.25 > 1.5)  # окна, в которые попал удар
     assert crest[hit].min() > 5 and crest[~hit].max() == pytest.approx(np.sqrt(2), rel=0.01)
     assert series["rms"][0] == pytest.approx(1 / np.sqrt(2), rel=0.01)
 
@@ -108,8 +115,15 @@ def test_unreliable_channels():
 def test_mode_from_name_and_slide():
     """Режим — из имени файла или из таблицы слайда 5 для архива; частота вращения и зубцовая."""
     mode = va.mode_from_name("Фреза_40мм_4_зуба_обороты_800_об_мин_подача_1800_мм_мин01")
-    assert mode | {} == {"rpm": 800, "teeth": 4, "diameter_mm": 40, "feed_mm_min": 1800, "source": "имя файла",
-                         "rotation_hz": 13.33, "tooth_hz": 53.33}
+    assert mode | {} == {
+        "rpm": 800,
+        "teeth": 4,
+        "diameter_mm": 40,
+        "feed_mm_min": 1800,
+        "source": "имя файла",
+        "rotation_hz": 13.33,
+        "tooth_hz": 53.33,
+    }
     maho = va.mode_from_name("MAHO-500-(09-2) новые пластины")
     assert maho["teeth"] == 2 and maho["tooth_hz"] == 53.33 and maho["source"] == "слайд 5 задания"
     assert va.mode_from_name("03") == {}
@@ -118,14 +132,18 @@ def test_mode_from_name_and_slide():
 def test_analyze_and_cache(tmp_path):
     """Полный расчёт: итоги по каналу, сигналы по окнам, метод с источниками; второй раз — из кэша."""
     fs = 20_000
-    path = write_dat(tmp_path / "Фреза_20мм_4_зуба_обороты_1300_об_мин.dat",
-                     {"A": sine_volts(fs, 3.0, 86.67, 8.0) + 0.0001 * np.random.default_rng(2).normal(size=3 * fs)})
+    path = write_dat(
+        tmp_path / "Фреза_20мм_4_зуба_обороты_1300_об_мин.dat",
+        {"A": sine_volts(fs, 3.0, 86.67, 8.0) + 0.0001 * np.random.default_rng(2).normal(size=3 * fs)},
+    )
     result = va.analyze_cached(path, tmp_path / "cache")
     channel = result["channels"][0]
     expected_rms = 8.0 / (2 * np.pi * 86.67) * 1000 / np.sqrt(2)
     assert channel["vel_rms_mm_s"] == pytest.approx(expected_rms, rel=0.02) and channel["zone"] == "D"
     assert channel["crest"] == pytest.approx(np.sqrt(2), rel=0.03) and channel["reliable"]
-    assert result["method"]["band_hz"] == [10.0, 5000.0] and "ГОСТ Р 72040.1-2025" in result["method"]["sources"]["band"]
+    assert (
+        result["method"]["band_hz"] == [10.0, 5000.0] and "ГОСТ Р 72040.1-2025" in result["method"]["sources"]["band"]
+    )
     assert len(channel["series"]["t"]) == len(channel["series"]["rms"]) > 10 and result["mode"]["tooth_hz"] == 86.67
     assert len(list((tmp_path / "cache").glob("*.json"))) == 1
     assert va.analyze_cached(path, tmp_path / "cache") == result
@@ -169,7 +187,10 @@ def test_real_records_have_known_sampling():
 
 
 def test_vibro_upload(tmp_path):
-    """POST /api/vibro: запись сохраняется в data/vibro/загружено и сразу есть в списке; не DiSco и неизвестный шаг — 400."""
+    """POST /api/vibro: запись сохраняется в data/vibro/загружено и сразу есть в списке.
+
+    Файл не DiSco и неизвестный шаг дискретизации — 400.
+    """
     import base64
 
     vibro = tmp_path / "vibro"
@@ -177,7 +198,11 @@ def test_vibro_upload(tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     good = write_dat(tmp_path / "src.dat", {"A": sine_volts(20_000, 1.0, 80, 4.0)}).read_bytes()
     unknown = write_dat(tmp_path / "unk.dat", {"A": sine_volts(20_000, 1.0, 80, 4.0)}, code=0x20).read_bytes()
-    post = lambda name, data: tw.request(server, "POST", "/api/vibro", {"name": name, "content": base64.b64encode(data).decode()})  # noqa: E731
+
+    def post(name: str, data: bytes) -> tuple:
+        """Загружает запись через API."""
+        return tw.request(server, "POST", "/api/vibro", {"name": name, "content": base64.b64encode(data).decode()})
+
     try:
         status, _, body = post("Фреза_Ø10_обороты_2000.dat", good)
         record = json.loads(body)
@@ -193,7 +218,9 @@ def test_vibro_upload(tmp_path):
         status, _, body = post("y.dat", unknown)
         assert status == 400 and "неизвестен шаг" in json.loads(body)["error"]
         assert sorted(p.name for p in (vibro / "загружено").iterdir()) == [
-            "Фреза_Ø10_обороты_2000 (2).dat", "Фреза_Ø10_обороты_2000.dat"]
+            "Фреза_Ø10_обороты_2000 (2).dat",
+            "Фреза_Ø10_обороты_2000.dat",
+        ]
     finally:
         server.shutdown()
         server.server_close()

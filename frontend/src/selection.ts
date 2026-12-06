@@ -29,6 +29,7 @@ export interface Focus {
   tools: ReadonlySet<string>;
 }
 
+/** Выбор по умолчанию — деталь целиком. */
 export const PART: Sel = { t: 'part' };
 
 /** Ключ объекта строкой: для сравнения и адреса. */
@@ -42,6 +43,7 @@ export function selKey(sel: Sel): string {
   }
 }
 
+/** Один и тот же объект окна. */
 export const sameSel = (a: Sel, b: Sel): boolean => selKey(a) === selKey(b);
 
 /** Объект есть в данных прогона: после смены прогона выбор исчезнувшего объекта сбрасывается на деталь. */

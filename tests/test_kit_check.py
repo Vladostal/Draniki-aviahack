@@ -11,11 +11,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
-
-from cncplan.orchestrator.kit_check import check_cached, check_kit
-
 import test_web as tw
 import test_web_upload as tu
+
+from cncplan.orchestrator.kit_check import check_cached, check_kit
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи"
 KIT = DATA / "Команда_3"
@@ -59,16 +58,26 @@ def test_hole_diameter_mismatch_found(tmp_path):
     assert not result["ok"] and result["errors"] == 1
     item = result["findings"][0]
     assert (item["level"], item["row"], item["column"], item["csv"], item["step"]) == (
-        "error", "RQ-25", "nominal_or_limit", "11", "10",
+        "error",
+        "RQ-25",
+        "nominal_or_limit",
+        "11",
+        "10",
     )
     assert "в CSV 11 мм, в STEP 10 мм" in item["text"]
 
 
 def test_coordinate_and_format_errors(tmp_path):
     """Сдвинутая ось отверстия и запятая вместо точки (U06) — две отдельные ошибки."""
-    folder = kit_copy(tmp_path, edited_requirements({
-        ("RQ-20", "nominal_or_limit"): "88", ("RQ-29", "lower_deviation"): "-0,1",
-    }))
+    folder = kit_copy(
+        tmp_path,
+        edited_requirements(
+            {
+                ("RQ-20", "nominal_or_limit"): "88",
+                ("RQ-29", "lower_deviation"): "-0,1",
+            }
+        ),
+    )
     result = check_kit(folder)
     rows = {(item["row"], item["column"]) for item in result["findings"] if item["level"] == "error"}
     assert rows == {("RQ-20", "nominal_or_limit"), ("RQ-29", "lower_deviation")}

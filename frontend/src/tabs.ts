@@ -4,6 +4,7 @@
 import type { DockTab } from './components/ctx';
 import type { IconName } from './icons';
 
+/** Вкладки дока по порядку: id, подпись и значок. */
 export const DOCK_TABS: readonly { id: DockTab; label: string; icon: IconName }[] = [
   { id: 'route', label: 'Маршрут', icon: 'route' },
   { id: 'reqs', label: 'Требования', icon: 'ruler' },

@@ -24,8 +24,19 @@ from cncplan.web.server import WebServer
 DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи"
 KITS = {"NP-03": DATA / "Команда_3", "NP-01": DATA / "Команда_1"}
 ENGINEERING_KEYS = [
-    "order", "code_sha256", "geometry", "requirements", "ops", "assumptions", "feasibility", "inspection",
-    "rules", "machines", "tooling", "modes", "forecast",
+    "order",
+    "code_sha256",
+    "geometry",
+    "requirements",
+    "ops",
+    "assumptions",
+    "feasibility",
+    "inspection",
+    "rules",
+    "machines",
+    "tooling",
+    "modes",
+    "forecast",
 ]
 SOURCE_KEYS = {"table", "file", "row", "column"}
 
@@ -148,7 +159,9 @@ def test_modes_have_range_sources_and_derived(case):
             assert low <= mode["n"]["value"] <= min(high, mode["range"]["n_limit"])
             for name in ("n", "F"):
                 check_quantity(mode[name])
-                assert {(s["table"], s["row"]) for s in mode[name]["sources"]} >= {("A06_02", mode["cutting_resource_id"])}
+                assert {(s["table"], s["row"]) for s in mode[name]["sources"]} >= {
+                    ("A06_02", mode["cutting_resource_id"])
+                }
                 assert all(source["column"] for source in mode[name]["sources"])
             diameter = float(tools[transition["tool_id"]]["diameter_mm"])
             vc, f_rev = mode["derived"]["vc"], mode["derived"]["f_rev"]
@@ -156,7 +169,10 @@ def test_modes_have_range_sources_and_derived(case):
             assert f_rev["value"] == round(mode["F"]["value"] / mode["n"]["value"], 3) and f_rev["unit"] == "мм/об"
             assert "расчёт" in vc["derivation"] and "расчёт" in f_rev["derivation"]
             assert vc["sources"][0] == {
-                "table": "A06_01", "file": vc["sources"][0]["file"], "row": transition["tool_id"], "column": "diameter_mm",
+                "table": "A06_01",
+                "file": vc["sources"][0]["file"],
+                "row": transition["tool_id"],
+                "column": "diameter_mm",
             }
     assert seen, "в прогоне нет переходов с режимами"
 
@@ -171,7 +187,9 @@ def test_requirements_cover_a02(case):
     assert [item["requirement_id"] for item in data["requirements"]] == [row["requirement_id"] for row in rows]
     for item, row in zip(data["requirements"], rows, strict=True):
         assert item["nominal"] == row["nominal_or_limit"] and item["lower"] == row["lower_deviation"]
-        assert item["parameter"] == row["parameter"] and item["bases"] == [b for b in row["reference_bases"].split("|") if b]
+        assert item["parameter"] == row["parameter"] and item["bases"] == [
+            b for b in row["reference_bases"].split("|") if b
+        ]
         assert item["coverage"] == coverage.get(item["requirement_id"], [])
         assert item["ops"] == [op["seq"] for op in route if item["requirement_id"] in op["requirement_ids"]]
     by_requirement = {rid: link["fid"] for link in links for rid in link["requirement_ids"]}
@@ -201,8 +219,11 @@ def test_feasibility_inspection_rules(case):
     assert [(c["seq"], c["machine_id"], c["chosen"], c["verdict"]) for c in data["feasibility"]] == [
         (c["seq"], c["machine_id"], c["chosen"], c["verdict"]) for c in table
     ]
-    assert all(set(check) == {"check", "ok", "reason_code", "text", "elements", "fids"}
-               for cell in data["feasibility"] for check in cell["checks"])
+    assert all(
+        set(check) == {"check", "ok", "reason_code", "text", "elements", "fids"}
+        for cell in data["feasibility"]
+        for check in cell["checks"]
+    )
     chosen = {cell["seq"]: cell["machine_id"] for cell in data["feasibility"] if cell["chosen"]}
     machines = {op["seq"]: op["machine_id"] for op in data["ops"]}
     assert chosen and all(machines[seq] == machine for seq, machine in chosen.items())
@@ -229,7 +250,9 @@ def test_passports_and_forecast(case):
     assert [m["id"] for m in data["machines"]] == [row["machine_id"] for row in machines]
     first, row = data["machines"][0], machines[0]
     assert first["capacity"] == {axis: float(row[f"capacity_{axis}_mm"]) for axis in "xyz"}
-    assert first["operation_ids"] == row["operation_ids"].split("|") and first["available"] is (row["available"] == "yes")
+    assert first["operation_ids"] == row["operation_ids"].split("|") and first["available"] is (
+        row["available"] == "yes"
+    )
     assert [t["id"] for t in data["tooling"]] == [r["resource_id"] for r in input_rows(run_dir, "A06_01")]
     assert [m["id"] for m in data["modes"]] == [r["cutting_resource_id"] for r in input_rows(run_dir, "A06_02")]
     forecast = envelope(run_dir, "06_forecast.json")
@@ -287,7 +310,12 @@ def test_event_end_after_as_of_is_hidden(run_dirs, tmp_path):
     manifest["as_of"] = (start + (end - start) / 2).isoformat()
     (run_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     data = telemetry(run_dir)
-    found = [event for machine in data["machines"].values() for event in machine["events"] if event["id"] == target["event_id"]]
+    found = [
+        event
+        for machine in data["machines"].values()
+        for event in machine["events"]
+        if event["id"] == target["event_id"]
+    ]
     assert found and found[0]["end"] is None
 
 

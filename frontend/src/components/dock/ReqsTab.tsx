@@ -9,6 +9,7 @@ import { Ref, Refs, rowState, useReveal } from '../kit';
 
 type Filter = 'all' | 'open' | 'related';
 
+/** Вкладка «Требования»: строки A02 и их покрытие техпроцессом. */
 export function ReqsTab() {
   const { eng, sel, focus, select } = useWorkspace();
   const [filter, setFilter] = useState<Filter>('all');

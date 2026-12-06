@@ -30,21 +30,24 @@ def generate(anchor: dict, index: int, seed: int, points: int) -> list[dict]:
         temperature = anchor["temp"] + random.uniform(-1.8, 1.8) + 5 * drift - (0 if working else 4)
         vibration = max(0.1, anchor["vib"] + random.uniform(-0.22, 0.22) + drift) if working else 0.4
         warnings = max(0, round(drift + random.uniform(-1, 0.8))) if working else 0
-        rows.append({
-            "machine_id": machine,
-            "timestamp": fmt_ts(anchor["ts"] + step * CADENCE_S),
-            "state": "RUN" if working else "IDLE",
-            "operating_hours_h": f"{hours:.2f}",
-            "spindle_load_pct": f"{load:.2f}",
-            "spindle_temp_c": f"{temperature:.2f}",
-            "vibration_rms_mm_s": f"{vibration:.2f}",
-            "warning_count": warnings,
-            "data_type": "SYNTHETIC",
-        })
+        rows.append(
+            {
+                "machine_id": machine,
+                "timestamp": fmt_ts(anchor["ts"] + step * CADENCE_S),
+                "state": "RUN" if working else "IDLE",
+                "operating_hours_h": f"{hours:.2f}",
+                "spindle_load_pct": f"{load:.2f}",
+                "spindle_temp_c": f"{temperature:.2f}",
+                "vibration_rms_mm_s": f"{vibration:.2f}",
+                "warning_count": warnings,
+                "data_type": "SYNTHETIC",
+            }
+        )
     return rows
 
 
 def main() -> int:
+    """Пишет малый и большой наборы показаний A08 (SYNTHETIC) и паспорт datasets.json."""
     parser = argparse.ArgumentParser(description="Синтетические данные A08 для сравнения объёмов")
     parser.add_argument("--kit", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="Новая папка для CSV и паспорта наборов")
@@ -68,23 +71,38 @@ def main() -> int:
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    series = [generate(latest[machine], index, args.seed, max(POINTS.values()))
-              for index, machine in enumerate(sorted(latest))]
+    series = [
+        generate(latest[machine], index, args.seed, max(POINTS.values()))
+        for index, machine in enumerate(sorted(latest))
+    ]
     scenarios = {}
     for name, points in POINTS.items():
-        rows = sorted((row for readings in series for row in readings[:points]),
-                      key=lambda row: (row["timestamp"], row["machine_id"]))
+        rows = sorted(
+            (row for readings in series for row in readings[:points]),
+            key=lambda row: (row["timestamp"], row["machine_id"]),
+        )
         path = out / f"A08_SYNTHETIC_{name}.csv"
         with path.open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=(*A08_COLS, "data_type"))
             writer.writeheader()
             writer.writerows(rows)
-        scenarios[name] = {"file": path.name, "as_of": rows[-1]["timestamp"], "new_rows": len(rows),
-                           "rows_per_machine": points, "history_plus_new_rows": len(history) + len(rows)}
+        scenarios[name] = {
+            "file": path.name,
+            "as_of": rows[-1]["timestamp"],
+            "new_rows": len(rows),
+            "rows_per_machine": points,
+            "history_plus_new_rows": len(history) + len(rows),
+        }
         print(f"{path} — {len(rows)} строк, as_of={rows[-1]['timestamp']}")
-    info = {"data_type": "SYNTHETIC", "part_id": kit.order.part_id, "seed": args.seed,
-            "machines": sorted(latest), "base_history_rows": len(history), "cadence_hours": CADENCE_S / HOUR,
-            "scenarios": scenarios}
+    info = {
+        "data_type": "SYNTHETIC",
+        "part_id": kit.order.part_id,
+        "seed": args.seed,
+        "machines": sorted(latest),
+        "base_history_rows": len(history),
+        "cadence_hours": CADENCE_S / HOUR,
+        "scenarios": scenarios,
+    }
     (out / "datasets.json").write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0
 

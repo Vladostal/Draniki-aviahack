@@ -61,27 +61,36 @@ def route_diff(before: RoutePlan, after: RoutePlan) -> dict:
     for key in sorted(old.keys() & new.keys(), key=lambda item: new[item].seq):
         fields = {
             name: {"before": getattr(old[key], name), "after": getattr(new[key], name)}
-            for name in FIELDS if getattr(old[key], name) != getattr(new[key], name)
+            for name in FIELDS
+            if getattr(old[key], name) != getattr(new[key], name)
         }
         risk = {"before": chosen_risk(old[key]), "after": chosen_risk(new[key])}
         if fields or risk["before"] != risk["after"]:
-            changed.append({
-                "key": key, "seq": new[key].seq, "op_code": new[key].op_code, "name": new[key].name,
-                "changes": fields, "risk": risk, "reason": change_reason(old[key], new[key]),
-            })
+            changed.append(
+                {
+                    "key": key,
+                    "seq": new[key].seq,
+                    "op_code": new[key].op_code,
+                    "name": new[key].name,
+                    "changes": fields,
+                    "risk": risk,
+                    "reason": change_reason(old[key], new[key]),
+                }
+            )
     return {
         "added": [short_op(new[key]) for key in sorted(new.keys() - old.keys(), key=lambda k: new[k].seq)],
         "removed": [short_op(old[key]) for key in sorted(old.keys() - new.keys(), key=lambda k: old[k].seq)],
         "changed": changed,
         "total_minutes": {"before": before.full_batch_minutes, "after": after.full_batch_minutes},
         "partial_minutes": {
-            side: plan.total_planned_minutes for side, plan in (("before", before), ("after", after))
+            side: plan.total_planned_minutes
+            for side, plan in (("before", before), ("after", after))
             if plan.full_batch_minutes is None
         },
     }
 
 
-def scalar(value) -> str | None:
+def scalar(value: object) -> str | None:
     """Значение поля карты строкой: у величин с источником берём только value."""
     if isinstance(value, dict):
         value = value.get("value")
@@ -96,9 +105,13 @@ def card_summary(card: dict) -> dict[str, str]:
     """Поля карты, которые показываем в diff: станок, установ, инструмент, режимы, нормы времени,
     требования и пределы переходов, критерий годности и пригодность СИ строк ОК ТК."""
     fields = {
-        "станок": card.get("machine"), "статус": card.get("status"),
-        "причина блокировки": card.get("block_reason"), "установ": card.get("setup_text"),
-        "Тпз, мин": card.get("t_pz"), "Тшт, мин": card.get("t_sht"), "риск": card.get("risk_note"),
+        "станок": card.get("machine"),
+        "статус": card.get("status"),
+        "причина блокировки": card.get("block_reason"),
+        "установ": card.get("setup_text"),
+        "Тпз, мин": card.get("t_pz"),
+        "Тшт, мин": card.get("t_sht"),
+        "риск": card.get("risk_note"),
         "рабочее место": card.get("workplace"),
     }
     for transition in card.get("transitions") or []:
@@ -149,7 +162,8 @@ def cards_diff(before: dict, after: dict) -> list[dict]:
             names &= {"станок", "статус", "причина блокировки"}
         fields = [
             {"field": name, "before": old.get(name), "after": new.get(name)}
-            for name in sorted(names) if old.get(name) != new.get(name)
+            for name in sorted(names)
+            if old.get(name) != new.get(name)
         ]
         if fields or old_id != new_id:
             result.append({"key": key, "card_before": old_id, "card_after": new_id, "fields": fields})
@@ -158,6 +172,7 @@ def cards_diff(before: dict, after: dict) -> list[dict]:
 
 def questions_diff(before: Path, after: Path) -> dict:
     """Вопросы технологу: добавленные и снятые (по qid)."""
+
     def read(run_dir: Path) -> dict[str, str]:
         """Вопросы прогона: qid → «[важность] текст»."""
         path = run_dir / "questions.json"
@@ -177,6 +192,7 @@ FORECAST_STATUS_RU = {"ok": "оценка есть", "in_failure": "станок
 
 def forecast_diff(before: Path, after: Path) -> list[dict]:
     """Изменения прогноза A6 по станкам (риск, уровень, статус)."""
+
     def read(run_dir: Path) -> dict[str, str]:
         """Прогноз прогона по станкам: риск, уровень и статус строкой."""
         return {
@@ -190,12 +206,14 @@ def forecast_diff(before: Path, after: Path) -> list[dict]:
     old, new = read(before), read(after)
     return [
         {"machine_id": machine, "before": old.get(machine), "after": new.get(machine)}
-        for machine in sorted(old.keys() | new.keys()) if old.get(machine) != new.get(machine)
+        for machine in sorted(old.keys() | new.keys())
+        if old.get(machine) != new.get(machine)
     ]
 
 
 def docs_diff(before: Path, after: Path) -> dict:
     """Выпущенные документы: появившиеся и пропавшие файлы."""
+
     def read(run_dir: Path) -> set[str]:
         """Имена выпущенных файлов прогона."""
         return {Path(item.get("path", "")).name for item in read_payload(run_dir, "A5").get("files") or []}
@@ -210,11 +228,11 @@ def diff_runs(before: Path, after: Path) -> dict:
     old_route, new_route = read_route(before), read_route(after)
     prefix = len(old_manifest.changes)
     changes = (
-        new_manifest.changes[prefix:]
-        if new_manifest.changes[:prefix] == old_manifest.changes else new_manifest.changes
+        new_manifest.changes[prefix:] if new_manifest.changes[:prefix] == old_manifest.changes else new_manifest.changes
     )
-    result = {
-        "before": str(before), "after": str(after),
+    return {
+        "before": str(before),
+        "after": str(after),
         "changes": [describe(change) for change in changes],
         "status": {"before": old_manifest.status, "after": new_manifest.status},
         "readiness": {
@@ -223,16 +241,21 @@ def diff_runs(before: Path, after: Path) -> dict:
         },
         **route_diff(old_route, new_route),
         "blocked": [
-            {"seq": op.seq, "op_code": op.op_code, "name": op.name, "reason_code": op.reason_code,
-             "features": op.features}
-            for op in new_route.ops if op.status == "blocked"
+            {
+                "seq": op.seq,
+                "op_code": op.op_code,
+                "name": op.name,
+                "reason_code": op.reason_code,
+                "features": op.features,
+            }
+            for op in new_route.ops
+            if op.status == "blocked"
         ],
         "process_cards": cards_diff(process_cards(before, old_route), process_cards(after, new_route)),
         "questions": questions_diff(before, after),
         "forecast": forecast_diff(before, after),
         "docs": docs_diff(before, after),
     }
-    return result
 
 
 def batch_minutes_text(diff: dict, side: str) -> str:
@@ -264,7 +287,9 @@ def summary_lines(diff: dict) -> list[str]:
     lines.extend(
         f"Заблокирована {op['seq']} {op['op_code'] or op['name']}: {op['reason_code']}" for op in diff["blocked"]
     )
-    changed_cards = sorted({card["card_after"] or card["card_before"] for card in diff["process_cards"] if card["fields"]})
+    changed_cards = sorted(
+        {card["card_after"] or card["card_before"] for card in diff["process_cards"] if card["fields"]}
+    )
     if changed_cards:
         lines.append(f"Изменились карты: {', '.join(changed_cards)}")
     questions = diff["questions"]
@@ -296,10 +321,20 @@ def render_markdown(diff: dict) -> str:
         out += ["", f"**Готовность к исполнению:** {readiness.get('before') or '—'} → {readiness.get('after') or '—'}"]
     out += ["", "## Применённые изменения", ""]
     out += [f"- {text}" for text in diff["changes"]] or ["- нет"]
-    out += ["", "## Маршрут", "", "| № | Операция | Станок до → после | Риск до → после | Причина |", "|---|---|---|---|---|"]
+    out += [
+        "",
+        "## Маршрут",
+        "",
+        "| № | Операция | Станок до → после | Риск до → после | Причина |",
+        "|---|---|---|---|---|",
+    ]
     for op in diff["changed"]:
         machine = op["changes"].get("machine_id") or {"before": None, "after": None}
-        machine_text = f"{machine['before'] or '—'} → {machine['after'] or '—'}" if op["changes"].get("machine_id") else "без изменений"
+        machine_text = (
+            f"{machine['before'] or '—'} → {machine['after'] or '—'}"
+            if op["changes"].get("machine_id")
+            else "без изменений"
+        )
         status = op["changes"].get("status")
         if status:
             machine_text += f"; {card_value(status['before'])} → {card_value(status['after'])}"
@@ -310,8 +345,13 @@ def render_markdown(diff: dict) -> str:
     for title, items in (("Добавлены операции", diff["added"]), ("Сняты операции", diff["removed"])):
         if items:
             out += ["", f"**{title}:** " + ", ".join(f"{op['seq']} {op['op_code'] or op['key']}" for op in items)]
-    out += ["", f"Время на партию: {batch_minutes_text(diff, 'before')} → {batch_minutes_text(diff, 'after')}",
-            "", "## Заблокированные операции", ""]
+    out += [
+        "",
+        f"Время на партию: {batch_minutes_text(diff, 'before')} → {batch_minutes_text(diff, 'after')}",
+        "",
+        "## Заблокированные операции",
+        "",
+    ]
     out += [
         f"- {op['seq']} {op['op_code'] or ''} {op['name']}: {op['reason_code']} — {reason_text(op['reason_code'])}"
         for op in diff["blocked"]
@@ -321,8 +361,9 @@ def render_markdown(diff: dict) -> str:
         out.append(f"**{card['card_after'] or card['card_before']}** ({card['key']})")
         if card["card_before"] != card["card_after"]:
             out.append(f"- карта: {card['card_before'] or '—'} → {card['card_after'] or '—'}")
-        out += [f"- {item['field']}: {card_value(item['before'])} → {card_value(item['after'])}"
-                for item in card["fields"]]
+        out += [
+            f"- {item['field']}: {card_value(item['before'])} → {card_value(item['after'])}" for item in card["fields"]
+        ]
         out.append("")
     if not diff["process_cards"]:
         out += ["- нет", ""]

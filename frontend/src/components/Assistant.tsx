@@ -28,6 +28,7 @@ import './Assistant.css';
 const prefersReducedMotion = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Свойства помощника технолога. */
 export interface AssistantProps {
   api: Api;
   /** Показанный прогон; без него помощнику не по чему отвечать. */
@@ -75,6 +76,7 @@ function clampWidth(w: number): number {
   return Math.round(Math.min(Math.max(w, PANEL_W.min), Math.min(PANEL_W.max, room)));
 }
 
+/** Сохранённая ширина панели помощника в границах окна; нет её — исходная. */
 function savedWidth(): number {
   try {
     const v = Number(localStorage.getItem(WIDTH_KEY));
@@ -153,6 +155,7 @@ function BotText({ text, animate }: { text: string; animate: boolean }) {
   );
 }
 
+/** Помощник технолога: диалог по данным прогона с историей чатов. */
 export function Assistant({ api, run, docked = false, onClose }: AssistantProps) {
   const [open, setOpen] = useState(false);
   /** Панель на экране: в потоке окна — всегда, поверх окна — после нажатия кнопки. */

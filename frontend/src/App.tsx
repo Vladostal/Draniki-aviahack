@@ -45,16 +45,22 @@ const ORDER_POLL_MS = 1500;
 /** Сколько сбоев опроса подряд терпим, прежде чем считать сервер недоступным. */
 const MAX_MISSES = 6;
 
+/** Пауза между опросами. */
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+/** Текст ошибки для баннера. */
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Высота дока: обычная, развёрнут на всю область, свёрнут до полосы вкладок. */
 type DockMode = 'normal' | 'max' | 'min';
+/** Правая панель: «Свойства» или помощник. */
 type RightTab = 'props' | 'assistant';
 /** Левая панель: дерево открытой детали или список всех деталей и очередь заказа. */
 type LeftTab = 'nav' | 'parts';
 /** Исходные размеры панелей, px: навигатор, правая панель, высота таблиц. */
 const LAYOUT = { left: 290, right: 360, dock: 330 } as const;
 /** Предел сдвига рамок: доля ширины окна у боковых панелей и высота, которая всегда остаётся модели (как в styles/app.css). */
+const PANE_SHARE = { left: 0.32, right: 0.4, viewMin: 225 } as const;
+
 /** Вкладка открытого документа в области просмотра. */
 interface DocTab extends DocTarget {
   /** Что показано: адрес и раздел; один документ — одна вкладка. */
@@ -65,8 +71,6 @@ interface DocTab extends DocTarget {
   /** Выбор, которым документ открыт: вкладка возвращает его. */
   sel: Sel;
 }
-
-const PANE_SHARE = { left: 0.32, right: 0.4, viewMin: 225 } as const;
 
 /**
  * Объект, выбранный при показе прогона. Тот же прогон — прежний выбор.
@@ -84,6 +88,7 @@ function pickSel(run: RunSummary, current: Sel, sameRun: boolean): Sel {
   return current.t === 'doc' ? PART : current;
 }
 
+/** Окно приложения: состояние прогона, выбор объекта, раскладка панелей и запуск расчётов. */
 export default function App() {
   const api = useMemo(() => createApi(), []);
 
@@ -784,7 +789,7 @@ export default function App() {
     <WorkspaceContext.Provider value={workspace}>
       <div className="app" data-stage={stage}>
         <TopBar
-          kits={kits} kitId={kitId} onKitChange={onKitChange} busy={busy} onRun={onRun}
+          kits={kits} kitId={kitId} busy={busy} onRun={onRun}
           onUpload={api.mock ? undefined : () => setUploadOpen(true)} onSearch={() => setPaletteOpen(true)}
           onResetLayout={() => { setWLeft(LAYOUT.left); setWRight(LAYOUT.right); setHDock(LAYOUT.dock); setDockMode('normal'); }}
           kitStatus={<KitCheck api={api} kitId={kitId} />}

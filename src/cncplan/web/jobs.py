@@ -18,12 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
+from cncplan.llm.provider import LLM_PROVIDERS, read_llm_environment
+
 from .events import enrich_events
 from .summary import read_events, read_json
 
 # Сколько последних символов stderr показывать.
 STDERR_TAIL_CHARS = 4000
-
 
 
 def web_llm() -> str:
@@ -32,10 +33,9 @@ def web_llm() -> str:
     Не задан — без LLM (быстро и офлайн). Сервер МАИ или Claude недоступен — агенты пишут пояснение по шаблону,
     расчёт от этого не зависит (provider.py).
     """
-    from cncplan.llm.provider import LLM_PROVIDERS, read_llm_environment
-
     mode = read_llm_environment()["CNCPLAN_LLM_PROVIDER"].lower()
     return mode if mode in LLM_PROVIDERS else "none"
+
 
 class JobConflict(Exception):
     """Для того же комплекта (run) или того же базового прогона (rerun) уже идёт другая задача."""
@@ -56,7 +56,7 @@ class Job:
     error: str | None = None
     started: float = field(default_factory=time.monotonic)
     finished: float | None = None
-    stderr: deque = field(default_factory=lambda: deque(maxlen=400))
+    stderr: deque[str] = field(default_factory=lambda: deque(maxlen=400))
     stdout: str = ""
 
     def elapsed(self) -> float:
@@ -91,8 +91,9 @@ class JobManager:
     def environment(self) -> dict[str, str]:
         """Окружение процесса: численные библиотеки в один поток (детерминизм A6), вывод в UTF-8."""
         env = dict(os.environ)
-        env.update({"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONUTF8": "1",
-                    "PYTHONIOENCODING": "utf-8"})
+        env.update(
+            {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+        )
         return env
 
     def existing_runs(self) -> set[str]:
@@ -109,7 +110,7 @@ class JobManager:
         return self.start("run", args, kit_path=str(kit))
 
     def start_rerun(self, base: str, sets: list[str], drops: list[str], as_of: str | None) -> Job:
-        """Перезапуск той же версией с изменёнными условиями (LLM выключена)."""
+        """Перезапуск той же версией с изменёнными условиями; пояснения агентов — в режиме из .env (web_llm)."""
         args = ["rerun", "--base", str(self.runs_root / base), "--output", str(self.runs_root)]
         for value in sets:
             args += ["--set", value]
@@ -147,12 +148,25 @@ class JobManager:
             twin = self.running_twin(kind, command, base, kit_path)
             if twin is not None:
                 return twin
-            job = Job(job_id=uuid4().hex[:12], kind=kind, command=command, snapshot=self.existing_runs(),
-                      base=base, kit_path=kit_path)
+            job = Job(
+                job_id=uuid4().hex[:12],
+                kind=kind,
+                command=command,
+                snapshot=self.existing_runs(),
+                base=base,
+                kit_path=kit_path,
+            )
             # Процесс стартует под замком: вторая задача того же комплекта не проскочит между проверкой и запуском.
             process = subprocess.Popen(
-                command, cwd=self.repo_root, env=self.environment(), stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                command,
+                cwd=self.repo_root,
+                env=self.environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             self.jobs[job.job_id] = job
         reader = threading.Thread(target=self.read_stderr, args=(job, process), daemon=True)
@@ -206,8 +220,10 @@ class JobManager:
         """Идёт расчёт комплекта из этой папки: её нельзя удалять, пока процесс читает файлы."""
         target = Path(folder).resolve()
         with self.lock:
-            return any(job.state == "running" and job.kit_path and Path(job.kit_path).resolve() == target
-                       for job in self.jobs.values())
+            return any(
+                job.state == "running" and job.kit_path and Path(job.kit_path).resolve() == target
+                for job in self.jobs.values()
+            )
 
     @staticmethod
     def owns(job: Job, path: Path) -> bool:
@@ -234,6 +250,12 @@ class JobManager:
             run_dir = self.runs_root / run_id
             events = enrich_events(run_dir, read_events(run_dir))
         return {
-            "job_id": job.job_id, "kind": job.kind, "state": job.state, "run_id": run_id, "events": events,
-            "elapsed_s": job.elapsed(), "error": job.error, "stderr_tail": job.stderr_tail(),
+            "job_id": job.job_id,
+            "kind": job.kind,
+            "state": job.state,
+            "run_id": run_id,
+            "events": events,
+            "elapsed_s": job.elapsed(),
+            "error": job.error,
+            "stderr_tail": job.stderr_tail(),
         }

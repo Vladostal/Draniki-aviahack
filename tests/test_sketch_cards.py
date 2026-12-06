@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 from docx import Document
 from docx.opc.constants import RELATIONSHIP_TYPE
+from test_rerun import DATA, KIT, cli, read_json
 
 from cncplan.agents.a5_docs import content
 from cncplan.agents.a5_docs.sketch import eligible
 from cncplan.agents.a5_docs.sketch_geometry import SketchUnavailable, StepViews
 from cncplan.io.kit_loader import load_kit
 from cncplan.orchestrator.runner import FILES, RunContext, load_envelope
-from test_rerun import DATA, KIT, cli, read_json
 
 
 @pytest.fixture(scope="module")
@@ -43,13 +43,15 @@ def assert_links(run, sketch):
     links = [rel.target_ref for rel in docx.part.rels.values() if rel.reltype == RELATIONSHIP_TYPE.HYPERLINK]
     assert links == [pdf.name]
     mk = Document(pdf.parent / "МК.docx")
-    assert any(row.cells[0].text.splitlines()[0] == sketch["seq"] and sketch["card_id"] in row.cells[-1].text
-               for row in mk.tables[0].rows[1:])
+    assert any(
+        row.cells[0].text.splitlines()[0] == sketch["seq"] and sketch["card_id"] in row.cells[-1].text
+        for row in mk.tables[0].rows[1:]
+    )
     html = (pdf.parent / "Комплект_ТД.html").read_text(encoding="utf-8")
     assert f'href="#{sketch["card_id"]}"' in html and f'href="{pdf.name}"' in html
     report = read_json(run / "05_docs.json")["payload"]
     assert report["links_ok"] and report["sketch"] == sketch
-    entry, = [item for item in report["files"] if item["kind"] == "КЭ"]
+    (entry,) = [item for item in report["files"] if item["kind"] == "КЭ"]
     assert entry["path"] == sketch["path"] and entry["sha256"] == sha256(pdf.read_bytes()).hexdigest()
 
 
@@ -60,7 +62,7 @@ def test_auto_pocket_from_np03(auto_run):
     assert_links(run, result)
     d = load_docs(run)
     sketch = eligible(d, "auto", None)[0]
-    page, = sketch.pages
+    (page,) = sketch.pages
     assert page.views.bounds.lower == (30, 23, 11)
     assert page.views.bounds.upper == (74, 51, 11)
     assert len(page.views.machined) == 3
@@ -76,17 +78,20 @@ def test_manual_step_on_another_part(tmp_path):
     run, result = run_kit(kit, tmp_path, "30")
     assert result["seq"] == "030" and result["target"]["op_code"] == "OP25"
     assert_links(run, result)
-    page, = eligible(load_docs(run, kit), "030", None)[0].pages
+    (page,) = eligible(load_docs(run, kit), "030", None)[0].pages
     assert page.views.wall_at == 101
     assert len(page.views.machined) == 2
     assert page.dimensions["width"].value == "7 ±0,1"
     assert page.dimensions["depth"].value == "2 ±0,1"
 
 
-@pytest.mark.parametrize(("seq", "code", "qty", "diameter"), [
-    ("050", "OP40", 3, "6,6 ±0,1"),
-    ("070", "OP60", 1, "10 (0 / +0,015)"),
-])
+@pytest.mark.parametrize(
+    ("seq", "code", "qty", "diameter"),
+    [
+        ("050", "OP40", 3, "6,6 ±0,1"),
+        ("070", "OP60", 1, "10 (0 / +0,015)"),
+    ],
+)
 def test_common_bore_views(auto_run, tmp_path, seq, code, qty, diameter):
     """Сверление и развёртывание: фактические цилиндры по отдельности и допуски готовых отверстий."""
     base, _ = auto_run
@@ -104,7 +109,8 @@ def test_common_bore_views(auto_run, tmp_path, seq, code, qty, diameter):
         for wall in page.views.machined:
             assert {z for _, z in wall} == {0, 16}
         assert sorted({x for wall in page.views.machined for x, _ in wall}) == [
-            page.views.bounds.lower[0], page.views.bounds.upper[0],
+            page.views.bounds.lower[0],
+            page.views.bounds.upper[0],
         ]
 
 
@@ -175,13 +181,15 @@ def test_manual_selection_tracks_renumbering(auto_run):
 def test_rerun_manual_selection_auto_regenerates_links(auto_run, tmp_path):
     """SYNTHETIC-изменение доступности станка пересчитывает ОК и формирует КЭ заново."""
     base, _ = auto_run
-    code, selected, err = cli("rerun", "--base", base, "--set", "order.batch_size=11",
-                              "--sketch", "030", "--output", tmp_path / "manual")
+    code, selected, err = cli(
+        "rerun", "--base", base, "--set", "order.batch_size=11", "--sketch", "030", "--output", tmp_path / "manual"
+    )
     assert code == 0, err
     manual = Path(selected["run_dir"])
     op = next(op for op in read_json(manual / "03_route.json")["payload"]["ops"] if op["op_code"] == "OP25")
-    code, changed, err = cli("rerun", "--base", manual, "--set", f"A05_01.{op['machine_id']}.available=no",
-                             "--output", tmp_path / "change")
+    code, changed, err = cli(
+        "rerun", "--base", manual, "--set", f"A05_01.{op['machine_id']}.available=no", "--output", tmp_path / "change"
+    )
     assert code == 0, err
     rerun = Path(changed["run_dir"])
     assert changed["sketch"]["target"] == selected["sketch"]["target"]
@@ -197,8 +205,15 @@ def test_rerun_renumbers_and_removes_obsolete_links(auto_run, tmp_path):
     current = next(op["machine_id"] for op in route if op["op_code"] == "OP25")
     alternate = next(machine for machine in ("M01", "M02") if machine != current)
     code, changed, err = cli(
-        "rerun", "--base", manual, "--set", f"A05_02.OP20.machine_ids={alternate}",
-        "--set", f"A05_02.OP25.machine_ids={current}", "--output", tmp_path / "renumber",
+        "rerun",
+        "--base",
+        manual,
+        "--set",
+        f"A05_02.OP20.machine_ids={alternate}",
+        "--set",
+        f"A05_02.OP25.machine_ids={current}",
+        "--output",
+        tmp_path / "renumber",
     )
     assert code == 0, err
     run = Path(changed["run_dir"])
@@ -208,8 +223,17 @@ def test_rerun_renumbers_and_removes_obsolete_links(auto_run, tmp_path):
     assert not (run / first["path"]).exists()
     assert Path(first["path"]).name not in (run / "out" / "Комплект_ТД.html").read_text(encoding="utf-8")
 
-    code, blocked, err = cli("rerun", "--base", run, "--set", f"A05_01.{current}.available=no",
-                             "--set", f"A05_01.{alternate}.available=no", "--output", tmp_path / "blocked")
+    code, blocked, err = cli(
+        "rerun",
+        "--base",
+        run,
+        "--set",
+        f"A05_01.{current}.available=no",
+        "--set",
+        f"A05_01.{alternate}.available=no",
+        "--output",
+        tmp_path / "blocked",
+    )
     assert code == 0, err
     assert blocked["status"] == "blocked" and blocked["sketch"]["status"] == "unavailable"
     assert "заблокирована" in blocked["sketch"]["reason"]
@@ -222,8 +246,7 @@ def test_rerun_renumbers_and_removes_obsolete_links(auto_run, tmp_path):
 def test_rerun_uses_effective_requirements(auto_run, tmp_path):
     """SYNTHETIC-допуск в новой копии A02 обновляет размеры и результат A2."""
     base, original = auto_run
-    code, result, err = cli("rerun", "--base", base, "--set", "A02.RQ-09.upper_deviation=0.125",
-                            "--output", tmp_path)
+    code, result, err = cli("rerun", "--base", base, "--set", "A02.RQ-09.upper_deviation=0.125", "--output", tmp_path)
     assert code == 0, err
     run = Path(result["run_dir"])
     assert_links(run, result["sketch"])

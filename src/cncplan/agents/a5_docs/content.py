@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-
 from cncplan.agents.a3_route import KIND_NAMES
 from cncplan.agents.a4_process.models import InspectionCard, OpCard
 from cncplan.agents.a4_process.tables import Shop, fmt
@@ -88,9 +87,18 @@ CODE_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 # Уровни риска A6 (значения контракта) в тексте агентов: «<станок> (high, 0.990)» → «<станок> (высокий, 0.990)».
 LEVEL_WORD_RE = re.compile(r"\b(low|medium|high|unknown)\b")
 # Размеры элемента A2 (ключи dims) по-русски.
-DIM_RU = {"dia": "Ø", "depth": "глубина", "width": "ширина", "width_x": "ширина по X", "length": "длина",
-          "length_y": "длина по Y", "height": "высота", "size": "размер",
-          "corner_radius": "R угла", "tip_depth": "глубина конуса"}
+DIM_RU = {
+    "dia": "Ø",
+    "depth": "глубина",
+    "width": "ширина",
+    "width_x": "ширина по X",
+    "length": "длина",
+    "length_y": "длина по Y",
+    "height": "высота",
+    "size": "размер",
+    "corner_radius": "R угла",
+    "tip_depth": "глубина конуса",
+}
 # Статус прогноза A6 (значения контракта) → текст для графы источника A07_02.
 STATUS_RU = {"ok": "риск рассчитан", "in_failure": "станок в отказе", "insufficient_data": "недостаточно данных"}
 
@@ -105,8 +113,11 @@ FLAG_RU = {
 }
 MODEL_RU = {"logreg_l2": "логистическая регрессия с L2-регуляризацией"}
 METHOD_RU = {"type+coordinates+dimensions": "по типу, координатам и размерам"}
-BASELINE_RU = {"prior": "постоянный риск (доля отказов)", "warning_rule": "правило по предупреждениям",
-               "vibration_rule": "правило по вибрации"}
+BASELINE_RU = {
+    "prior": "постоянный риск (доля отказов)",
+    "warning_rule": "правило по предупреждениям",
+    "vibration_rule": "правило по вибрации",
+}
 
 
 def reason_text(code: str | None, detail: str | None = None) -> str:
@@ -165,8 +176,11 @@ def machine_ops(kit: Kit, route: RoutePlan | None, machine_id: str) -> list[str]
     """Номера операций маршрута, которые справочник A05_02 разрешает на станке."""
     if route is None:
         return []
-    return [op.seq for op in route.ops
-            if op.op_code in kit.operations and machine_id in kit.operations[op.op_code].machine_ids]
+    return [
+        op.seq
+        for op in route.ops
+        if op.op_code in kit.operations and machine_id in kit.operations[op.op_code].machine_ids
+    ]
 
 
 def forecast_question(kit: Kit, route: RoutePlan | None, item: MachineForecast) -> Question:
@@ -180,8 +194,15 @@ def forecast_question(kit: Kit, route: RoutePlan | None, item: MachineForecast) 
         reason = ", ".join(FLAG_RU.get(f, f) for f in item.data_flags) or "нет оценки риска"
         clarify = f"Состояние станка {m} ({reason}): актуальные показания A08 или подтверждение исправности"
         default = f"Риск {m} не определён; назначение на {m} условное"
-    return Question(qid=f"A6-{m}", origin_agent="A6", severity="warn", text=item.question or "",
-                    affected_ops=ops, what_to_clarify=clarify, default_assumed=default)
+    return Question(
+        qid=f"A6-{m}",
+        origin_agent="A6",
+        severity="warn",
+        text=item.question or "",
+        affected_ops=ops,
+        what_to_clarify=clarify,
+        default_assumed=default,
+    )
 
 
 def as_question(agent: str, index: int, item) -> Question:
@@ -190,12 +211,17 @@ def as_question(agent: str, index: int, item) -> Question:
         return item
     if isinstance(item, dict):
         return Question.model_validate({"origin_agent": agent, "severity": "warn", "qid": f"{agent}-Q{index}", **item})
-    return Question(qid=f"{agent}-Q{index}", origin_agent=agent, severity="warn", text=str(item),
-                    what_to_clarify="Подтвердить данные, на которые указывает вопрос",
-                    default_assumed="Принято так, как указано в тексте вопроса")
+    return Question(
+        qid=f"{agent}-Q{index}",
+        origin_agent=agent,
+        severity="warn",
+        text=str(item),
+        what_to_clarify="Подтвердить данные, на которые указывает вопрос",
+        default_assumed="Принято так, как указано в тексте вопроса",
+    )
 
 
-def collect_questions(ctx: "RunContext") -> list[Question]:
+def collect_questions(ctx: RunContext) -> list[Question]:
     """Вопросы всех агентов (Envelope.questions, payload.questions, вопросы станков A6) без повторов."""
     seen: set[str] = set()
     result: list[Question] = []
@@ -224,7 +250,7 @@ def collect_questions(ctx: "RunContext") -> list[Question]:
     return sorted(result, key=lambda q: order.get(q.severity, 3))
 
 
-def load(ctx: "RunContext") -> DocInput:
+def load(ctx: RunContext) -> DocInput:
     """Собирает вход A5 из контекста раннера."""
     process = ctx.results["A4"].payload
     extra = process.model_extra or {}
@@ -233,15 +259,21 @@ def load(ctx: "RunContext") -> DocInput:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
     a6 = ctx.results.get("A6")
     return DocInput(
-        kit=ctx.kit, shop=Shop(ctx.kit), route=ctx.results["A3"].payload,
+        kit=ctx.kit,
+        shop=Shop(ctx.kit),
+        route=ctx.results["A3"].payload,
         cards=[OpCard.model_validate(card) for card in process.op_cards],
         blocked=[OpCard.model_validate(card) for card in extra.get("blocked_cards", [])],
-        inspection=inspection, process=process.model_dump(mode="json"),
+        inspection=inspection,
+        process=process.model_dump(mode="json"),
         forecast=a6.payload if a6 is not None else None,
         geometry=ctx.results["A2"].payload if "A2" in ctx.results else None,
         norms=ctx.results["A1"].payload if "A1" in ctx.results else None,
-        questions=collect_questions(ctx), order_cells=read_order_cells(ctx.kit.path("order")),
-        as_of=ctx.as_of, run_dir=ctx.run_dir, manifest=manifest,
+        questions=collect_questions(ctx),
+        order_cells=read_order_cells(ctx.kit.path("order")),
+        as_of=ctx.as_of,
+        run_dir=ctx.run_dir,
+        manifest=manifest,
         forecast_version=a6.version if a6 is not None else None,
     )
 
@@ -291,11 +323,16 @@ def op_label(d: DocInput, op) -> str:
 
 # ---------- МК ----------
 
+
 def mk_header(d: DocInput) -> list[str]:
     """Деталь, материал, заготовка, партия — из Задания."""
     cells = d.order_cells
-    return [d.part, cells.get("Материал", d.kit.order.material),
-            cells.get("Заготовка", "—"), cells.get("Партия", str(d.kit.order.batch_size))]
+    return [
+        d.part,
+        cells.get("Материал", d.kit.order.material),
+        cells.get("Заготовка", "—"),
+        cells.get("Партия", str(d.kit.order.batch_size)),
+    ]
 
 
 def related_card(d: DocInput, op) -> str:
@@ -321,23 +358,32 @@ def mk_rows(d: DocInput) -> list[list[Cell]]:
         name = f"{op.name} / {code}" if op.op_code else f"{op.name}: {element_label(d, op)}"
         reason = status_reason(d, op)
         if op.status == "blocked":
-            rows.append([
-                (op.seq, None), (name, f"A3: {reason}"), ("—", None),
-                ("не назначен", f"ЗАБЛОКИРОВАНО: {reason}; {question_ref(d, op.seq)}"),
-                ("—", None), ("—", None), (related_card(d, op), None),
-            ])
+            rows.append(
+                [
+                    (op.seq, None),
+                    (name, f"A3: {reason}"),
+                    ("—", None),
+                    ("не назначен", f"ЗАБЛОКИРОВАНО: {reason}; {question_ref(d, op.seq)}"),
+                    ("—", None),
+                    ("—", None),
+                    (related_card(d, op), None),
+                ]
+            )
             continue
         machine_src = f"A05_01 {op.machine_id}; выбор A3"
         if status_of(d, op) == "conditional":
             machine_src += f"; условно: {reason}; {question_ref(d, op.seq)}"
-        rows.append([
-            (op.seq, "U04"), (name, f"A05_02 {code}.operation_name"),
-            (d.shop.workplace(op.machine_id), f"A05_01 {op.machine_id}.equipment_type"),
-            (op.machine_id or "—", machine_src),
-            (fmt(op.t_pz), f"A05_02 {code}.setup_min_per_batch"),
-            (fmt(op.t_sht), f"A05_02 {code}.piece_min"),
-            (related_card(d, op), None),
-        ])
+        rows.append(
+            [
+                (op.seq, "U04"),
+                (name, f"A05_02 {code}.operation_name"),
+                (d.shop.workplace(op.machine_id), f"A05_01 {op.machine_id}.equipment_type"),
+                (op.machine_id or "—", machine_src),
+                (fmt(op.t_pz), f"A05_02 {code}.setup_min_per_batch"),
+                (fmt(op.t_sht), f"A05_02 {code}.piece_min"),
+                (related_card(d, op), None),
+            ]
+        )
     return rows
 
 
@@ -351,14 +397,20 @@ def mk_notes(d: DocInput) -> list[str]:
         label = f"Время на готовую партию {batch} шт. не определено. Сумма назначенных операций"
     else:
         label = f"{'Условная норма' if conditional else 'Итого'} на партию {batch} шт."
-    notes = [f"{label}: Σ(Тпз + партия × Тшт) = {fmt(round(total, 1))} мин "
-             f"(≈ {fmt(round(total / 60, 1))} ч). Тпз и Тшт — A05_02, партия — Задание."]
+    notes = [
+        f"{label}: Σ(Тпз + партия × Тшт) = {fmt(round(total, 1))} мин "
+        f"(≈ {fmt(round(total / 60, 1))} ч). Тпз и Тшт — A05_02, партия — Задание."
+    ]
     if blocked:
-        notes.append("Не обоснованы и в итог времени не входят: " + "; ".join(
-            f"{op_label(d, op)} — {reason_text(op.reason_code)}" for op in blocked))
+        notes.append(
+            "Не обоснованы и в итог времени не входят: "
+            + "; ".join(f"{op_label(d, op)} — {reason_text(op.reason_code)}" for op in blocked)
+        )
     if conditional:
-        notes.append("Назначены условно: " + "; ".join(
-            f"{op_label(d, op)} на {op.machine_id} — {status_reason(d, op)}" for op in conditional))
+        notes.append(
+            "Назначены условно: "
+            + "; ".join(f"{op_label(d, op)} на {op.machine_id} — {status_reason(d, op)}" for op in conditional)
+        )
     notes.append(rules_text(d, ("N01", "N02", "U03", "U04")))
     return notes
 
@@ -372,11 +424,11 @@ def rules_text(d: DocInput, wanted: tuple[str, ...]) -> str:
 
 # ---------- ОК ----------
 
+
 def ok_header(d: DocInput, card: OpCard) -> list[str]:
     """Деталь, № операции, станок, установ и базы."""
     code = card.op_code or "операция A05_02 не подобрана"
-    return [d.part, f"{card.seq} ({code}) · {card.card_id}",
-            d.shop.machine_label(card.machine), card.setup_text or "—"]
+    return [d.part, f"{card.seq} ({code}) · {card.card_id}", d.shop.machine_label(card.machine), card.setup_text or "—"]
 
 
 def mode_cell(transition) -> Cell:
@@ -393,20 +445,33 @@ def mode_cell(transition) -> Cell:
 def ok_rows(card: OpCard) -> list[list[Cell]]:
     """Переходы ОК: содержание, оснастка, режимы, требование и контроль."""
     if card.status == "blocked":
-        return [[("—", None),
-                 (f"ОПЕРАЦИЯ ЗАБЛОКИРОВАНА: {humanize(card.block_reason) or 'причина не указана'}. "
-                  "Переходы не назначены.", "A3 03_route.json, A4 blocked_cards"),
-                 ("—", None), ("—", None),
-                 (", ".join(card.requirement_ids) or "—", "требования A02 без обоснованной операции")]]
+        return [
+            [
+                ("—", None),
+                (
+                    f"ОПЕРАЦИЯ ЗАБЛОКИРОВАНА: {humanize(card.block_reason) or 'причина не указана'}. "
+                    "Переходы не назначены.",
+                    "A3 03_route.json, A4 blocked_cards",
+                ),
+                ("—", None),
+                ("—", None),
+                (", ".join(card.requirement_ids) or "—", "требования A02 без обоснованной операции"),
+            ]
+        ]
     rows = []
     for tr in card.transitions:
         tooling_src = f"A05_03 {tr.tid}" + (f"; A06_01 {tr.tool_id}" if tr.tool_id else "")
         if tr.compat_line:
             tooling_src += f"; {tr.compat_line}"
-        rows.append([
-            (tr.tr_no, None), (tr.text, f"A05_03 {tr.tid}.action"), (tr.tooling_text, tooling_src),
-            mode_cell(tr), (humanize(tr.control_text), "A02 → ОК ТК" if tr.requirement_refs else None),
-        ])
+        rows.append(
+            [
+                (tr.tr_no, None),
+                (tr.text, f"A05_03 {tr.tid}.action"),
+                (tr.tooling_text, tooling_src),
+                mode_cell(tr),
+                (humanize(tr.control_text), "A02 → ОК ТК" if tr.requirement_refs else None),
+            ]
+        )
     return rows
 
 
@@ -414,17 +479,22 @@ def ok_notes(card: OpCard) -> list[str]:
     """Строки под таблицей ОК."""
     if card.status == "blocked":
         basis = humanize(card.feasibility_text).rstrip(". ") or "нет данных"
-        return [f"Причина: {humanize(card.block_reason) or 'не указана'}. Станки и обоснование: {basis}.",
-                "Операция передаётся технологу (см. Вопросы технологу).", card.rules_line]
+        return [
+            f"Причина: {humanize(card.block_reason) or 'не указана'}. Станки и обоснование: {basis}.",
+            "Операция передаётся технологу (см. Вопросы технологу).",
+            card.rules_line,
+        ]
     notes = [card.op_control, humanize(card.feasibility_text), humanize(card.risk_note)]
     if card.t_pz and card.t_sht:
-        notes.append(f"Тпз {fmt(card.t_pz.value)} мин на партию, Тшт {fmt(card.t_sht.value)} мин "
-                     f"(A05_02 {card.op_code}).")
+        notes.append(
+            f"Тпз {fmt(card.t_pz.value)} мин на партию, Тшт {fmt(card.t_sht.value)} мин (A05_02 {card.op_code})."
+        )
     notes.extend([card.rules_line, card.sources_line])
     return [n for n in notes if n]
 
 
 # ---------- ОК ТК ----------
+
 
 def tk_header(d: DocInput, card: InspectionCard) -> list[str]:
     """Шапка ОК ТК: деталь, № операции, рабочее место."""
@@ -450,13 +520,15 @@ def tk_rows(card: InspectionCard) -> list[list[Cell]]:
         method_src = line.instrument_note or None
         if line.result == "Подлежит измерению" and line.instrument_ok is not True:
             method_src = f"Требуется подтверждение СИ. {line.instrument_note}".strip()
-        rows.append([
-            (line.line_no, None),
-            (f"{line.element_label}: {line.parameter}", f"A02 {line.requirement_id}"),
-            (line.criterion_text, criterion_source(line)),
-            (line.method, method_src),
-            (line.result, None),
-        ])
+        rows.append(
+            [
+                (line.line_no, None),
+                (f"{line.element_label}: {line.parameter}", f"A02 {line.requirement_id}"),
+                (line.criterion_text, criterion_source(line)),
+                (line.method, method_src),
+                (line.result, None),
+            ]
+        )
     return rows
 
 
@@ -464,21 +536,26 @@ def tk_notes(d: DocInput, card: InspectionCard) -> list[str]:
     """Строки под таблицей ОК ТК: базирование, время, источник строк."""
     notes = []
     if card.status == "blocked":
-        notes.append(f"ОПЕРАЦИЯ КОНТРОЛЯ ЗАБЛОКИРОВАНА: {humanize(card.block_reason) or 'причина не указана'}. "
-                     f"Рабочее место не назначено, строки подготовлены для контроля после решения технолога "
-                     f"({question_ref(d, card.seq)}).")
+        notes.append(
+            f"ОПЕРАЦИЯ КОНТРОЛЯ ЗАБЛОКИРОВАНА: {humanize(card.block_reason) or 'причина не указана'}. "
+            f"Рабочее место не назначено, строки подготовлены для контроля после решения технолога "
+            f"({question_ref(d, card.seq)})."
+        )
     if card.setup_text:
         notes.append(f"Базирование: {card.setup_text}")
     if card.t_pz and card.t_sht:
         notes.append(f"Тпз {fmt(card.t_pz.value)} мин на партию, Тшт {fmt(card.t_sht.value)} мин (A05_02 OP80).")
     ref = d.kit.files["A02"]
-    notes.append(f"Строки взяты из {Path(ref.file).name} (sha256 {ref.sha256[:12]}…), "
-                 f"по одной на каждую строку A02. Заключение «годен / не годен» — после измерения всех пунктов.")
+    notes.append(
+        f"Строки взяты из {Path(ref.file).name} (sha256 {ref.sha256[:12]}…), "
+        f"по одной на каждую строку A02. Заключение «годен / не годен» — после измерения всех пунктов."
+    )
     notes.append(card.rules_line)
     return notes
 
 
 # ---------- Сводка прогноза A07_02 ----------
+
 
 def number(value, spec: str = ".2f") -> str:
     """Число из отчёта A6 по формату; нечисловое значение печатается как есть."""
@@ -589,8 +666,7 @@ def influence(d: DocInput, machine_id: str) -> str:
         parts.append("Исключён из доступных (A05_01.available = no), риск не учитывался.")
     held = [op for op in d.route.ops if op.machine_id == machine_id and status_of(d, op) == "conditional"]
     if held:
-        parts.append("Передать технологу: " + "; ".join(
-            f"{op.seq} — {status_reason(d, op)}" for op in held) + ".")
+        parts.append("Передать технологу: " + "; ".join(f"{op.seq} — {status_reason(d, op)}" for op in held) + ".")
     return " ".join(parts) or "Ни для одной операции маршрута не применим по A05_02."
 
 
@@ -633,8 +709,10 @@ def model_text(d: DocInput) -> str:
     main = rep.inference_model or rep.model
     parts = []
     if main is not None:
-        parts.append(f"{main.name} ({MODEL_RU.get(main.name, 'модель A6')}), признаки {main.feature_set_version} "
-                     f"({len(main.features)} шт. из A08), C = {main.C:g}")
+        parts.append(
+            f"{main.name} ({MODEL_RU.get(main.name, 'модель A6')}), признаки {main.feature_set_version} "
+            f"({len(main.features)} шт. из A08), C = {main.C:g}"
+        )
         if rep.inference_model is not None:
             parts.append(f"прогноз — модель {rep.inference_model.model_hash[:12]}")
         if rep.model is not None:
@@ -654,27 +732,33 @@ def a07_02_header(d: DocInput) -> list[str]:
     offset = d.as_of.strftime("%z")
     zone = f"UTC{offset[:3]}:{offset[3:]}" if offset else "часовой пояс не указан"
     calc_text = f"расчёт {calc.isoformat()}" if calc else f"время расчёта {NOT_PASSED}"
-    return [d.part, model_text(d), f"момент прогноза {d.as_of.isoformat()} ({zone}), {calc_text}, "
-                                    f"горизонт до {end.isoformat()}"]
+    return [
+        d.part,
+        model_text(d),
+        f"момент прогноза {d.as_of.isoformat()} ({zone}), {calc_text}, горизонт до {end.isoformat()}",
+    ]
 
 
 def observations_note(d: DocInput) -> str:
     """На каких наблюдениях получен прогноз и что найдено в качестве данных."""
     rep = d.forecast
-    text = (f"Наблюдения: показания A08 до момента {d.as_of.isoformat()} включительно, "
-            f"горизонт 24 ч (U08, U09).")
+    text = f"Наблюдения: показания A08 до момента {d.as_of.isoformat()} включительно, горизонт 24 ч (U08, U09)."
     dq = rep.data_quality if rep else {}
     if not dq:
         return text + f" Качество данных: {NOT_PASSED}."
     dropped = dq.get("dropped_after_as_of") or {}
     resets = dq.get("operating_hours_resets") or []
-    text += (f" После момента отсечено строк A08: {dropped.get('a08_rows', NOT_PASSED)}, событий A09: "
-             f"{dropped.get('a09_events', NOT_PASSED)}. Сбросов наработки: {len(resets)}, разрывов каденции: "
-             f"{len(dq.get('time_gaps') or [])}, дублей: {len(dq.get('duplicates') or [])}.")
+    text += (
+        f" После момента отсечено строк A08: {dropped.get('a08_rows', NOT_PASSED)}, событий A09: "
+        f"{dropped.get('a09_events', NOT_PASSED)}. Сбросов наработки: {len(resets)}, разрывов каденции: "
+        f"{len(dq.get('time_gaps') or [])}, дублей: {len(dq.get('duplicates') or [])}."
+    )
     for reset in resets:
         if isinstance(reset, dict):
-            text += (f" {reset.get('machine_id', '?')}: наработка {reset.get('hours_before', '?')} → "
-                     f"{reset.get('hours_after', '?')} ч в {reset.get('at', '?')} (стык истории и новых показаний).")
+            text += (
+                f" {reset.get('machine_id', '?')}: наработка {reset.get('hours_before', '?')} → "
+                f"{reset.get('hours_after', '?')} ч в {reset.get('at', '?')} (стык истории и новых показаний)."
+            )
     labels = (rep.inputs or {}).get("labels_until") if rep else None
     if labels:
         text += f" Метки отказов известны до {labels}."
@@ -687,11 +771,15 @@ def levels_note(d: DocInput) -> str:
     main = levels.get("inference_model") if isinstance(levels.get("inference_model"), dict) else levels
     if not main or "high" not in main or "medium" not in main:
         return f"Границы уровней риска: {NOT_PASSED}."
-    text = (f"Границы уровней риска (модель прогноза): низкий < {format_risk(main['medium'])} ≤ средний < "
-            f"{format_risk(main['high'])} ≤ высокий.")
+    text = (
+        f"Границы уровней риска (модель прогноза): низкий < {format_risk(main['medium'])} ≤ средний < "
+        f"{format_risk(main['high'])} ≤ высокий."
+    )
     if "high_share" in main and "medium_share" in main:
-        text += (f" Выбраны так, чтобы «высокий» получали {number(main['high_share'], '.0%')}, «средний» — "
-                 f"{number(main['medium_share'], '.0%')} оценок (бюджет тревог)")
+        text += (
+            f" Выбраны так, чтобы «высокий» получали {number(main['high_share'], '.0%')}, «средний» — "
+            f"{number(main['medium_share'], '.0%')} оценок (бюджет тревог)"
+        )
         text += f"; по выборке: {main['chosen_on']}." if main.get("chosen_on") else "."
     return text
 
@@ -706,8 +794,10 @@ def metrics_note(d: DocInput) -> str:
     if undefined:
         parts.append(f"Average Precision (PR-AUC) и ROC-AUC не определены: {note}")
     elif "pr_auc" in m:
-        part = (f"Average Precision (PR-AUC) = {number(m['pr_auc'])} — насколько выше остальных модель ставит моменты, "
-                f"после которых в 24 ч был отказ (1 — идеально)")
+        part = (
+            f"Average Precision (PR-AUC) = {number(m['pr_auc'])} — насколько выше остальных модель ставит моменты, "
+            f"после которых в 24 ч был отказ (1 — идеально)"
+        )
         if "pr_auc_prior" in m:
             part += f"; уровень угадывания = доля таких моментов {number(m['pr_auc_prior'], '.3f')}"
         parts.append(part)
@@ -727,10 +817,12 @@ def metrics_note(d: DocInput) -> str:
             return f"Метрика проверки не рассчитана: {m['not_validated']}."
         return f"Метрика проверки: {NOT_PASSED}."
     text = "Метрика проверки (валидационная модель, период после границы): " + "; ".join(parts) + "."
-    baselines = [f"{BASELINE_RU.get(name, name)} — AP "
-                 + ("не определена" if b["average_precision"] is None else number(b["average_precision"]))
-                 for name, b in (d.forecast.baselines or {}).items()
-                 if isinstance(b, dict) and "average_precision" in b]
+    baselines = [
+        f"{BASELINE_RU.get(name, name)} — AP "
+        + ("не определена" if b["average_precision"] is None else number(b["average_precision"]))
+        for name, b in (d.forecast.baselines or {}).items()
+        if isinstance(b, dict) and "average_precision" in b
+    ]
     if baselines:
         text += " Для сравнения простые правила: " + "; ".join(baselines) + "."
     if m.get("not_validated") and m["not_validated"] not in text:
@@ -749,18 +841,23 @@ def period_note(d: DocInput) -> str:
     if rep.model is not None:
         # trained_on у валидационной модели может содержать и правило проверки — его печатаем отдельно.
         train_rule = re.split(r";\s*валидац", rep.model.trained_on, maxsplit=1)[0].strip()
-        text += (f" Обучение: период {train_rule} (окно метки целиком до границы); объём "
-                 f"{rep.model.n_train} точек, из них {rep.model.n_pos_train} с отказом в следующие 24 ч, "
-                 f"{rep.model.n_events_train} отказов.")
+        text += (
+            f" Обучение: период {train_rule} (окно метки целиком до границы); объём "
+            f"{rep.model.n_train} точек, из них {rep.model.n_pos_train} с отказом в следующие 24 ч, "
+            f"{rep.model.n_events_train} отказов."
+        )
     if "n_val" in m:
         labels = (rep.inputs or {}).get("labels_until")
         until = f" до {labels}" if labels else ""
-        text += (f" Проверка: период t ≥ {split} с полным 24-ч окном{until}; объём {m['n_val']} точек, "
-                 f"из них {m.get('n_val_pos', NOT_PASSED)} с отказом в следующие 24 ч, "
-                 f"{m.get('events_val', NOT_PASSED)} отказов.")
+        text += (
+            f" Проверка: период t ≥ {split} с полным 24-ч окном{until}; объём {m['n_val']} точек, "
+            f"из них {m.get('n_val_pos', NOT_PASSED)} с отказом в следующие 24 ч, "
+            f"{m.get('events_val', NOT_PASSED)} отказов."
+        )
     if rep.inference_model is not None:
-        text += (f" Прогноз выдаёт итоговая модель: {rep.inference_model.trained_on}; "
-                 f"{rep.inference_model.n_train} точек.")
+        text += (
+            f" Прогноз выдаёт итоговая модель: {rep.inference_model.trained_on}; {rep.inference_model.n_train} точек."
+        )
     return text
 
 
@@ -768,24 +865,33 @@ def a07_02_notes(d: DocInput) -> list[str]:
     """Пояснения под таблицей A07_02: данные, наблюдения, уровни, метрика, период, допущения."""
     notes = []
     data_type = data_type_of(d)
-    notes.append(f"Исходные данные A08/A09: {data_type} — учебные данные, не реальная телеметрия (правило 7)."
-                 if data_type else f"Тип исходных данных A08/A09: {NOT_PASSED}.")
+    notes.append(
+        f"Исходные данные A08/A09: {data_type} — учебные данные, не реальная телеметрия (правило 7)."
+        if data_type
+        else f"Тип исходных данных A08/A09: {NOT_PASSED}."
+    )
     notes += [observations_note(d), levels_note(d), metrics_note(d), period_note(d)]
-    notes.append("Риск сравнивается только среди применимых станков после проверки доступности "
-                 "и технологической возможности (U03). Риски меньше 0.001 печатаются в экспоненциальной записи "
-                 "(например, 3.0e-07), чтобы малые различия не превращались в одинаковые нули.")
-    for text in (d.forecast.assumptions if d.forecast else []):
+    notes.append(
+        "Риск сравнивается только среди применимых станков после проверки доступности "
+        "и технологической возможности (U03). Риски меньше 0.001 печатаются в экспоненциальной записи "
+        "(например, 3.0e-07), чтобы малые различия не превращались в одинаковые нули."
+    )
+    for text in d.forecast.assumptions if d.forecast else []:
         notes.append(f"Допущение A6: {humanize(text)}")
     no_risk = [f for f in (d.forecast.forecasts if d.forecast else []) if f.risk is None]
     for item in no_risk:
-        number_ref = [str(i) for i, q in enumerate(d.questions, 1)
-                      if q.origin_agent == "A6" and item.machine_id in q.text]
-        notes.append(f"{item.machine_id}: {risk_cell_text(item).split(' / ')[0]}"
-                     + (f" — см. вопросы {', '.join(number_ref)}." if number_ref else "."))
+        number_ref = [
+            str(i) for i, q in enumerate(d.questions, 1) if q.origin_agent == "A6" and item.machine_id in q.text
+        ]
+        notes.append(
+            f"{item.machine_id}: {risk_cell_text(item).split(' / ')[0]}"
+            + (f" — см. вопросы {', '.join(number_ref)}." if number_ref else ".")
+        )
     held = [op for op in d.route.ops if status_of(d, op) in {"conditional", "blocked"}]
     if held:
-        notes.append("Передать технологу: " + "; ".join(
-            f"{op_label(d, op)} — {status_reason(d, op)}" for op in held) + ".")
+        notes.append(
+            "Передать технологу: " + "; ".join(f"{op_label(d, op)} — {status_reason(d, op)}" for op in held) + "."
+        )
     else:
         notes.append("Операций, требующих решения технолога из-за риска или отсутствия замены, нет.")
     return notes
@@ -793,16 +899,21 @@ def a07_02_notes(d: DocInput) -> list[str]:
 
 # ---------- Вопросы ----------
 
+
 def question_rows(d: DocInput) -> list[list[Cell]]:
     """Перечень вопросов технологу; пустые «что уточнить» и «по умолчанию» помечаются явно."""
     rows = []
     for index, question in enumerate(d.questions, 1):
         missing = f"не указано агентом {question.origin_agent}"
-        rows.append([
-            (str(index), question.qid), (question.origin_agent, None),
-            (SEVERITY_RU.get(question.severity, question.severity), None),
-            (humanize(question.text), None), (", ".join(question.affected_ops) or "—", None),
-            (humanize(question.what_to_clarify) or missing, None),
-            (humanize(question.default_assumed) or missing, None),
-        ])
+        rows.append(
+            [
+                (str(index), question.qid),
+                (question.origin_agent, None),
+                (SEVERITY_RU.get(question.severity, question.severity), None),
+                (humanize(question.text), None),
+                (", ".join(question.affected_ops) or "—", None),
+                (humanize(question.what_to_clarify) or missing, None),
+                (humanize(question.default_assumed) or missing, None),
+            ]
+        )
     return rows

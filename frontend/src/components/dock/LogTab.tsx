@@ -12,6 +12,7 @@ import { PartSwitch, Ref, usePart } from '../kit';
 import { clock, eventRu, invariantRu } from './text';
 import './LogTab.css';
 
+/** Свойства вкладки «Журнал». */
 export interface LogTabProps {
   /** Открытый прогон; null — прогона ещё нет. */
   run: RunSummary | null;
@@ -27,6 +28,7 @@ export const AGENT_ORDER: readonly AgentId[] = ['A1', 'A2', 'A6', 'A3', 'A4', 'A
 /** Состояние агента во время расчёта. */
 export type AgentState = 'wait' | 'run' | 'done' | 'fail';
 
+/** Состояние агента по-русски. */
 export const STATE_RU: Record<AgentState, string> = { wait: 'ждёт', run: 'считает', done: 'готово', fail: 'ошибка' };
 const STATE_DOT: Record<AgentState, string> = { wait: 'off', run: 'warn', done: 'ok', fail: 'bad' };
 const STATE_TONE: Record<AgentState, string> = { wait: 'dim', run: '', done: '', fail: 'bad' };
@@ -83,6 +85,7 @@ export function agentLive(events: readonly JobEvent[]): Record<AgentId, AgentLiv
 /** Режим агента из manifest с заглавной буквы не пишем: это значение столбца, а не фраза. */
 const modeText = (a: AgentTiming | undefined): string => (a?.mode ? ruText(a.mode) : DASH);
 
+/** Таблица агентов: состояние, режим, время и сводка. */
 function Agents({ run, events, running }: { run: RunSummary | null; events: readonly JobEvent[]; running: boolean }) {
   const live = agentLive(events);
   const failed = new Set(events.filter((e) => e.kind === 'failed').map((e) => e.agent));
@@ -125,6 +128,7 @@ function Agents({ run, events, running }: { run: RunSummary | null; events: read
   );
 }
 
+/** Таблица проверок готового прогона. */
 function Checks({ list }: { list: readonly Invariant[] }) {
   return (
     <table className="grid" data-testid="log-checks">
@@ -176,6 +180,7 @@ function eventTitle(e: JobEvent): string {
   return e.iteration && e.iteration > 1 && e.kind === 'started' ? `${text}, итерация ${e.iteration}` : text;
 }
 
+/** Таблица событий журнала. */
 function Events({ events, run, running }: { events: readonly JobEvent[]; run: RunSummary | null; running: boolean }) {
   return (
     <table className="grid" data-testid="log-events">
@@ -203,6 +208,7 @@ function Events({ events, run, running }: { events: readonly JobEvent[]; run: Ru
   );
 }
 
+/** Вкладка «Журнал»: агенты, проверки и события прогона. */
 export function LogTab({ run, events, running }: LogTabProps) {
   // Идущий расчёт показываем по его событиям; готовый прогон — по журналу из manifest
   const shown = running ? events : run?.events?.length ? run.events : run ? [] : events;

@@ -18,7 +18,9 @@ DEMO = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детал�
 
 def test_demo_files_are_marked_and_consistent():
     """Файлы помечены SYNTHETIC; требования CSV сходятся с моделью STEP."""
-    assert all("SYNTHETIC" in row for row in (DEMO / "NP-D1_Требования.csv").read_text(encoding="utf-8-sig").splitlines()[1:])
+    assert all(
+        "SYNTHETIC" in row for row in (DEMO / "NP-D1_Требования.csv").read_text(encoding="utf-8-sig").splitlines()[1:]
+    )
     assert "SYNTHETIC" in (DEMO / "NP-D1_Задание.csv").read_text(encoding="utf-8-sig")
     result = check_kit(DEMO)
     assert result["ok"] and not result["findings"], result["findings"]

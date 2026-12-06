@@ -1,11 +1,10 @@
-// Тесты форматтеров: десятичная запятая, риск со степенью, русские формы, дорожки маршрута.
+// Тесты форматтеров: десятичная запятая, риск со степенью, текст бэкенда, переносы операций, черновик изменений.
 
 import { describe, expect, it } from 'vitest';
 import {
-  agentName, arrowParts, cap, collectChanges, docFileLabel, docKindClass, docLabel, factorValue,
-  fieldValue, fixed, ghostMoves, moment, num, questionParts, reasonRu, sortDocs,
-  opKey, opLabel, opShort, pendingFromRun, plural, risk, riskParts, routeLanes, ruText, runTime, seconds,
-  sortCandidates, textLines, toggleMachine,
+  agentName, cap, collectChanges, docFileLabel, docLabel, factorValue, fieldValue, fixed, ghostMoves, moment, num,
+  pendingFromRun, questionParts, reasonRu, risk, riskParts, ruText, runTime, seconds, sortCandidates, sortDocs,
+  textLines, toggleMachine,
 } from './format';
 import rerunSample from './mock/mock-rerun.json';
 import type { RunSummary } from './types';
@@ -25,7 +24,7 @@ describe('числа', () => {
     expect(fixed(0.1461, 2)).toBe('0,15');
   });
 
-  it('разделитель тысяч везде один: неразрывный пробел U+00A0 (в Onest нет узкого U+202F), минус — «−»', () => {
+  it('разделитель тысяч везде один: неразрывный пробел U+00A0 (не узкий U+202F), минус — «−»', () => {
     for (const s of [num(1007, 0), num(12345.6), fixed(1234, 1), seconds(1234.5)]) {
       expect(s).not.toMatch(/[\u202f\u2009\u2007 ]/);
       expect(s).toMatch(/\d\u00a0\d/);
@@ -102,24 +101,12 @@ describe('текст бэкенда', () => {
     expect(cap('')).toBe('');
   });
 
-  it('стрелка «было → стало» делит подпись', () => {
-    expect(arrowParts('A05_01 M02.available: «yes» → «no»')).toEqual(['A05_01 M02.available: «yes»', '«no»']);
-  });
-
   it('значение поля diff', () => {
     expect(fieldValue('t_batch', 91.6)).toBe('91,6');
     expect(fieldValue('status', 'blocked')).toBe('заблокирована');
     expect(fieldValue('requirement_ids', ['RQ-1', 'RQ-2'])).toBe('RQ-1 RQ-2');
     expect(fieldValue('requirement_ids', [])).toBe('–');
     expect(fieldValue('reason_code', null)).toBe('–');
-  });
-
-  it('русские формы', () => {
-    const f = ['операция', 'операции', 'операций'] as const;
-    expect([1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 112].map((n) => plural(n, f))).toEqual([
-      'операция', 'операции', 'операции', 'операций', 'операций', 'операций', 'операций',
-      'операция', 'операции', 'операций', 'операция', 'операций',
-    ]);
   });
 
   it('моменты и время прогона', () => {
@@ -131,13 +118,6 @@ describe('текст бэкенда', () => {
 });
 
 describe('операции', () => {
-  it('ключи и подписи операции', () => {
-    expect(opKey({ op_code: 'OP10', seq: '010' })).toBe('OP10');
-    expect(opKey({ op_code: null, seq: '060' })).toBe('seq-060');
-    expect(opLabel({ op_code: null, seq: '060' })).toBe('поз. 060');
-    expect(opShort({ op_code: 'OP25', seq: '030' })).toBe('25');
-  });
-
   it('кандидаты: выбран, допустим, выключенный станок, остальные', () => {
     const op = rerun.route!.ops.find((o) => o.op_code === 'OP40')!;
     expect(sortCandidates(op.candidates).map((c) => c.machine)).toEqual(['M01', 'M03', 'M02', 'LOG01', 'Q01']);
@@ -150,16 +130,6 @@ describe('маршрут на образце перезапуска', () => {
     expect(moves).toHaveLength(8);
     expect(moves[0]).toEqual({ key: 'OP10', before: 'M02', after: 'M01' });
     expect(moves.every((m) => m.before === 'M02' && m.after === 'M01')).toBe(true);
-  });
-
-  it('дорожки в порядке A05_01, выключенный M02 остаётся', () => {
-    expect(routeLanes(rerun)).toEqual(['M01', 'M02', 'M03', 'Q01', 'LOG01']);
-  });
-
-  it('дорожка «нет станка» для заблокированной операции', () => {
-    const run = structuredClone(rerun);
-    run.route!.ops[5] = { ...run.route!.ops[5], machine_id: null, status: 'blocked', candidates: [] };
-    expect(routeLanes(run).at(-1)).toBeNull();
   });
 
   it('без diff призраков нет', () => {
@@ -232,15 +202,13 @@ describe('черновик изменений', () => {
 describe('документы', () => {
   const doc = (kind: string, name: string, card_id: string | null) => ({ kind, name, card_id, url: `/runs/x/out/${name}` });
 
-  it('заглушка заблокированной карты отмечена словом и классом', () => {
+  it('заглушка заблокированной карты отмечена словом', () => {
     const stub = doc('ОК-заглушка', 'ОК-060_ЗАБЛОКИРОВАНО.docx', 'ОК-060');
     expect(docLabel(stub)).toBe('ОК-060 заблокирована');
-    expect(docKindClass(stub)).toBe('k-blocked');
     expect(docLabel(doc('ОК', 'ОК-070_OP75.docx', 'ОК-070'))).toBe('ОК-070');
     expect(docLabel(doc('КЭ', 'KE-070_OP60.pdf', 'ОК-070'))).toBe('КЭ к ОК-070');
     expect(docFileLabel('ОК-060_ЗАБЛОКИРОВАНО.docx')).toBe('ОК-060 заблокирована');
     expect(docFileLabel('Сводка_прогноза_A07_02.docx')).toBe('Сводка прогноза A07_02');
-    expect(docKindClass(doc('A07_02', 'Сводка_прогноза_A07_02.docx', null))).toBe('');
   });
 
   it('карты по номеру, документы без номера на месте', () => {

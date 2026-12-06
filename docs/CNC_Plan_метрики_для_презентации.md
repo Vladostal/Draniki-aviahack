@@ -126,6 +126,6 @@ A6 ранжирует риск нового отказа на горизонте
 
 [8] Смета — docs/QWEN_ON_PREM_TCO.md, раздел 4.
 
-[9] Вибрации — docs/DISCO_DAT_format.md, docs/MEETING_2026-12-04_expert.md.
+[9] Вибрации — docs/DISCO_DAT_format.md, docs/notes/2026-12-04_встреча_с_экспертом.md.
 
 [10] KPI — docs/GUIDE.md, «KPI пилота в цехе», docs/METRICS.md и scripts/pilot_metrics.py.

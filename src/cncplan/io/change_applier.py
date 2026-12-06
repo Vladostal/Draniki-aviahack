@@ -17,13 +17,24 @@ from docx import Document
 from pydantic import BaseModel, TypeAdapter
 
 from .kit_loader import (
-    DATE_TIME, MOSCOW, ORDER_LABELS, order_cells, parse_moment, participant_path, read_table, write_table,
+    DATE_TIME,
+    MOSCOW,
+    ORDER_LABELS,
+    order_cells,
+    parse_moment,
+    participant_path,
+    read_table,
+    write_table,
 )
 
 # Ключевой столбец каждой изменяемой таблицы.
 TABLE_KEYS = {
-    "A02": "requirement_id", "A05_01": "machine_id", "A05_02": "operation_id",
-    "A05_03": "transition_id", "A06_01": "resource_id", "A06_02": "cutting_resource_id",
+    "A02": "requirement_id",
+    "A05_01": "machine_id",
+    "A05_02": "operation_id",
+    "A05_03": "transition_id",
+    "A06_01": "resource_id",
+    "A06_02": "cutting_resource_id",
     "A09": "event_id",
 }
 ORDER = "order"
@@ -183,9 +194,9 @@ class KitEditor:
             unknown = set(values) - set(table.columns)
             if unknown:
                 raise ValueError(f"{change.table}: нет столбцов {', '.join(sorted(unknown))}")
-            table.rows[change.key] = {
-                column: cell(values.get(column)) for column in table.columns
-            } | {key_column: change.key}
+            table.rows[change.key] = {column: cell(values.get(column)) for column in table.columns} | {
+                key_column: change.key
+            }
             self.changed.add(change.table)
             return AppliedChange(**change.model_dump(), old=None)
         if row is None:
@@ -259,7 +270,8 @@ def table_of(path: Path, columns: list[str], editor: KitEditor) -> str:
 def read_changes(path: Path, editor: KitEditor) -> list[Change]:
     """Читает файл изменения: JSON-патч (список Change) или CSV-замену любой таблицы.
 
-    CSV сравнивается с текущим состоянием таблицы (после прежних изменений) по всем столбцам: изменённые ячейки, новые и удалённые строки.
+    CSV сравнивается с текущим состоянием таблицы (после прежних изменений) по всем столбцам:
+    изменённые ячейки, новые и удалённые строки.
     Отсутствующий в замене A05_01 станок считается недоступным (available=no), а не удалённым.
     Замена A08 считается новыми показаниями телеметрии.
     """

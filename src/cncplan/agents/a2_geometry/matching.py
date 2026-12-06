@@ -136,10 +136,7 @@ def mismatch_mm(element: Element, rows: list[dict[str, str]]) -> tuple[float, st
         parameter = row["parameter"].casefold()
         nominal = row.get("nominal_or_limit", "")
         for prefix in ("x", "y", "z"):
-            if (
-                parameter in (f"{prefix}_оси", f"{prefix}_центра")
-                and (value := number(nominal)) is not None
-            ):
+            if parameter in (f"{prefix}_оси", f"{prefix}_центра") and (value := number(nominal)) is not None:
                 errors.append(abs(element.position[prefix] - value))
                 located |= prefix in ("x", "y")
         if key := dimension(parameter):
@@ -206,7 +203,7 @@ def match(
                 reasons[element_id] = "база названа не A/B/C; A2 знает только базы A, B, C"
             continue
         if "габарит" in types:
-            dimensions = dict(zip(("габарит_x", "габарит_y", "толщина_z"), part.size()))
+            dimensions = dict(zip(("габарит_x", "габарит_y", "толщина_z"), part.size(), strict=True))
             for row in rows:
                 value = dimensions.get(row["parameter"].casefold())
                 nominal = number(row["nominal_or_limit"]) if value is not None else None
@@ -251,17 +248,13 @@ def match(
                     f"в STEP нет элемента вида {kind_names(kinds)}"
                     + (f" с доступом {side}" if side else "")
                     + (
-                        f"; ближайший {nearest[1]} расходится на {nearest[0]:.3f} мм "
-                        f"(порог {MATCH_TOLERANCE_MM} мм)"
+                        f"; ближайший {nearest[1]} расходится на {nearest[0]:.3f} мм (порог {MATCH_TOLERANCE_MM} мм)"
                         if nearest
                         else ""
                     )
                 )
             elif len(candidates) > 1:
-                reasons[element_id] = (
-                    "подходят несколько элементов STEP: "
-                    + ", ".join(fid for fid, _, _ in candidates)
-                )
+                reasons[element_id] = "подходят несколько элементов STEP: " + ", ".join(fid for fid, _, _ in candidates)
 
     links = []
     for element_id, ids, candidates in hits:
@@ -286,9 +279,6 @@ def match(
     linked = {link.fid for link in links}
     # Причина нужна только группам, у которых остались несвязанные строки.
     reasons = {
-        key: text for key, text in reasons.items()
-        if any(row["requirement_id"] in unmatched for row in groups[key])
+        key: text for key, text in reasons.items() if any(row["requirement_id"] in unmatched for row in groups[key])
     }
-    return MatchResult(
-        links, references, sorted(set(features) - linked), sorted(unmatched), reasons
-    )
+    return MatchResult(links, references, sorted(set(features) - linked), sorted(unmatched), reasons)

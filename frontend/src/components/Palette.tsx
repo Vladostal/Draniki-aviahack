@@ -15,6 +15,7 @@ export interface PalettePart {
   open: () => void;
 }
 
+/** Окно поиска по кодам: объекты открытого прогона и переход к другой детали. */
 export function Palette({ open, onClose, parts = [] }: { open: boolean; onClose: () => void; parts?: readonly PalettePart[] }) {
   const { run, eng, select } = useWorkspace();
   const [query, setQuery] = useState('');

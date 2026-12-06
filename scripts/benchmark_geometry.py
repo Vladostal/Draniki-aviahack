@@ -26,10 +26,21 @@ else:
 
 SEED = 20261205
 BOUNDARY_ID = "SYN-MIX-05"
-BASE = Part("8 отверстий", (140, 110, 16), 8, (
-    (20, 18, 6.6), (50, 18, 6.6), (85, 18, 6.6), (116, 18, 6.6),
-    (20, 92, 6.6), (50, 92, 6.6), (85, 92, 6.6), (115, 92, 10.0),
-))
+BASE = Part(
+    "8 отверстий",
+    (140, 110, 16),
+    8,
+    (
+        (20, 18, 6.6),
+        (50, 18, 6.6),
+        (85, 18, 6.6),
+        (116, 18, 6.6),
+        (20, 92, 6.6),
+        (50, 92, 6.6),
+        (85, 92, 6.6),
+        (115, 92, 10.0),
+    ),
+)
 WITH_POCKET = replace(BASE, title="+ карман", pocket=(67, 55, 42, 30, 4, 5))
 WITH_STEP = replace(WITH_POCKET, title="+ уступ", step=(8, 2))
 WITH_COUNTERBORE = replace(WITH_STEP, title="+ цековка снизу", counterbore=(20, 18, 11, 3))
@@ -38,8 +49,9 @@ PARTS = {
     "SYN-MIX-02": WITH_POCKET,
     "SYN-MIX-03": WITH_STEP,
     "SYN-MIX-04": WITH_COUNTERBORE,
-    BOUNDARY_ID: replace(WITH_COUNTERBORE, title="+ коническая полость",
-                         conical_recess=(112, 55, 2.0, 4.5, 5), expected_status="blocked"),
+    BOUNDARY_ID: replace(
+        WITH_COUNTERBORE, title="+ коническая полость", conical_recess=(112, 55, 2.0, 4.5, 5), expected_status="blocked"
+    ),
 }
 
 
@@ -57,7 +69,8 @@ def generate_suite(folder: Path, template_path: Path) -> tuple[dict, Path]:
             raise ValueError(f"{part_id}: {' '.join(notes)}")
         reference[part_id] = {"run": expected}
         metadata[part_id] = asdict(part) | {
-            "step_faces": sum(1 for _ in subshapes(shape, TopAbs_FACE)), "data_type": "SYNTHETIC",
+            "step_faces": sum(1 for _ in subshapes(shape, TopAbs_FACE)),
+            "data_type": "SYNTHETIC",
         }
     for filename, data in (("reference.json", reference), ("geometry.json", metadata)):
         (folder / filename).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -69,12 +82,25 @@ def run_benchmark(root: Path, common: Path, rounds: list[list[str]]) -> dict:
     synthetic = root / "synthetic-parts"
     ids = [part for round_ids in rounds for part in round_ids] + [BOUNDARY_ID]
     env = os.environ | {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
-    subprocess.run([
-        sys.executable, str(Path(__file__).with_name("benchmark.py")),
-        "--profile", "offline", "--max-api-calls", "0", "--common", str(common),
-        "--reference", str(synthetic / "reference.json"), "--out", str(root / "benchmark"),
-        *(arg for part in ids for arg in ("--kit", str(synthetic / part))),
-    ], check=True, env=env)
+    subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("benchmark.py")),
+            "--profile",
+            "offline",
+            "--max-api-calls",
+            "0",
+            "--common",
+            str(common),
+            "--reference",
+            str(synthetic / "reference.json"),
+            "--out",
+            str(root / "benchmark"),
+            *(arg for part in ids for arg in ("--kit", str(synthetic / part))),
+        ],
+        check=True,
+        env=env,
+    )
     return json.loads((root / "benchmark" / "metrics.json").read_text(encoding="utf-8"))
 
 
@@ -90,29 +116,49 @@ def summarize(data: dict, rounds: list[list[str]], metadata: dict) -> tuple[list
     measurements, boundary_reasons = [], []
     for row, (round_number, part_id) in zip(runs, schedule, strict=True):
         spec = metadata[part_id]
-        if (row["part_id"] != part_id or row["status"] != spec["expected_status"] or not row["validated"]
-                or not row["route_matches_reference"] or row["api"]["calls"] != 0):
+        if (
+            row["part_id"] != part_id
+            or row["status"] != spec["expected_status"]
+            or not row["validated"]
+            or not row["route_matches_reference"]
+            or row["api"]["calls"] != 0
+        ):
             raise ValueError(f"{part_id}: результат прогона не соответствует эталону")
         geometry = row["agents"]["A2"]["quality"]
-        counts = [geometry[key] for key in ("reference_detection", "reference_type_matches",
-                                            "reference_requirement_links", "reference_access_matches")]
+        counts = [
+            geometry[key]
+            for key in (
+                "reference_detection",
+                "reference_type_matches",
+                "reference_requirement_links",
+                "reference_access_matches",
+            )
+        ]
         dimensions = geometry["reference_dims"]
         positions = geometry["reference_positions"]
-        if (any(item["passed"] != item["total"] for item in counts)
-                or dimensions["samples"] != dimensions["expected_samples"] or dimensions["max_mm"] > 1e-6
-                or positions["samples"] != positions["expected_samples"] or positions["max_mm"] > 1e-6):
+        if (
+            any(item["passed"] != item["total"] for item in counts)
+            or dimensions["samples"] != dimensions["expected_samples"]
+            or dimensions["max_mm"] > 1e-6
+            or positions["samples"] != positions["expected_samples"]
+            or positions["max_mm"] > 1e-6
+        ):
             raise ValueError(f"{part_id}: результаты разбора STEP не совпали с эталоном")
         if part_id == BOUNDARY_ID:
             route = Path(row["run_dir"]) / "03_route.json"
             ops = json.loads(route.read_text(encoding="utf-8"))["payload"]["ops"]
-            boundary_reasons = sorted({op["reason_code"] for op in ops if op["status"] == "blocked" and op["reason_code"]})
+            boundary_reasons = sorted(
+                {op["reason_code"] for op in ops if op["status"] == "blocked" and op["reason_code"]}
+            )
             if "UNSUPPORTED_FEATURE" not in boundary_reasons:
                 raise ValueError(f"{BOUNDARY_ID}: не зафиксирована ожидаемая блокировка конической полости")
             continue
         if geometry["unmatched_requirements"] or row["agents"]["A2"]["local_wall_ms"] is None:
             raise ValueError(f"{part_id}: есть несопоставленные требования или отсутствует тайминг A2")
         measurement = {
-            "part_id": part_id, "round": round_number, "step_faces": spec["step_faces"],
+            "part_id": part_id,
+            "round": round_number,
+            "step_faces": spec["step_faces"],
             "operations": row["agents"]["A3"]["quality"]["ops"],
             "pipeline_s": round(row["command_wall_ms"] / 1000, 6),
             "geometry_ms": row["agents"]["A2"]["local_wall_ms"],
@@ -125,16 +171,26 @@ def summarize(data: dict, rounds: list[list[str]], metadata: dict) -> tuple[list
         group = groups[part_id]
         elapsed = [row["pipeline_s"] for row in group]
         geometry = [row["geometry_ms"] for row in group]
-        summary.append({
-            "part_id": part_id, "title": metadata[part_id]["title"], "step_faces": group[0]["step_faces"],
-            "operations": group[0]["operations"], "runs": len(group),
-            "pipeline_median_s": median(elapsed), "pipeline_min_s": min(elapsed), "pipeline_max_s": max(elapsed),
-            "geometry_median_ms": median(geometry), "geometry_min_ms": min(geometry), "geometry_max_ms": max(geometry),
-        })
+        summary.append(
+            {
+                "part_id": part_id,
+                "title": metadata[part_id]["title"],
+                "step_faces": group[0]["step_faces"],
+                "operations": group[0]["operations"],
+                "runs": len(group),
+                "pipeline_median_s": median(elapsed),
+                "pipeline_min_s": min(elapsed),
+                "pipeline_max_s": max(elapsed),
+                "geometry_median_ms": median(geometry),
+                "geometry_min_ms": min(geometry),
+                "geometry_max_ms": max(geometry),
+            }
+        )
     return measurements, summary, boundary_reasons
 
 
 def write_csv(path: Path, rows: list[dict]) -> None:
+    """Пишет строки в CSV (UTF-8 с BOM, как во входных таблицах)."""
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -145,11 +201,14 @@ def write_summary(root: Path, summary: list[dict], reasons: list[str]) -> Path:
     """Пишет отчёт с графиком и ссылками на исходные данные."""
     repetitions = summary[0]["runs"]
     lines = [
-        "# Время прогона для разной геометрии", "",
+        "# Время прогона для разной геометрии",
+        "",
         f"Четыре синтетические плиты 140 × 110 × 16 мм. Прогонов на вариант — {repetitions}.",
         "У всех восемь одинаковых отверстий. Последовательно добавляются карман, уступ и цековка снизу.",
-        "Все шесть агентов работают локально с выключенной LLM. Порядок деталей перемешивается в каждом раунде.", "",
-        "![Медианы времени полного прогона и этапа A2](geometry-runtime.png)", "",
+        "Все шесть агентов работают локально с выключенной LLM. Порядок деталей перемешивается в каждом раунде.",
+        "",
+        "![Медианы времени полного прогона и этапа A2](geometry-runtime.png)",
+        "",
         "| Деталь | Граней STEP | Операций | Полный прогон, медиана | A2, медиана |",
         "|---|---:|---:|---:|---:|",
     ]
@@ -158,12 +217,17 @@ def write_summary(root: Path, summary: list[dict], reasons: list[str]) -> Path:
         geometry = f"{row['geometry_median_ms']:.1f}".replace(".", ",")
         lines.append(f"| {row['title']} | {row['step_faces']} | {row['operations']} | {elapsed} с | {geometry} мс |")
     lines += [
-        "", "Время полного прогона включает запуск CLI и выпуск документов. A2 разбирает STEP и сопоставляет требования.",
+        "",
+        "Время полного прогона включает запуск CLI и выпуск документов. A2 разбирает STEP и сопоставляет требования.",
         "Треугольники на границах шкалы обозначают замеры вне показанного диапазона. Медианы используют все замеры.",
-        "", f"Отдельная коническая полость в `{BOUNDARY_ID}` заблокировала маршрут. Коды — "
-        + ", ".join(f"`{reason}`" for reason in reasons) + ". График сравнивает варианты с завершённым маршрутом.",
-        "", "[Все замеры](measurements.csv) · [Медианы](summary.csv) · [Метрики пайплайна](benchmark/metrics.json)"
-        " · [Синтетические комплекты](synthetic-parts/geometry.json)", "",
+        "",
+        f"Отдельная коническая полость в `{BOUNDARY_ID}` заблокировала маршрут. Коды — "
+        + ", ".join(f"`{reason}`" for reason in reasons)
+        + ". График сравнивает варианты с завершённым маршрутом.",
+        "",
+        "[Все замеры](measurements.csv) · [Медианы](summary.csv) · [Метрики пайплайна](benchmark/metrics.json)"
+        " · [Синтетические комплекты](synthetic-parts/geometry.json)",
+        "",
     ]
     path = root / "summary.md"
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -171,8 +235,11 @@ def write_summary(root: Path, summary: list[dict], reasons: list[str]) -> Path:
 
 
 def main() -> int:
+    """Генерирует синтетические плиты, замеряет прогоны и пишет отчёт с графиком."""
     parser = argparse.ArgumentParser(description="Бенчмарк времени CNC Plan для разной геометрии")
-    parser.add_argument("--kit", required=True, type=Path, help="Комплект для формата A02, общих справочников и прогноза")
+    parser.add_argument(
+        "--kit", required=True, type=Path, help="Комплект для формата A02, общих справочников и прогноза"
+    )
     parser.add_argument("--repeat", type=int, default=7)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
@@ -186,7 +253,10 @@ def main() -> int:
     except ModuleNotFoundError as error:
         if error.name != "matplotlib":
             raise
-        parser.error("Для графика нужен Matplotlib. Используйте uv run --locked --group benchmark или установите matplotlib в окружение.")
+        parser.error(
+            "Для графика нужен Matplotlib. Используйте uv run --locked --group benchmark "
+            "или установите matplotlib в окружение."
+        )
     try:
         root = participant_path(args.out)
         root.mkdir(parents=True, exist_ok=True)

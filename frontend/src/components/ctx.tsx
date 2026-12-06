@@ -8,6 +8,7 @@ import type { Engineering, RunSummary } from '../types';
 /** Вкладки дока под 3D-видом. */
 export type DockTab = 'route' | 'reqs' | 'control' | 'machines' | 'refs' | 'changes' | 'options' | 'questions' | 'log';
 
+/** Общее состояние окна: прогон, инженерные данные, выбор и связанное с ним, действия окна. */
 export interface Workspace {
   run: RunSummary | null;
   eng: Engineering | null;
@@ -26,10 +27,12 @@ export type CenterPinned = 'model' | 'vibro';
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
+/** Контекст окна; значение по умолчанию — окно без прогона, ничего не выбрано. */
 export const WorkspaceContext = createContext<Workspace>({
   run: null, eng: null, sel: { t: 'part' },
   focus: { fids: EMPTY_SET, seqs: EMPTY_SET, reqs: EMPTY_SET, machines: EMPTY_SET, tools: EMPTY_SET },
   select: () => {}, openTab: () => {}, openView: () => {},
 });
 
+/** Состояние окна для панели. */
 export const useWorkspace = (): Workspace => useContext(WorkspaceContext);

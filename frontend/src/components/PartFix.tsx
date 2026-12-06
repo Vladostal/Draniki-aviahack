@@ -11,6 +11,7 @@ import type { KitFileKind, Order } from '../types';
 import { KIND_TITLES, REQUIRED_KINDS, kindOf, mergePicked, readHead, toUpload, type Picked } from '../uploadkit';
 import './UploadKit.css';
 
+/** Свойства окна «Дополнить деталь»: заказ и номер детали в нём. */
 export interface PartFixProps {
   api: Api;
   order: Order;
@@ -22,6 +23,7 @@ export interface PartFixProps {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Окно «Дополнить деталь»: что пришло, чего не хватает, и отправка недостающего. */
 export function PartFix({ api, order, index, onClose, onDone }: PartFixProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);

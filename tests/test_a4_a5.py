@@ -18,21 +18,34 @@ from cncplan.io.kit_loader import load_kit
 ROOT = Path(__file__).resolve().parents[1]
 KITS = ROOT / "data" / "03_Новые_детали_и_чертежи"
 AGENTS = [
-    "--agent", "A2=cncplan.agents.a2_geometry.agent:run",
-    "--agent", "A4=cncplan.agents.a4_process.agent:run",
-    "--agent", "A5=cncplan.agents.a5_docs.agent:run",
+    "--agent",
+    "A2=cncplan.agents.a2_geometry.agent:run",
+    "--agent",
+    "A4=cncplan.agents.a4_process.agent:run",
+    "--agent",
+    "A5=cncplan.agents.a5_docs.agent:run",
 ]
 
 
-def synthetic_forecast(tmp_path: Path, kit_dir: Path, machines=(("M01", 0.05, "low"), ("M02", 0.2, "medium"),
-                                                         ("M03", 0.8, "high"))) -> Path:
+def synthetic_forecast(
+    tmp_path: Path, kit_dir: Path, machines=(("M01", 0.05, "low"), ("M02", 0.2, "medium"), ("M03", 0.8, "high"))
+) -> Path:
     """Минимальный внешний JSON прогноза (только machine_id, as_of, risk, level), SYNTHETIC."""
     kit = load_kit(kit_dir)
     path = tmp_path / "forecast.json"
-    path.write_text(json.dumps({"data_type": "SYNTHETIC", "forecasts": [
-        {"machine_id": m, "as_of": kit.order.as_of.isoformat(), "risk": r, "level": lvl}
-        for m, r, lvl in machines
-    ]}, ensure_ascii=False), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "data_type": "SYNTHETIC",
+                "forecasts": [
+                    {"machine_id": m, "as_of": kit.order.as_of.isoformat(), "risk": r, "level": lvl}
+                    for m, r, lvl in machines
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -57,15 +70,32 @@ def docx_text(path: Path) -> str:
 def empty_cells(path: Path) -> list[str]:
     """Адреса пустых ячеек таблиц DOCX."""
     doc = Document(path)
-    return [f"T{t}R{r}C{c}" for t, table in enumerate(doc.tables) for r, row in enumerate(table.rows)
-            for c, cell in enumerate(row.cells) if not cell.text.strip()]
+    return [
+        f"T{t}R{r}C{c}"
+        for t, table in enumerate(doc.tables)
+        for r, row in enumerate(table.rows)
+        for c, cell in enumerate(row.cells)
+        if not cell.text.strip()
+    ]
 
 
 def run_kit(tmp_path, capsys, kit_dir: Path, forecast: Path | None = None) -> Path:
     """Полный прогон комплекта с A2, A4, A5; прогноз — минимальный SYNTHETIC JSON или переданный."""
     forecast = forecast or synthetic_forecast(tmp_path, kit_dir)
-    status = main(["run", "--kit", str(kit_dir), "--forecast", str(forecast), "--llm", "none",
-                   "--output", str(tmp_path / "runs"), *AGENTS])
+    status = main(
+        [
+            "run",
+            "--kit",
+            str(kit_dir),
+            "--forecast",
+            str(forecast),
+            "--llm",
+            "none",
+            "--output",
+            str(tmp_path / "runs"),
+            *AGENTS,
+        ]
+    )
     captured = capsys.readouterr()
     assert status == 0, captured.err
     result = json.loads(captured.out)
@@ -98,9 +128,14 @@ def test_full_kit_on_every_part(tmp_path, capsys, team):
                 assert not kit.transitions[tr["tid"]]["cutting_resource_id"]
                 continue
             row = kit.modes[mode["cutting_resource_id"]]
-            assert float(row["n_min_rpm"]) <= mode["n"]["value"] <= min(float(row["n_max_rpm"]), machine.max_spindle_rpm)
-            assert float(row["feed_min_mm_min"]) <= mode["F"]["value"] <= min(
-                float(row["feed_max_mm_min"]), machine.max_feed_mm_min)
+            assert (
+                float(row["n_min_rpm"]) <= mode["n"]["value"] <= min(float(row["n_max_rpm"]), machine.max_spindle_rpm)
+            )
+            assert (
+                float(row["feed_min_mm_min"])
+                <= mode["F"]["value"]
+                <= min(float(row["feed_max_mm_min"]), machine.max_feed_mm_min)
+            )
             if mode["ap"]:
                 assert mode["ap"]["value"] <= float(row["ap_max_mm"])
             assert mode["n"]["sources"], "у числа должен быть источник"
@@ -142,8 +177,9 @@ def test_reamed_hole_chain_np03(tmp_path, capsys):
     run_dir = run_kit(tmp_path, capsys, KITS / "Команда_3")
     kit = load_kit(KITS / "Команда_3")
     process = payload(run_dir, "04_process.json")
-    reaming = next(card for card in process["op_cards"]
-                   if any("разверн" in tr["text"].casefold() for tr in card["transitions"]))
+    reaming = next(
+        card for card in process["op_cards"] if any("разверн" in tr["text"].casefold() for tr in card["transitions"])
+    )
     tr = reaming["transitions"][0]
     mode_row = kit.modes[tr["mode"]["cutting_resource_id"]]
     assert tr["tool_id"] == mode_row["tool_id"] == kit.transitions[tr["tid"]]["tool_id"]
@@ -154,16 +190,16 @@ def test_reamed_hole_chain_np03(tmp_path, capsys):
     assert "10,000–10,015" in line["criterion_text"]
     assert f"п.{line['line_no']}" in tr["control_text"]
     # Предварительное сверление не получает итоговый размер развёртки.
-    drilling = next(card for card in process["op_cards"] if card["seq"] < reaming["seq"]
-                    and diameter in card["requirement_ids"])
+    drilling = next(
+        card for card in process["op_cards"] if card["seq"] < reaming["seq"] and diameter in card["requirement_ids"]
+    )
     assert all(diameter not in t["requirement_refs"] for t in drilling["transitions"])
     files = payload(run_dir, "05_docs.json")["files"]
     sketch = next(item for item in files if item["kind"] == "КЭ")
     pdf = run_dir / sketch["path"]
     assert pdf.read_bytes().startswith(b"%PDF-") and sketch["card_id"] == reaming["card_id"]
-    operation_card = next(run_dir.joinpath("out").glob(f'{reaming["card_id"]}_*.docx'))
-    assert any(rel.target_ref == pdf.name for rel in Document(operation_card).part.rels.values()
-               if rel.is_external)
+    operation_card = next(run_dir.joinpath("out").glob(f"{reaming['card_id']}_*.docx"))
+    assert any(rel.target_ref == pdf.name for rel in Document(operation_card).part.rels.values() if rel.is_external)
     assert f'href="{pdf.name}"' in (pdf.parent / "Комплект_ТД.html").read_text(encoding="utf-8")
 
 
@@ -174,7 +210,9 @@ def test_machine_removal_keeps_documents(tmp_path, capsys):
     second = Path(json.loads(capsys.readouterr().out)["run_dir"])
     cards = payload(second, "04_process.json")["op_cards"]
     assert cards and all(card["machine"] != "M01" for card in cards)
-    assert "M01" not in {row.cells[3].text.split("\n")[0] for row in Document(second / "out" / "МК.docx").tables[0].rows[1:]}
+    assert "M01" not in {
+        row.cells[3].text.split("\n")[0] for row in Document(second / "out" / "МК.docx").tables[0].rows[1:]
+    }
 
     assert main(["rerun", "--base", str(second), "--set", "A05_01.M02.available=no"]) == 0
     third = json.loads(capsys.readouterr().out)
@@ -185,7 +223,9 @@ def test_machine_removal_keeps_documents(tmp_path, capsys):
     docs = payload(third_dir, "05_docs.json")
     names = {Path(item["path"]).name for item in docs["files"]}
     assert all(f"{card['card_id']}_ЗАБЛОКИРОВАНО.docx" in names for card in blocked)
-    mk_text = "\n".join(cell.text for row in Document(third_dir / "out" / "МК.docx").tables[0].rows for cell in row.cells)
+    mk_text = "\n".join(
+        cell.text for row in Document(third_dir / "out" / "МК.docx").tables[0].rows for cell in row.cells
+    )
     assert "ЗАБЛОКИРОВАНО" in mk_text
     questions = Document(third_dir / "out" / "Вопросы_технологу.docx").tables[0]
     assert any(row.cells[2].text == "блокирует" for row in questions.rows[1:])
@@ -193,8 +233,12 @@ def test_machine_removal_keeps_documents(tmp_path, capsys):
     # Коды причин не попадают в документы; сводка показывает изменённые условия «было → стало».
     out = third_dir / "out"
     codes = re.compile(r"\b(NOT_AVAILABLE|NOT_ALLOWED_A05|NO_APPLICABLE_MACHINE|ACTIVE_FAILURE|BANNED_BY_A4)\b")
-    for name in ["МК.docx", "Сводка_прогноза_A07_02.docx", "Сводка_исходных_данных.docx",
-                 *(f"{card['card_id']}_ЗАБЛОКИРОВАНО.docx" for card in blocked)]:
+    for name in [
+        "МК.docx",
+        "Сводка_прогноза_A07_02.docx",
+        "Сводка_исходных_данных.docx",
+        *(f"{card['card_id']}_ЗАБЛОКИРОВАНО.docx" for card in blocked),
+    ]:
         text = docx_text(out / name)
         assert not codes.search(text), (name, codes.search(text))
         assert "None" not in text, name
@@ -203,7 +247,9 @@ def test_machine_removal_keeps_documents(tmp_path, capsys):
     assert "Ограничения решения и что проверить технологу" in summary
 
     # ОК, которую A4 выпустил условной (базы в заблокированных операциях), в МК тоже «условно».
-    conditional = [card for card in payload(third_dir, "04_process.json")["op_cards"] if card["status"] == "conditional"]
+    conditional = [
+        card for card in payload(third_dir, "04_process.json")["op_cards"] if card["status"] == "conditional"
+    ]
     assert conditional
     mk_rows = {row.cells[0].text.split("\n")[0]: row for row in Document(out / "МК.docx").tables[0].rows[1:]}
     assert all("условно" in mk_rows[card["seq"]].cells[3].text for card in conditional)
@@ -248,9 +294,14 @@ def test_a6_questions_reach_documents(tmp_path, capsys):
                 item.risk, item.level, item.status = None, "unknown", "in_failure"
                 item.top_factors, item.data_flags = [], ["in_failure_at_as_of"]
                 item.question = f"{failed}: отказ активен на момент прогноза (SYNTHETIC)."
-        question = Question(qid="A6-RESET-SYNTHETIC", origin_agent="A6", severity="warn",
-                            text="Наработка уменьшилась на стыке истории (SYNTHETIC).",
-                            what_to_clarify="Подтвердить замену счётчика", default_assumed="Приращение — пропуск")
+        question = Question(
+            qid="A6-RESET-SYNTHETIC",
+            origin_agent="A6",
+            severity="warn",
+            text="Наработка уменьшилась на стыке истории (SYNTHETIC).",
+            what_to_clarify="Подтвердить замену счётчика",
+            default_assumed="Приращение — пропуск",
+        )
         report.questions = [question]
         envelope.questions = [question]
 
@@ -282,13 +333,20 @@ def test_every_reason_code_has_russian_text():
     from cncplan.agents.a5_docs.content import REASON_RU
 
     src = ROOT / "src" / "cncplan"
-    files = [src / "agents" / "a3_route.py", src / "orchestrator" / "runner.py",
-             *(src / "agents" / "a4_process").glob("*.py")]
+    files = [
+        src / "agents" / "a3_route.py",
+        src / "orchestrator" / "runner.py",
+        *(src / "agents" / "a4_process").glob("*.py"),
+    ]
     literal = re.compile(r"\"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\"")
     table = re.compile(r"A\d\d_\d\d")
     not_reasons = {"ANTHROPIC_API_KEY"}  # имя переменной окружения в раннере, не код причины
-    codes = {code for path in files for code in literal.findall(path.read_text(encoding="utf-8"))
-             if not table.fullmatch(code)} - not_reasons
+    codes = {
+        code
+        for path in files
+        for code in literal.findall(path.read_text(encoding="utf-8"))
+        if not table.fullmatch(code)
+    } - not_reasons
     assert {"NOT_IN_A05_01", "UNLINKED_REQUIREMENT", "REPLAN_LIMIT", "RPM_RANGE_EMPTY"} <= codes
     assert not codes - REASON_RU.keys(), sorted(codes - REASON_RU.keys())
     assert "замены нет" not in REASON_RU["HIGH_RISK"]
@@ -326,8 +384,23 @@ def test_split_position_and_blocked_inspection_in_documents(tmp_path, capsys, mo
     monkeypatch.syspath_prepend(str(tmp_path))
     kit_dir = KITS / "Команда_3"
     agents = [*AGENTS[:2], "--agent", "A4=syn_a4_partial:check", *AGENTS[4:]]
-    assert main(["run", "--kit", str(kit_dir), "--forecast", str(synthetic_forecast(tmp_path, kit_dir)),
-                 "--llm", "none", "--output", str(tmp_path / "runs"), *agents]) == 0
+    assert (
+        main(
+            [
+                "run",
+                "--kit",
+                str(kit_dir),
+                "--forecast",
+                str(synthetic_forecast(tmp_path, kit_dir)),
+                "--llm",
+                "none",
+                "--output",
+                str(tmp_path / "runs"),
+                *agents,
+            ]
+        )
+        == 0
+    )
     result = json.loads(capsys.readouterr().out)
     run_dir = Path(result["run_dir"])
     assert result["status"] == "blocked"
@@ -344,7 +417,9 @@ def test_split_position_and_blocked_inspection_in_documents(tmp_path, capsys, mo
     for name in [f"{stub['card_id']}_ЗАБЛОКИРОВАНО.docx", "МК.docx"]:
         text = docx_text(run_dir / "out" / name)
         assert "None" not in text and not codes.search(text), name
-    assert "диаметр инструмента больше ширины элемента" in docx_text(run_dir / "out" / f"{stub['card_id']}_ЗАБЛОКИРОВАНО.docx")
+    assert "диаметр инструмента больше ширины элемента" in docx_text(
+        run_dir / "out" / f"{stub['card_id']}_ЗАБЛОКИРОВАНО.docx"
+    )
 
     # Рабочее место контроля недоступно: одна ОК ТК «заблокирована», без отдельной заглушки OP80.
     inspection = next(op for op in route["ops"] if op["op_code"] == "OP80")
@@ -412,9 +487,11 @@ def test_change_rows_print_rows_as_text():
 
     from cncplan.agents.a5_docs.render_docx import change_rows
 
-    changes = [{"table": "A05_01", "key": "X9", "op": "drop", "old": {"machine_id": "X9", "available": "yes"}},
-               {"table": "A06_01", "key": "Y9", "op": "add", "value": {"tool_id": "Y9", "dia_mm": "4"}},
-               {"table": "A05_01", "key": "X8", "field": "available", "op": "set", "old": "yes", "value": "no"}]
+    changes = [
+        {"table": "A05_01", "key": "X9", "op": "drop", "old": {"machine_id": "X9", "available": "yes"}},
+        {"table": "A06_01", "key": "Y9", "op": "add", "value": {"tool_id": "Y9", "dia_mm": "4"}},
+        {"table": "A05_01", "key": "X8", "field": "available", "op": "set", "old": "yes", "value": "no"},
+    ]
     rows = [[text for text, _ in row] for row in change_rows(SimpleNamespace(manifest={"changes": changes}))]
     assert rows[0] == ["A05_01.X9", "строка X9: machine_id=X9; available=yes", "удалена строка X9"]
     assert rows[1] == ["A06_01.Y9", "строки не было", "добавлена строка Y9: tool_id=Y9; dia_mm=4"]
@@ -427,8 +504,11 @@ def test_summary_limitations_cover_all_areas(tmp_path, capsys):
     в документах нет английских ключей размеров и статусов A6; после --drop строка печатается текстом."""
     kit_dir = KITS / "Команда_3"
     run_dir = run_kit(tmp_path, capsys, kit_dir, real_forecast(tmp_path, kit_dir))
-    table = next(t for t in Document(run_dir / "out" / "Сводка_исходных_данных.docx").tables
-                 if t.rows[0].cells[1].text.startswith("Ограничение"))
+    table = next(
+        t
+        for t in Document(run_dir / "out" / "Сводка_исходных_данных.docx").tables
+        if t.rows[0].cells[1].text.startswith("Ограничение")
+    )
     section = "\n".join(row.cells[1].text for row in table.rows[1:])
     for area in ("Геометрия:", "Маршрут:", "Режимы:", "Контроль:"):
         assert area in section, area

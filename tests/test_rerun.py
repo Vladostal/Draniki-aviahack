@@ -91,6 +91,7 @@ def test_default_run_uses_builtin_adapters(base):
 
 def test_a6_model_failure_preserves_facts_and_retries(tmp_path, monkeypatch):
     """SYNTHETIC: сбой обучения оставляет подтверждённый отказ, маршрут и документы."""
+
     def broken_model(_points):
         raise RuntimeError("SYNTHETIC: сбой обучения A6")
 
@@ -98,8 +99,16 @@ def test_a6_model_failure_preserves_facts_and_retries(tmp_path, monkeypatch):
     with monkeypatch.context() as model:
         model.setattr(a6_pipeline, "_train", broken_model)
         code, result, err = cli(
-            "run", "--kit", KIT, "--llm", "none", "--as-of", moment,
-            "--output", tmp_path, "--require-ready",
+            "run",
+            "--kit",
+            KIT,
+            "--llm",
+            "none",
+            "--as-of",
+            moment,
+            "--output",
+            tmp_path,
+            "--require-ready",
         )
     assert code == 3 and result["status"] == "complete", err
     assert result["readiness"]["status"] == "review_required"
@@ -139,8 +148,17 @@ def test_a09_excludes_failed_machine_without_usable_a08(tmp_path, a08):
         history.write_bytes(b"\xff")
 
     code, result, err = cli(
-        "run", "--kit", KIT, "--common", common, "--llm", "none",
-        "--as-of", "2026-11-20T18:00:00+03:00", "--output", tmp_path / "runs",
+        "run",
+        "--kit",
+        KIT,
+        "--common",
+        common,
+        "--llm",
+        "none",
+        "--as-of",
+        "2026-11-20T18:00:00+03:00",
+        "--output",
+        tmp_path / "runs",
     )
     assert code == 0 and result["status"] == "complete", err
     run_dir = Path(result["run_dir"])
@@ -172,7 +190,11 @@ def test_rerun_machine_unavailable(base, tmp_path):
     manifest = read_json(run_dir / "manifest.json")
     change = manifest["changes"][0]
     assert (change["table"], change["key"], change["field"], change["old"], change["value"]) == (
-        "A05_01", "M02", "available", "yes", "no",
+        "A05_01",
+        "M02",
+        "available",
+        "yes",
+        "no",
     )
     original = load_kit(KIT).path("A05_01")
     copy = run_dir / "inputs" / original.name
@@ -209,16 +231,42 @@ def test_rerun_after_code_change_recomputes(base, tmp_path):
     assert all(op["machine_id"] != "M02" for op in ops(run_dir).values())
 
 
-@pytest.mark.parametrize(("changes", "status", "code", "reason"), [
-    (["--set", "A05_01.M02.available=no", "--as-of", "2026-11-20T15:00:00+03:00"],
-     "complete", "review_required", "conditional_operations"),
-    (["--set", "A05_01.M01.available=no", "--set", "A05_01.M02.available=no",
-      "--set", "A05_01.M03.available=no"], "blocked", "blocked", "blocked_operations"),
-    (["--set", "A06_01.INS-04.description=Нутромер 10.01…12 мм, шаг 0.001 мм"],
-     "complete", "review_required", "technologist_review"),
-    (["--set", "A06_01.INS-04.description=SYNTHETIC без диапазона и шага"],
-     "complete", "review_required", "technologist_review"),
-])
+@pytest.mark.parametrize(
+    ("changes", "status", "code", "reason"),
+    [
+        (
+            ["--set", "A05_01.M02.available=no", "--as-of", "2026-11-20T15:00:00+03:00"],
+            "complete",
+            "review_required",
+            "conditional_operations",
+        ),
+        (
+            [
+                "--set",
+                "A05_01.M01.available=no",
+                "--set",
+                "A05_01.M02.available=no",
+                "--set",
+                "A05_01.M03.available=no",
+            ],
+            "blocked",
+            "blocked",
+            "blocked_operations",
+        ),
+        (
+            ["--set", "A06_01.INS-04.description=Нутромер 10.01…12 мм, шаг 0.001 мм"],
+            "complete",
+            "review_required",
+            "technologist_review",
+        ),
+        (
+            ["--set", "A06_01.INS-04.description=SYNTHETIC без диапазона и шага"],
+            "complete",
+            "review_required",
+            "technologist_review",
+        ),
+    ],
+)
 def test_require_ready_uses_post_document_assessment(base, tmp_path, changes, status, code, reason):
     """Строгий CLI сохраняет пакет и причины для условного или заблокированного расчёта."""
     rc, result, err = cli("rerun", "--base", base, "--output", tmp_path, "--require-ready", *changes)
@@ -256,14 +304,21 @@ def test_invalid_artifact_overrides_complete_status(monkeypatch, tmp_path):
     rc, result, err = cli("run", "--kit", KIT, "--output", tmp_path, "--llm", "none")
     assert rc == 1, err
     assert result["status"] == "invalid" and result["readiness"]["status"] == "blocked"
-    assert any(item["code"] == "documents_verified" and "SHA-256" in str(item["details"])
-               for item in result["readiness"]["reasons"])
+    assert any(
+        item["code"] == "documents_verified" and "SHA-256" in str(item["details"])
+        for item in result["readiness"]["reasons"]
+    )
 
 
 def test_rerun_spindle_limit_reaches_a4(base, tmp_path):
     """Снижен предел оборотов: A4 видит изменённую A05_01, режимы не выше нового предела."""
     run_dir, result, _ = rerun(
-        base, tmp_path, "--set", "A05_01.M01.available=no", "--set", "A05_01.M02.max_spindle_rpm=2500",
+        base,
+        tmp_path,
+        "--set",
+        "A05_01.M01.available=no",
+        "--set",
+        "A05_01.M02.max_spindle_rpm=2500",
     )
     checks = {check["check_id"]: check for check in read_json(run_dir / "invariants.json")}
     assert checks["mode_within_machine_limits"]["ok"], checks
@@ -281,8 +336,7 @@ def test_rerun_drop_tool_blocks_operation(base, tmp_path):
     """Удалён инструмент из A06_01: прогон не падает, операция заблокирована, есть замечание и вопрос."""
     kit = load_kit(KIT)
     tool = next(
-        row["tool_id"] for row in kit.transitions.values()
-        if row["tool_id"] and row["operation_id"] in {"OP50", "OP60"}
+        row["tool_id"] for row in kit.transitions.values() if row["tool_id"] and row["operation_id"] in {"OP50", "OP60"}
     )
     run_dir, result, _ = rerun(base, tmp_path, "--drop", f"A06_01.{tool}")
     assert result["status"] == "blocked"
@@ -346,9 +400,14 @@ def test_csv_replacement_keeps_all_columns(base, tmp_path):
 def test_json_patch_and_unknown_table(base, tmp_path):
     """JSON-патч любой таблицы применяется; неизвестная таблица — понятная ошибка."""
     patch = tmp_path / "patch.json"
-    patch.write_text(json.dumps([
-        {"table": "A05_02", "key": "OP25", "field": "piece_min", "value": "9.5"},
-    ]), encoding="utf-8")
+    patch.write_text(
+        json.dumps(
+            [
+                {"table": "A05_02", "key": "OP25", "field": "piece_min", "value": "9.5"},
+            ]
+        ),
+        encoding="utf-8",
+    )
     code, changes, err = cli("rerun", "--base", base, "--change", patch, "--dry-run")
     assert code == 0, err
     assert changes[0]["old"] != "9.5" and changes[0]["value"] == "9.5"
@@ -385,8 +444,18 @@ def test_control_kit_flag(tmp_path):
     code, result, err = cli("doctor", "--kit", folder, "--common", COMMON, "--allow-control-kit")
     assert code == 0 and result["status"] == "ok", err
     code, result, err = cli(
-        "run", "--kit", folder, "--common", COMMON, "--allow-control-kit", "--llm", "none",
-        "--agent", "A4=none", "--output", tmp_path / "runs",
+        "run",
+        "--kit",
+        folder,
+        "--common",
+        COMMON,
+        "--allow-control-kit",
+        "--llm",
+        "none",
+        "--agent",
+        "A4=none",
+        "--output",
+        tmp_path / "runs",
     )
     assert code == 0, err
     run_dir = Path(result["run_dir"])
@@ -430,16 +499,22 @@ def test_check_forecast_missing_machine_is_issue():
     kit = load_kit(KIT)
     machines = kit.machine_tool_ids()
     as_of = kit.order.as_of
-    report = ForecastReport(data_type="SYNTHETIC", forecasts=[
-        MachineForecast(machine_id=machines[0], as_of=as_of, risk=0.1, level="low"),
-        MachineForecast(machine_id="X-SYNTHETIC", as_of=as_of, risk=0.1, level="low"),
-    ])
+    report = ForecastReport(
+        data_type="SYNTHETIC",
+        forecasts=[
+            MachineForecast(machine_id=machines[0], as_of=as_of, risk=0.1, level="low"),
+            MachineForecast(machine_id="X-SYNTHETIC", as_of=as_of, risk=0.1, level="low"),
+        ],
+    )
     issues = check_forecast(kit, as_of, report)
     assert any(machines[1] in issue for issue in issues)
     assert any("X-SYNTHETIC" in issue for issue in issues)
-    shifted = ForecastReport(data_type="SYNTHETIC", forecasts=[
-        MachineForecast(machine_id=machines[0], as_of=as_of.replace(hour=12), risk=0.1, level="low"),
-    ])
+    shifted = ForecastReport(
+        data_type="SYNTHETIC",
+        forecasts=[
+            MachineForecast(machine_id=machines[0], as_of=as_of.replace(hour=12), risk=0.1, level="low"),
+        ],
+    )
     with pytest.raises(ValueError, match="момент прогноза"):
         check_forecast(kit, as_of, shifted)
 
@@ -482,8 +557,17 @@ def test_replan_limit_blocks_with_question(tmp_path, monkeypatch):
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     code, result, err = cli(
-        "run", "--kit", KIT, "--llm", "none", "--output", tmp_path / "runs",
-        "--agent", "A4=synthetic_a4:check", "--agent", "A5=none",
+        "run",
+        "--kit",
+        KIT,
+        "--llm",
+        "none",
+        "--output",
+        tmp_path / "runs",
+        "--agent",
+        "A4=synthetic_a4:check",
+        "--agent",
+        "A5=none",
     )
     run_dir = Path(result["run_dir"])
     assert code == 0, err
@@ -504,11 +588,14 @@ def test_external_a6_envelope_accepted(tmp_path):
     assert envelope.agent == "A6" and envelope.payload.forecasts
 
 
-@pytest.mark.parametrize("text, label", [
-    ("28.11.2026 9:00 мск", "Момент прогноза"),
-    ("2026-11-28T09:00+03:00", "Момент прогноза"),
-    ("28.11.2026 09:00 мск", "Момент прогноза (МСК)"),
-])
+@pytest.mark.parametrize(
+    "text, label",
+    [
+        ("28.11.2026 9:00 мск", "Момент прогноза"),
+        ("2026-11-28T09:00+03:00", "Момент прогноза"),
+        ("28.11.2026 09:00 мск", "Момент прогноза (МСК)"),
+    ],
+)
 def test_read_order_variants(tmp_path, text, label):
     """SYNTHETIC-варианты записи момента прогноза в задании разбираются одинаково."""
     target = tmp_path / "Задание.docx"
@@ -571,7 +658,15 @@ def test_replan_limit_reruns_a4_on_blocked_route(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(runner, "MAX_ITERATIONS", 1)
     code, result, err = cli(
-        "run", "--kit", KIT, "--llm", "none", "--output", tmp_path / "runs", "--agent", "A4=syn_a4_limit:check",
+        "run",
+        "--kit",
+        KIT,
+        "--llm",
+        "none",
+        "--output",
+        tmp_path / "runs",
+        "--agent",
+        "A4=syn_a4_limit:check",
     )
     assert code == 0, err
     run_dir = Path(result["run_dir"])
@@ -587,9 +682,7 @@ def test_replan_limit_reruns_a4_on_blocked_route(tmp_path, monkeypatch):
     assert all(check["ok"] for check in read_json(run_dir / "invariants.json"))
     docs = read_json(run_dir / "05_docs.json")["payload"]
     assert docs["links_ok"]
-    text = "\n".join(
-        [p.text for p in Document(run_dir / "out" / f"{stub['card_id']}_ЗАБЛОКИРОВАНО.docx").paragraphs]
-    )
+    text = "\n".join([p.text for p in Document(run_dir / "out" / f"{stub['card_id']}_ЗАБЛОКИРОВАНО.docx").paragraphs])
     assert "лимиту итераций" in text and "диаметр инструмента больше ширины" in text
     assert "REPLAN_LIMIT" not in text and "None" not in text
 
@@ -624,8 +717,9 @@ def test_mode_limits_checked_on_every_transition(base):
         return next(c for c in checks if c.check_id == "mode_within_machine_limits").details
 
     assert limits(lambda cards: None) == []
-    index, card = next((i, c) for i, c in reversed(list(enumerate(original["op_cards"])))
-                       if any(tr["mode"] for tr in c["transitions"]))
+    index, card = next(
+        (i, c) for i, c in reversed(list(enumerate(original["op_cards"]))) if any(tr["mode"] for tr in c["transitions"])
+    )
     last = next(i for i, tr in reversed(list(enumerate(card["transitions"]))) if tr["mode"])
     machine = kit.machines[card["machine"]]
 
@@ -663,9 +757,12 @@ def test_rerun_tolerance_change_shows_in_cards(base, tmp_path):
         tr.get("control_text") or "" for card in process["op_cards"] for tr in card.get("transitions") or []
     )
     line = next(
-        item for item in process["inspection_card"]["lines"]
-        if item.get("lower") is not None and item.get("upper") is not None
-        and item["upper"] > item["lower"] and f"{item['requirement_id']} " in controls
+        item
+        for item in process["inspection_card"]["lines"]
+        if item.get("lower") is not None
+        and item.get("upper") is not None
+        and item["upper"] > item["lower"]
+        and f"{item['requirement_id']} " in controls
     )
     rq = line["requirement_id"]
     row = next(row for row in read_table(load_kit(KIT).path("A02"))[1] if row["requirement_id"] == rq)
@@ -692,9 +789,12 @@ def test_machine_change_reason_uses_route_decision(base, tmp_path):
     for candidate in op.candidates:
         if candidate.machine == other:
             candidate.verdict = "feasible"
-    new = RouteOperation.model_validate(op.model_dump() | {
-        "decision": RouteDecision(rule_ids=[], risk_effect="SYNTHETIC: меньше перемещений OP15").model_dump(),
-    })
+    new = RouteOperation.model_validate(
+        op.model_dump()
+        | {
+            "decision": RouteDecision(rule_ids=[], risk_effect="SYNTHETIC: меньше перемещений OP15").model_dump(),
+        }
+    )
     reason = change_reason(old, new)
     assert "SYNTHETIC: меньше перемещений OP15" in reason and "риск/порядок выбора" not in reason
 
@@ -706,7 +806,14 @@ def test_relative_telemetry_path_saved_absolute(base, tmp_path, monkeypatch):
     shutil.copyfile(telemetry, tmp_path / "chg" / "tele.csv")
     monkeypatch.chdir(tmp_path)
     code, result, err = cli(
-        "rerun", "--base", base, "--output", tmp_path / "rerun", "--telemetry", "chg/tele.csv", "--dry-run",
+        "rerun",
+        "--base",
+        base,
+        "--output",
+        tmp_path / "rerun",
+        "--telemetry",
+        "chg/tele.csv",
+        "--dry-run",
     )
     assert code == 0, err
     change = next(item for item in result if item["table"] != "order")
@@ -754,5 +861,4 @@ def test_rerun_uses_relocated_input_snapshots(base, tmp_path):
     assert result["readiness"]["status"] == "ready"
     assert {"cache_hit"} <= kinds(updated, "A2") & kinds(updated, "A6")
     for name in ("02_geometry.json", "06_forecast.json"):
-        assert all(Path(ref["file"]).is_relative_to(updated / "inputs")
-                   for ref in read_json(updated / name)["sources"])
+        assert all(Path(ref["file"]).is_relative_to(updated / "inputs") for ref in read_json(updated / name)["sources"])

@@ -32,24 +32,65 @@ except ModuleNotFoundError:  # запуск файлом: python scripts/make_sh
 NOTE = "SYNTHETIC: цех 2"
 # Детали заказа: габарит, партия, отверстия (X, Y, Ø), карман, уступ, цековка — как в генераторе деталей.
 PARTS = {
-    "U2-01": Part("Крышка с карманом", (140, 90, 14), 16,
-                  ((12, 12, 5.5), (128, 12, 5.5), (12, 78, 5.5), (128, 78, 5.5)), (70, 45, 60, 36, 5, 4)),
-    "U2-02": Part("Кронштейн с точным отверстием и уступом", (110, 70, 20), 30,
-                  ((15, 15, 5.5), (15, 55, 5.5), (60, 15, 5.5), (86, 48, 12)), step=(10, 3), precise_dia=12),
-    "U2-03": Part("Плита с цековкой снизу", (120, 80, 16), 12,
-                  ((20, 20, 5.5), (100, 20, 5.5), (60, 60, 5.5)), counterbore=(20, 20, 14, 5)),
-    "U2-04": Part("Корпусная плита (только большой центр)", (260, 180, 24), 6,
-                  tuple((x, y, 5.5) for y in (16, 164) for x in (16, 130, 244)), (130, 90, 120, 80, 8, 6)),
-    "U2-05": Part("Планка с отверстием вне оснастки цеха", (90, 50, 12), 10,
-                  ((15, 25, 5.5), (75, 25, 6.6)), expected_status="blocked"),
+    "U2-01": Part(
+        "Крышка с карманом",
+        (140, 90, 14),
+        16,
+        ((12, 12, 5.5), (128, 12, 5.5), (12, 78, 5.5), (128, 78, 5.5)),
+        (70, 45, 60, 36, 5, 4),
+    ),
+    "U2-02": Part(
+        "Кронштейн с точным отверстием и уступом",
+        (110, 70, 20),
+        30,
+        ((15, 15, 5.5), (15, 55, 5.5), (60, 15, 5.5), (86, 48, 12)),
+        step=(10, 3),
+        precise_dia=12,
+    ),
+    "U2-03": Part(
+        "Плита с цековкой снизу",
+        (120, 80, 16),
+        12,
+        ((20, 20, 5.5), (100, 20, 5.5), (60, 60, 5.5)),
+        counterbore=(20, 20, 14, 5),
+    ),
+    "U2-04": Part(
+        "Корпусная плита (только большой центр)",
+        (260, 180, 24),
+        6,
+        tuple((x, y, 5.5) for y in (16, 164) for x in (16, 130, 244)),
+        (130, 90, 120, 80, 8, 6),
+    ),
+    "U2-05": Part(
+        "Планка с отверстием вне оснастки цеха",
+        (90, 50, 12),
+        10,
+        ((15, 25, 5.5), (75, 25, 6.6)),
+        expected_status="blocked",
+    ),
 }
 # Замены в справочниках: таблица → ключ строки → столбцы. Остальное остаётся как в стандартных файлах.
 SHOP: dict[str, dict[str, dict[str, str]]] = {
     "A05_01": {
-        "M01": {"model": "ВЦ-500", "capacity_x_mm": "520", "capacity_y_mm": "420", "capacity_z_mm": "300",
-                "tool_slots": "24", "max_spindle_rpm": "12000", "max_feed_mm_min": "5000", "positioning_limit_mm": "0.008"},
-        "M02": {"model": "ВЦ-200", "capacity_x_mm": "220", "capacity_y_mm": "160", "capacity_z_mm": "200",
-                "tool_slots": "16", "max_spindle_rpm": "10000", "max_feed_mm_min": "4000"},
+        "M01": {
+            "model": "ВЦ-500",
+            "capacity_x_mm": "520",
+            "capacity_y_mm": "420",
+            "capacity_z_mm": "300",
+            "tool_slots": "24",
+            "max_spindle_rpm": "12000",
+            "max_feed_mm_min": "5000",
+            "positioning_limit_mm": "0.008",
+        },
+        "M02": {
+            "model": "ВЦ-200",
+            "capacity_x_mm": "220",
+            "capacity_y_mm": "160",
+            "capacity_z_mm": "200",
+            "tool_slots": "16",
+            "max_spindle_rpm": "10000",
+            "max_feed_mm_min": "4000",
+        },
         "M03": {"model": "КС-150", "max_spindle_rpm": "6000", "max_feed_mm_min": "1500"},
         "Q01": {"model": "КИМ-400", "capacity_x_mm": "400", "capacity_y_mm": "300", "capacity_z_mm": "200"},
     },
@@ -69,10 +110,18 @@ SHOP: dict[str, dict[str, dict[str, str]]] = {
     "A06_01": {
         "T01": {"description": "Торцевая фреза Ø50", "diameter_mm": "50"},
         # Вылет фрезы 32 мм: контур заготовки толщиной до 28 мм обходится с выходом инструмента
-        "T02": {"description": "Концевая твердосплавная фреза Ø6 удлинённая, 3 зуба", "diameter_mm": "6", "work_length_mm": "32"},
+        "T02": {
+            "description": "Концевая твердосплавная фреза Ø6 удлинённая, 3 зуба",
+            "diameter_mm": "6",
+            "work_length_mm": "32",
+        },
         "T03": {"description": "Сверло Ø5.5", "diameter_mm": "5.5", "work_length_mm": "40"},
-        "T04": {"description": "Сверло Ø11.8", "diameter_mm": "11.8", "work_length_mm": "40",
-                "note": "Предварительное отверстие под развёртку Ø12"},
+        "T04": {
+            "description": "Сверло Ø11.8",
+            "diameter_mm": "11.8",
+            "work_length_mm": "40",
+            "note": "Предварительное отверстие под развёртку Ø12",
+        },
         "T05": {"description": "Машинная развёртка Ø12", "diameter_mm": "12", "work_length_mm": "40"},
         "INS-03": {"description": "Координатно-измерительная машина, 400×300×200 мм"},
         "INS-04": {"description": "Нутромер 10…18 мм, шаг 0.001 мм", "note": "Прецизионный диаметр"},
@@ -82,10 +131,21 @@ SHOP: dict[str, dict[str, dict[str, str]]] = {
         "RES_CONT": {"n_min_rpm": "6000", "n_max_rpm": "10000", "feed_min_mm_min": "300", "feed_max_mm_min": "700"},
         "RES_POCK_R": {"n_min_rpm": "5500", "n_max_rpm": "10000", "feed_min_mm_min": "260", "feed_max_mm_min": "600"},
         "RES_POCK_F": {"n_min_rpm": "6500", "n_max_rpm": "11000", "feed_min_mm_min": "220", "feed_max_mm_min": "460"},
-        "RES_D66": {"cutting_resource_id": "RES_D55", "n_min_rpm": "2200", "n_max_rpm": "4600",
-                    "feed_min_mm_min": "110", "feed_max_mm_min": "300"},
-        "RES_D98": {"cutting_resource_id": "RES_D118", "n_min_rpm": "1200", "n_max_rpm": "2800",
-                    "feed_min_mm_min": "80", "feed_max_mm_min": "220", "note": "Отверстие под развёртку Ø12"},
+        "RES_D66": {
+            "cutting_resource_id": "RES_D55",
+            "n_min_rpm": "2200",
+            "n_max_rpm": "4600",
+            "feed_min_mm_min": "110",
+            "feed_max_mm_min": "300",
+        },
+        "RES_D98": {
+            "cutting_resource_id": "RES_D118",
+            "n_min_rpm": "1200",
+            "n_max_rpm": "2800",
+            "feed_min_mm_min": "80",
+            "feed_max_mm_min": "220",
+            "note": "Отверстие под развёртку Ø12",
+        },
         "RES_REAM": {"n_min_rpm": "600", "n_max_rpm": "1300", "feed_min_mm_min": "60", "feed_max_mm_min": "150"},
         "RES_CB": {"n_min_rpm": "5500", "n_max_rpm": "9000", "feed_min_mm_min": "220", "feed_max_mm_min": "500"},
     },
@@ -152,8 +212,14 @@ def kit_folder(order: Path, part_id: str, common: Path, target: Path) -> Path:
 
 
 def main() -> int:
+    """Точка входа: собирает заказ цеха 2 и печатает путь архива."""
     parser = argparse.ArgumentParser(description="SYNTHETIC: заказ другого цеха — детали и справочники одним архивом")
-    parser.add_argument("--kit", type=Path, required=True, help="Комплект участника: формат A02, материал, момент прогноза, стандартные справочники")
+    parser.add_argument(
+        "--kit",
+        type=Path,
+        required=True,
+        help="Комплект участника: формат A02, материал, момент прогноза, стандартные справочники",
+    )
     parser.add_argument("--out", type=Path, required=True, help="Новая папка для деталей, справочников и архива")
     args = parser.parse_args()
     try:

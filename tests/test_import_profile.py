@@ -10,6 +10,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import test_web as tw
+import test_web_upload as tu
 
 from cncplan.io.import_profile import ProfileError, apply, is_profile, parse
 from cncplan.io.kit_loader import load_kit
@@ -17,15 +19,17 @@ from cncplan.orchestrator.kit_check import check_kit
 from cncplan.web.orders import split_archive
 from cncplan.web.uploads import IMPORT_DIR, JOURNAL, UploadError, save_kit
 
-import test_web as tw
-import test_web_upload as tu
-
 DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи"
 KIT = DATA / "Команда_3"
 # Заводские названия столбцов → схема A02.
 HEADERS = {
-    "requirement_id": "Обозначение", "part_id": "Деталь", "element_id": "Элемент", "feature_type": "Вид",
-    "parameter": "Параметр", "nominal_or_limit": "Номинал", "lower_deviation": "Нижн. откл.",
+    "requirement_id": "Обозначение",
+    "part_id": "Деталь",
+    "element_id": "Элемент",
+    "feature_type": "Вид",
+    "parameter": "Параметр",
+    "nominal_or_limit": "Номинал",
+    "lower_deviation": "Нижн. откл.",
     "upper_deviation": "Верхн. откл.",
 }
 VALUES = {"feature_type": {"Сквозное отверстие": "Отв."}, "parameter": {"Диаметр": "Диам."}}
@@ -73,7 +77,7 @@ def test_profile_errors():
 
 def test_upload_with_profile(tmp_path):
     """Загрузка заводской таблицы с профилем: комплект собран, проверка данных чистая, исходник и журнал сохранены."""
-    files = tu.kit_files(**{"требования.csv": factory_requirements()}) + [("профиль.csv", profile())]
+    files = [*tu.kit_files(**{"требования.csv": factory_requirements()}), ("профиль.csv", profile())]
     folder = save_kit(tmp_path / "uploads", DATA, files)
     assert load_kit(folder).requirements["RQ-25"]["feature_type"] == "Сквозное отверстие"
     assert check_kit(folder)["errors"] == 0
@@ -97,7 +101,9 @@ def test_order_archive_with_profile(tmp_path):
     assert [name for name, _ in shared] == ["профиль_импорта.csv"]
     server = tw.serve(tmp_path / "runs", DATA)
     try:
-        status, kit = tu.post_kit(server, tu.kit_files(**{"требования.csv": factory_requirements()}) + [("профиль.csv", profile())])
+        status, kit = tu.post_kit(
+            server, [*tu.kit_files(**{"требования.csv": factory_requirements()}), ("профиль.csv", profile())]
+        )
         assert status == 201 and any("Диаметр" in line for line in kit["import_log"])
         assert kit["check"]["errors"] == 0
     finally:

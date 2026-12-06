@@ -68,10 +68,12 @@ class Pilot(BaseModel):
 
 
 def rate(count: int, total: int) -> dict:
+    """Доля: число, всего и отношение (None при пустой выборке)."""
     return {"count": count, "total": total, "rate": count / total if total else None}
 
 
 def trial_metrics(trials: list[Trial], economics: Economics | None) -> dict:
+    """Доля принятых комплектов, активное время и стоимость на один принятый комплект."""
     accepted = sum(trial.accepted for trial in trials)
     active = sum(trial.active_minutes for trial in trials)
     variable = [trial.variable_cost_rub for trial in trials]
@@ -86,11 +88,11 @@ def trial_metrics(trials: list[Trial], economics: Economics | None) -> dict:
 
 
 def phase_metrics(cases: list[Case], economics: Economics | None) -> dict:
+    """Показатели этапа (запуск или пересчёт): охват, первый проход, ручной и парный замеры."""
     eligible = [case for case in cases if case.eligible]
     manual = [case.manual for case in eligible if case.manual is not None]
     assisted = [case.cncplan for case in eligible if case.cncplan is not None]
-    pairs = [(case.manual, case.cncplan) for case in eligible
-             if case.manual is not None and case.cncplan is not None]
+    pairs = [(case.manual, case.cncplan) for case in eligible if case.manual is not None and case.cncplan is not None]
     complete = [(before, after) for before, after in pairs if before.accepted and after.accepted]
     paired_before = trial_metrics([before for before, _ in pairs], economics)
     paired_after = trial_metrics([after for _, after in pairs], economics)
@@ -102,8 +104,9 @@ def phase_metrics(cases: list[Case], economics: Economics | None) -> dict:
         "manual_fallback": rate(sum(trial.manual_fallback for trial in assisted), len(assisted)),
         "first_pass": rate(sum(trial.draft_review == "accepted_clean" for trial in reviewed), len(reviewed)),
         "draft_review_coverage": rate(len(reviewed), len(assisted)),
-        "critical_false_ready": rate(sum(trial.draft_review != "accepted_clean" for trial in reviewed_ready),
-                                     len(reviewed_ready)),
+        "critical_false_ready": rate(
+            sum(trial.draft_review != "accepted_clean" for trial in reviewed_ready), len(reviewed_ready)
+        ),
         "manual": trial_metrics(manual, economics),
         "cncplan": trial_metrics(assisted, economics),
         "paired": {
@@ -111,15 +114,20 @@ def phase_metrics(cases: list[Case], economics: Economics | None) -> dict:
             "both_accepted": len(complete),
             "manual": paired_before,
             "cncplan": paired_after,
-            "median_active_minutes_saved": (median(before.active_minutes - after.active_minutes
-                                                     for before, after in complete) if complete else None),
-            "median_elapsed_minutes_saved": (median(before.elapsed_minutes - after.elapsed_minutes
-                                                      for before, after in complete) if complete else None),
+            "median_active_minutes_saved": (
+                median(before.active_minutes - after.active_minutes for before, after in complete) if complete else None
+            ),
+            "median_elapsed_minutes_saved": (
+                median(before.elapsed_minutes - after.elapsed_minutes for before, after in complete)
+                if complete
+                else None
+            ),
         },
     }
 
 
 def scenario(phases: dict, economics: Economics | None) -> dict | None:
+    """Месячный и годовой эффект по заданным объёмам; None, если данных для расчёта не хватает."""
     if economics is None or not economics.monthly_accepted:
         return None
     monthly_hours, monthly_value = 0.0, 0.0
@@ -147,20 +155,26 @@ def scenario(phases: dict, economics: Economics | None) -> dict | None:
         "monthly_capacity_hours_saved": monthly_hours,
         "monthly_valued_effect_before_fixed_rub": None if missing_cost else monthly_value,
         "monthly_valued_effect_after_fixed_rub": monthly_net,
-        "first_year_valued_effect_rub": 12 * monthly_net - setup if monthly_net is not None and setup is not None else None,
+        "first_year_valued_effect_rub": 12 * monthly_net - setup
+        if monthly_net is not None and setup is not None
+        else None,
     }
 
 
 def measure(pilot: Pilot) -> dict:
+    """Проверяет уникальность пар id и phase и считает показатели обоих этапов."""
     keys = {(case.id, case.phase) for case in pilot.cases}
     if len(keys) != len(pilot.cases):
         raise ValueError("Повторяется пара id и phase.")
-    phases = {phase: phase_metrics([case for case in pilot.cases if case.phase == phase], pilot.economics)
-              for phase in ("run", "rerun")}
+    phases = {
+        phase: phase_metrics([case for case in pilot.cases if case.phase == phase], pilot.economics)
+        for phase in ("run", "rerun")
+    }
     return {"data_type": pilot.data_type, "phases": phases, "scenario": scenario(phases, pilot.economics)}
 
 
 def main() -> None:
+    """Точка входа: читает журнал пилота и выводит отчёт JSON."""
     parser = argparse.ArgumentParser(description="Собрать KPI из журнала заводского пилота CNC Plan.")
     parser.add_argument("input", type=Path, help="Журнал замеров в JSON")
     parser.add_argument("--out", type=Path, help="Путь к отчёту JSON. По умолчанию выводится в терминал")

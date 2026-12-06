@@ -28,7 +28,9 @@ from cncplan.io.import_profile import ProfileError, is_profile
 from cncplan.io.import_profile import apply as apply_profile
 from cncplan.io.import_profile import parse as parse_profile
 from cncplan.io.import_profile import template as profile_template
-from cncplan.io.kit_loader import COMMON_DIRECTORY, files_under, load_kit, read_order
+from cncplan.io.kit_loader import COMMON_DIRECTORY, files_under, load_kit, order_cells, read_order
+
+from .summary import list_kits
 
 # Вид CSV по столбцам: (код, обязательные столбцы). Проверяется по порядку: первый подошедший.
 CSV_KINDS: tuple[tuple[str, frozenset[str]], ...] = (
@@ -48,13 +50,28 @@ REQUIRED = ("step", "A02", "order")
 IMPORT_DIR = ".импорт"
 JOURNAL = "журнал.txt"
 # Столбцы A02, без которых агенты не прочитают требование (формат выданных комплектов).
-A02_COLUMNS = ("requirement_id", "part_id", "element_id", "feature_type", "parameter", "nominal_or_limit",
-               "lower_deviation", "upper_deviation")
+A02_COLUMNS = (
+    "requirement_id",
+    "part_id",
+    "element_id",
+    "feature_type",
+    "parameter",
+    "nominal_or_limit",
+    "lower_deviation",
+    "upper_deviation",
+)
 TITLES = {
-    "step": "3D-модель STEP", "A02": "Требования A02", "order": "Производственное задание",
-    "A05_01": "A05_01 Оборудование", "A05_02": "A05_02 Операции", "A05_03": "A05_03 Переходы",
-    "A06_01": "A06_01 Оснастка", "A06_02": "A06_02 Режимы", "A08": "A08 История показаний",
-    "A09": "A09 Журнал событий", "profile": "Профиль импорта",
+    "step": "3D-модель STEP",
+    "A02": "Требования A02",
+    "order": "Производственное задание",
+    "A05_01": "A05_01 Оборудование",
+    "A05_02": "A05_02 Операции",
+    "A05_03": "A05_03 Переходы",
+    "A06_01": "A06_01 Оснастка",
+    "A06_02": "A06_02 Режимы",
+    "A08": "A08 История показаний",
+    "A09": "A09 Журнал событий",
+    "profile": "Профиль импорта",
 }
 # Пределы загрузки: число файлов и общий размер, байт.
 MAX_FILES = 12
@@ -213,6 +230,7 @@ def save_kit(uploads: Path, data_dir: Path, files: list[tuple[str, bytes]]) -> P
             load_kit(staging)
         except (KeyError, ValueError) as error:
             raise UploadError(f"Комплект не собран: {error}") from None
+        # Импорт по месту: model3d загружает OpenCascade, он нужен только при сборке комплекта
         from .model3d import kit_model
 
         try:
@@ -235,21 +253,26 @@ def templates(data_dir: Path) -> dict[str, tuple[str, bytes]]:
     Пример детали — первый комплект участника из data/: его требования и задание (задание — в CSV).
     Справочники цеха — текущие стандартные: их удобно выгрузить, поправить и загрузить обратно.
     """
-    from .summary import list_kits
-
     result: dict[str, tuple[str, bytes]] = {}
     sample = next((Path(kit["path"]) for kit in list_kits(data_dir) if kit.get("part")), None)
     if sample is not None:
-        requirements = next((p for p in files_under(sample) if p.suffix.lower() == ".csv" and "требования" in p.stem.casefold()), None)
-        order = next((p for p in files_under(sample) if "задание" in p.stem.casefold() and p.suffix.lower() in {".docx", ".csv"}), None)
+        requirements = next(
+            (p for p in files_under(sample) if p.suffix.lower() == ".csv" and "требования" in p.stem.casefold()), None
+        )
+        order = next(
+            (
+                p
+                for p in files_under(sample)
+                if "задание" in p.stem.casefold() and p.suffix.lower() in {".docx", ".csv"}
+            ),
+            None,
+        )
         if requirements is not None:
             result["Пример_Требования_A02.csv"] = ("A02", requirements.read_bytes())
         if order is not None:
-            from cncplan.io.kit_loader import order_cells
-
             stream = io.StringIO()
             csv.writer(stream).writerows(order_cells(order).items())
-            result["Пример_Задание.csv"] = ("order", ("﻿" + stream.getvalue()).encode("utf-8"))
+            result["Пример_Задание.csv"] = ("order", ("\ufeff" + stream.getvalue()).encode("utf-8"))
     result["Пример_Профиль_импорта.csv"] = ("profile", profile_template())
     common = data_dir / COMMON_DIRECTORY
     if common.is_dir():

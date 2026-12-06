@@ -14,10 +14,9 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import test_web as tw
 
 from cncplan.web.orders import OrderError, OrderManager, split_archive
-
-import test_web as tw
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи"
 COMMON = DATA / "00_Общие_материалы"
@@ -39,7 +38,9 @@ def archive(entries: dict[str, bytes]) -> bytes:
 
 def team(number: int, folder: str) -> dict[str, bytes]:
     """Файлы выданного комплекта команды в папке архива (как есть: STEP, требования, задание Word, чертёж PDF)."""
-    return {f"{folder}/{path.name}": path.read_bytes() for path in (DATA / f"Команда_{number}").iterdir() if path.is_file()}
+    return {
+        f"{folder}/{path.name}": path.read_bytes() for path in (DATA / f"Команда_{number}").iterdir() if path.is_file()
+    }
 
 
 def shop(code: str) -> bytes:
@@ -51,9 +52,16 @@ class FakeJob:
     """Задача расчёта без процесса: состояние меняет тест."""
 
     def __init__(self, job_id: str, run_id: str | None, state: str) -> None:
-        self.job_id, self.run_id, self.state, self.error = job_id, run_id, state, None if state != "failed" else "Traceback…\nValueError: сбой"
+        """Задача с заданным состоянием; у упавшей — текст ошибки."""
+        self.job_id, self.run_id, self.state, self.error = (
+            job_id,
+            run_id,
+            state,
+            None if state != "failed" else "Traceback…\nValueError: сбой",
+        )
 
     def elapsed(self) -> float:
+        """Время расчёта в секундах (постоянное)."""
         return 0.5
 
 
@@ -61,6 +69,7 @@ class FakeJobs:
     """Подмена JobManager: запоминает запуски; hold — расчёты висят, пока тест их не отпустит; fail — падают."""
 
     def __init__(self, hold: bool = False, fail: set[str] | None = None) -> None:
+        """Пустой журнал запусков; hold и fail — как в описании класса."""
         self.started: list[str] = []
         self.jobs: list[FakeJob] = []
         self.hold = hold
@@ -71,6 +80,7 @@ class FakeJobs:
         return any(job.state == "running" for job in self.jobs) and folder.name in self.started
 
     def start_run(self, kit: Path, as_of: str | None) -> FakeJob:
+        """Подмена JobManager.start_run: запоминает комплект и сразу задаёт итог расчёта."""
         self.started.append(kit.name)
         failed = any(name in kit.name for name in self.fail)
         state = "running" if self.hold else "failed" if failed else "done"
@@ -107,9 +117,14 @@ def test_split_by_folders_with_shared_shop():
 def test_split_flat_archive_by_name_prefix():
     """Детали в одной папке различаются началом имени; NP-1 не забирает файлы NP-10."""
     entries = {
-        "NP-1.step": STEP, "NP-1_Требования.csv": A02, "NP-1_Задание.csv": ORDER,
-        "NP-10.step": STEP, "NP-10_Требования.csv": A02 + b"RQ-02,B,datum\n", "NP-10_Задание.csv": ORDER,
-        "NP-2.stp": STEP, "NP-2_Требования.csv": A02,
+        "NP-1.step": STEP,
+        "NP-1_Требования.csv": A02,
+        "NP-1_Задание.csv": ORDER,
+        "NP-10.step": STEP,
+        "NP-10_Требования.csv": A02 + b"RQ-02,B,datum\n",
+        "NP-10_Задание.csv": ORDER,
+        "NP-2.stp": STEP,
+        "NP-2_Требования.csv": A02,
         "лишнее.csv": "﻿какие-то,столбцы\n".encode(),
     }
     parts, shared, skipped = split_archive(archive(entries))
@@ -125,11 +140,17 @@ def test_split_flat_archive_by_name_prefix():
     assert len(skipped) == 1 and "лишнее.csv" in skipped[0]
 
 
-@pytest.mark.parametrize(("data", "message"), [
-    (b"not a zip", "не архив"),
-    (archive({"readme.txt": b"x", "NP-01_Требования.csv": A02}), "нет 3D-моделей STEP"),
-    (archive({"a/NP-1.step": STEP, "x/A05_01.csv": shop("A05_01"), "y/A05_01.csv": shop("A05_01")}), "одни на весь заказ"),
-])
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"not a zip", "не архив"),
+        (archive({"readme.txt": b"x", "NP-01_Требования.csv": A02}), "нет 3D-моделей STEP"),
+        (
+            archive({"a/NP-1.step": STEP, "x/A05_01.csv": shop("A05_01"), "y/A05_01.csv": shop("A05_01")}),
+            "одни на весь заказ",
+        ),
+    ],
+)
 def test_split_rejects_with_reason(data, message):
     """Непригодный архив отклоняется понятным текстом."""
     with pytest.raises(OrderError, match=message):
@@ -200,6 +221,8 @@ def test_orders_api(tmp_path):
     hold = threading.Event()
 
     class Slow(FakeJobs):
+        """Расчёт идёт, пока тест не отпустит событие hold."""
+
         def start_run(self, kit, as_of):
             job = super().start_run(kit, as_of)
             job.state = "running"
@@ -209,9 +232,13 @@ def test_orders_api(tmp_path):
     server.orders.jobs = Slow()
     try:
         assert tw.get_json(server, "/api/orders") == (200, [])
-        status, _, payload = tw.request(server, "POST", "/api/orders", {"name": "x.zip", "content": base64.b64encode(b"not a zip").decode()})
+        status, _, payload = tw.request(
+            server, "POST", "/api/orders", {"name": "x.zip", "content": base64.b64encode(b"not a zip").decode()}
+        )
         assert status == 400 and "не архив" in json.loads(payload)["error"]
-        status, _, payload = tw.request(server, "POST", "/api/orders", {"name": "Две детали", "kits": ["Команда_1", "Команда_3"]})
+        status, _, payload = tw.request(
+            server, "POST", "/api/orders", {"name": "Две детали", "kits": ["Команда_1", "Команда_3"]}
+        )
         order = json.loads(payload)
         assert status == 201 and [part["part"] for part in order["parts"]] == ["NP-01", "NP-03"]
         status, _, payload = tw.request(server, "POST", f"/api/orders/{order['id']}/stop", {})
@@ -235,7 +262,9 @@ def test_delete_order_part_and_uploaded_kit(tmp_path):
     server.orders.jobs = FakeJobs()
     try:
         entries = team(1, "NP-01") | team(3, "NP-03") | {"NP-99/NP-99.step": STEP}
-        status, _, payload = tw.request(server, "POST", "/api/orders", {"name": "Заказ.zip", "content": base64.b64encode(archive(entries)).decode()})
+        status, _, payload = tw.request(
+            server, "POST", "/api/orders", {"name": "Заказ.zip", "content": base64.b64encode(archive(entries)).decode()}
+        )
         assert status == 201
         order = wait_order(server.orders, json.loads(payload)["id"])
         labels = [part["part"] for part in order["parts"]]
@@ -253,7 +282,12 @@ def test_delete_order_part_and_uploaded_kit(tmp_path):
         assert (DATA / "Команда_1").is_dir()
         assert tw.request(server, "POST", f"/api/orders/{order['id']}/delete", {})[0] == 404
         # Выданный комплект не удаляется
-        status, _, payload = tw.request(server, "POST", "/api/kits/Команда_1/delete".replace("Команда_1", "%D0%9A%D0%BE%D0%BC%D0%B0%D0%BD%D0%B4%D0%B0_1"), {})
+        status, _, payload = tw.request(
+            server,
+            "POST",
+            "/api/kits/Команда_1/delete".replace("Команда_1", "%D0%9A%D0%BE%D0%BC%D0%B0%D0%BD%D0%B4%D0%B0_1"),
+            {},
+        )
         assert status == 400 and "Выданный" in json.loads(payload)["error"]
     finally:
         server.shutdown()
@@ -267,7 +301,7 @@ def test_running_order_is_not_deleted(tmp_path):
     order = manager.create_from_kits("Заказ", kits)
     with pytest.raises(OrderError, match="остановите"):
         manager.delete(order["id"])
-    with pytest.raises(OrderError, match="очереди|остановите"):
+    with pytest.raises(OrderError, match=r"очереди|остановите"):
         manager.delete_part(order["id"], 0)
 
 
@@ -279,7 +313,12 @@ def test_rejected_part_completed_with_missing_file(tmp_path):
         entries = team(3, "NP-03")
         requirements = next(name for name in entries if name.endswith("_Требования.csv"))
         data = entries.pop(requirements)
-        status, _, payload = tw.request(server, "POST", "/api/orders", {"name": "Неполный.zip", "content": base64.b64encode(archive(entries)).decode()})
+        status, _, payload = tw.request(
+            server,
+            "POST",
+            "/api/orders",
+            {"name": "Неполный.zip", "content": base64.b64encode(archive(entries)).decode()},
+        )
         assert status == 201
         order = wait_order(server.orders, json.loads(payload)["id"])
         part = order["parts"][0]
@@ -303,12 +342,17 @@ def test_rejected_part_completed_with_missing_file(tmp_path):
 
 
 def test_run_all_recalculates_every_accepted_part(tmp_path):
-    """«Рассчитать все»: посчитанные детали считаются заново, непринятая остаётся как есть; идущий заказ не трогается."""
+    """«Рассчитать все»: посчитанные детали считаются заново, непринятая остаётся как есть.
+
+    Идущий заказ не трогается.
+    """
     server = tw.serve(tmp_path / "runs", DATA)
     jobs = FakeJobs()
     server.orders.jobs = jobs
     try:
-        status, _, payload = tw.request(server, "POST", "/api/orders", {"name": "Две детали", "kits": ["Команда_1", "Команда_3"]})
+        status, _, payload = tw.request(
+            server, "POST", "/api/orders", {"name": "Две детали", "kits": ["Команда_1", "Команда_3"]}
+        )
         order = wait_order(server.orders, json.loads(payload)["id"])
         assert [part["state"] for part in order["parts"]] == ["done", "done"] and len(jobs.started) == 2
         status, _, payload = tw.request(server, "POST", f"/api/orders/{order['id']}/run", {})

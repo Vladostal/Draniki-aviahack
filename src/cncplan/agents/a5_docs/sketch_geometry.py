@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from functools import cached_property
+from itertools import pairwise
 from math import dist, isclose, pi
 from pathlib import Path
 
@@ -20,7 +21,15 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID, TopAbs_WIRE
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape
 
 from cncplan.agents.a2_geometry.brep import (
-    AXES, GEOMETRY_TOLERANCE_MM, Bounds, Surface, near, read_solid, subshapes, surface_info, volume,
+    AXES,
+    GEOMETRY_TOLERANCE_MM,
+    Bounds,
+    Surface,
+    near,
+    read_solid,
+    subshapes,
+    surface_info,
+    volume,
 )
 from cncplan.contracts.geometry import Feature
 
@@ -105,16 +114,13 @@ def exterior(rings: tuple[Curve, ...]) -> Curve:
     """Выбирает единственный внешний контур, проверяя вложенность остальных проводов."""
     if not rings:
         raise SketchUnavailable("В поперечном сечении STEP нет внешнего контура.")
-    outer = max(rings, key=lambda ring: abs(sum(
-        x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:])
-    )))
+    outer = max(rings, key=lambda ring: abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in pairwise(ring))))
     for ring in rings:
         if ring is outer:
             continue
         x, y = ring[0]
         cross = sum(
-            x < x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-            for (x1, y1), (x2, y2) in zip(outer, outer[1:]) if (y1 > y) != (y2 > y)
+            x < x1 + (y - y1) * (x2 - x1) / (y2 - y1) for (x1, y1), (x2, y2) in pairwise(outer) if (y1 > y) != (y2 > y)
         )
         if cross % 2 == 0:
             raise SketchUnavailable("В поперечном сечении STEP несколько внешних контуров.")
@@ -131,7 +137,8 @@ def step_wall(bounds: Bounds, feature: Feature, part: Bounds) -> tuple[int, floa
         if not near(bounds.center()[AXES[across]], feature.position[AXES[across]]):
             continue
         for outside, inside, part_side in (
-            (bounds.lower, bounds.upper, part.lower), (bounds.upper, bounds.lower, part.upper),
+            (bounds.lower, bounds.upper, part.lower),
+            (bounds.upper, bounds.lower, part.upper),
         ):
             if near(outside[axis], part_side[axis]) and near(inside[axis], feature.position[AXES[axis]]):
                 hits.append((axis, inside[axis]))
@@ -159,9 +166,7 @@ class StepViews:
     @cached_property
     def faces(self) -> tuple[tuple[TopoDS_Shape, Surface], ...]:
         """Описания граней без присвоения номеров, зависящих от их порядка в STEP."""
-        return tuple(
-            (face, surface_info(face, self.origin)) for face in subshapes(self.solid, TopAbs_FACE)
-        )
+        return tuple((face, surface_info(face, self.origin)) for face in subshapes(self.solid, TopAbs_FACE))
 
     @cached_property
     def top(self) -> tuple[Curve, ...]:
@@ -202,7 +207,8 @@ class StepViews:
         point = list(self.origin)
         point[normal] += cut
         section = BRepAlgoAPI_Section(
-            shape, gp_Pln(gp_Pnt(*point), gp_Dir(*(float(i == normal) for i in range(3)))),
+            shape,
+            gp_Pln(gp_Pnt(*point), gp_Dir(*(float(i == normal) for i in range(3)))),
         )
         if not section.IsDone():
             raise SketchUnavailable("Не удалось построить CAD-разрез выбранного элемента.")
@@ -217,8 +223,7 @@ class StepViews:
     def face_outlines(self, face, side: int) -> tuple[Curve, ...]:
         """Внешний и внутренние провода реальной поверхности в плане."""
         return tuple(
-            closed_outline(curves(wire, lambda p: self.plan_point(p, side)))
-            for wire in subshapes(face, TopAbs_WIRE)
+            closed_outline(curves(wire, lambda p: self.plan_point(p, side))) for wire in subshapes(face, TopAbs_WIRE)
         )
 
     def overview(self) -> FeatureViews:
@@ -229,9 +234,14 @@ class StepViews:
     def face_view(self, side: int) -> FeatureViews:
         """Показывает все реальные участки габаритной плоскости нужного установа."""
         level = self.part.upper[2] if side > 0 else 0
-        faces = [(face, info) for face, info in self.faces
-                 if info.kind == "plane" and info.axis == 2 and near(info.bounds.lower[2], level)
-                 and outward(face, 2) * side > 0]
+        faces = [
+            (face, info)
+            for face, info in self.faces
+            if info.kind == "plane"
+            and info.axis == 2
+            and near(info.bounds.lower[2], level)
+            and outward(face, 2) * side > 0
+        ]
         if not faces:
             raise SketchUnavailable("В STEP не найдена плоскость выбранного установа.")
         outlines = tuple(line for face, _ in faces for line in self.face_outlines(face, side))
@@ -239,47 +249,66 @@ class StepViews:
             cut = info.bounds.center()["y"]
             machined = tuple(line for face, _ in faces for line in self.section(face, 0, cut))
             if machined:
-                return FeatureViews(self.part, 0, cut, self.top if side > 0 else self.bottom, outlines,
-                                    self.section(self.solid, 0, cut), machined, side=side)
+                return FeatureViews(
+                    self.part,
+                    0,
+                    cut,
+                    self.top if side > 0 else self.bottom,
+                    outlines,
+                    self.section(self.solid, 0, cut),
+                    machined,
+                    side=side,
+                )
         raise SketchUnavailable("Разрез не подтвердил обрабатываемую плоскость.")
 
     def contour(self) -> FeatureViews:
         """Берёт внешний контур STEP в поперечном сечении тела, исключая внутренние провода."""
         level = self.part.upper[2] / 2
         section = self.intersect(self.solid, 2, level)
-        edges = [(edge, line) for edge in subshapes(section.Shape(), TopAbs_EDGE)
-                 for line in curves(edge, lambda p: self.plan_point(p, 1))]
+        edges = [
+            (edge, line)
+            for edge in subshapes(section.Shape(), TopAbs_EDGE)
+            for line in curves(edge, lambda p: self.plan_point(p, 1))
+        ]
         rings = closed_outlines(tuple(line for _, line in edges))
         outer = exterior(rings)
         boundary = set(outer)
         skin = []
         for edge, line in edges:
             face = TopoDS_Face()
-            if boundary.issuperset(line) and section.HasAncestorFaceOn1(edge, face):
-                if not any(face.IsSame(item) for item in skin):
-                    skin.append(face)
+            if (
+                boundary.issuperset(line)
+                and section.HasAncestorFaceOn1(edge, face)
+                and not any(face.IsSame(item) for item in skin)
+            ):
+                skin.append(face)
         view = self.overview()
         marks = tuple(line for face in skin for line in self.section(face, view.axis, view.cut))
         return replace(view, outlines=(outer,), machined=marks, fill=False)
 
     def side_datum(self, axis: int) -> FeatureViews:
         """Находит плоские участки боковой базы и показывает их проекцию и разрез."""
-        faces = [(face, info) for face, info in self.faces
-                 if info.kind == "plane" and info.axis == axis and near(info.bounds.lower[axis], 0)
-                 and outward(face, axis) < 0]
+        faces = [
+            (face, info)
+            for face, info in self.faces
+            if info.kind == "plane"
+            and info.axis == axis
+            and near(info.bounds.lower[axis], 0)
+            and outward(face, axis) < 0
+        ]
         for _, info in sorted(faces, key=lambda pair: pair[1].bounds.size()[1 - axis], reverse=True):
             cut = info.bounds.center()[AXES[1 - axis]]
             marks = tuple(line for face, _ in faces for line in self.section(face, axis, cut))
             if marks:
-                outline = tuple(line for face, _ in faces
-                                for line in curves(face, lambda p: self.plan_point(p, 1)))
+                outline = tuple(line for face, _ in faces for line in curves(face, lambda p: self.plan_point(p, 1)))
                 section = self.section(self.solid, axis, cut)
                 return FeatureViews(info.bounds, axis, cut, self.top, outline, section, marks, fill=False)
         raise SketchUnavailable("В разрезе не подтверждена боковая база STEP.")
 
     def marked_edge(self, point: tuple[float, float, float]) -> FeatureViews:
         """Находит единственное ребро STEP в заданной точке кромки из A02."""
-        vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(*(value + base for value, base in zip(point, self.origin)))).Vertex()
+        shifted = (value + base for value, base in zip(point, self.origin, strict=True))
+        vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(*shifted)).Vertex()
         found = []
         for edge in subshapes(self.solid, TopAbs_EDGE):
             if any(edge.IsSame(item) for item in found):
@@ -289,7 +318,7 @@ class StepViews:
                 found.append(edge)
         if len(found) != 1:
             raise SketchUnavailable("В заданной точке нет единственного ребра STEP.")
-        edge, = found
+        (edge,) = found
         view = self.overview()
         side = -1 if point[2] < self.part.upper[2] / 2 else 1
         marks = curves(edge, lambda p: self.plan_point(p, side))
@@ -309,8 +338,11 @@ class StepViews:
             )
             if not (vertical and near(box.lower[2], low) and near(box.upper[2], high)):
                 continue
-            if any(box.lower[i] < bounds.lower[i] - GEOMETRY_TOLERANCE_MM or
-                   box.upper[i] > bounds.upper[i] + GEOMETRY_TOLERANCE_MM for i in (0, 1)):
+            if any(
+                box.lower[i] < bounds.lower[i] - GEOMETRY_TOLERANCE_MM
+                or box.upper[i] > bounds.upper[i] + GEOMETRY_TOLERANCE_MM
+                for i in (0, 1)
+            ):
                 continue
             if any(edge.IsSame(base) for edge in subshapes(face, TopAbs_EDGE) for base in edges):
                 walls.append((face, info))
@@ -319,7 +351,8 @@ class StepViews:
             box = Bounds.of(edge).relative_to(self.origin)
             open_side = any(
                 near(box.lower[i], side) and near(box.upper[i], side)
-                for i in (0, 1) for side in (self.part.lower[i], self.part.upper[i])
+                for i in (0, 1)
+                for side in (self.part.lower[i], self.part.upper[i])
             )
             adjacent = sum(edge.IsSame(wall_edge) for wall_edge in wall_edges)
             if not open_side and adjacent != 1:
@@ -343,9 +376,14 @@ class StepViews:
         candidates = []
         for face, info in self.faces:
             box = info.bounds
-            if not (info.kind == "plane" and info.axis == 2 and near(box.lower[2], floor_height)
-                    and outward(face, 2) * side > 0 and near(box.size()[0], feature.dims["width_x"])
-                    and near(box.size()[1], feature.dims["length_y"])):
+            if not (
+                info.kind == "plane"
+                and info.axis == 2
+                and near(box.lower[2], floor_height)
+                and outward(face, 2) * side > 0
+                and near(box.size()[0], feature.dims["width_x"])
+                and near(box.size()[1], feature.dims["length_y"])
+            ):
                 continue
             if feature.kind == "pocket":
                 if all(near(box.center()[key], feature.position[key]) for key in ("x", "y")):
@@ -367,15 +405,24 @@ class StepViews:
             if not rounded or not all(near(value, radius) for value in rounded):
                 raise SketchUnavailable("На стенках STEP не удалось подтвердить радиус скругления.")
         return FeatureViews(
-            box, axis, cut, self.top if side > 0 else self.bottom, self.face_outlines(floor, side),
-            self.section(self.solid, axis, cut), (*floor_view, *(edge for view in wall_views for edge in view)),
-            wall_at, side,
+            box,
+            axis,
+            cut,
+            self.top if side > 0 else self.bottom,
+            self.face_outlines(floor, side),
+            self.section(self.solid, axis, cut),
+            (*floor_view, *(edge for view in wall_views for edge in view)),
+            wall_at,
+            side,
         )
 
     def bore(self, feature: Feature, preliminary: float | None = None) -> FeatureViews:
         """Показывает действительные стенки отверстия или воспроизводит подготовительный диаметр."""
-        if (set(feature.access_dirs) != {"+Z", "-Z"} or not {"x", "y", "z"} <= feature.position.keys()
-                or not {"dia", "depth"} <= feature.dims.keys()):
+        if (
+            set(feature.access_dirs) != {"+Z", "-Z"}
+            or not {"x", "y", "z"} <= feature.position.keys()
+            or not {"dia", "depth"} <= feature.dims.keys()
+        ):
             raise SketchUnavailable("В A2 не подтверждено прямое сквозное отверстие по оси Z.")
         x, y, low = (feature.position[key] for key in AXES)
         high, radius = low + feature.dims["depth"], feature.dims["dia"] / 2
@@ -384,9 +431,14 @@ class StepViews:
         face, box = self.cylindrical_face(x, y, radius, high, side=1)
         if not near(box.lower[2], low):
             coaxial_lower = any(
-                info.kind == "cylinder" and info.axis == 2 and info.inward and info.radius > radius
-                and near(info.center[0], x) and near(info.center[1], y)
-                and near(info.bounds.lower[2], low) and near(info.bounds.upper[2], box.lower[2])
+                info.kind == "cylinder"
+                and info.axis == 2
+                and info.inward
+                and info.radius > radius
+                and near(info.center[0], x)
+                and near(info.center[1], y)
+                and near(info.bounds.lower[2], low)
+                and near(info.bounds.upper[2], box.lower[2])
                 for _, info in self.faces
             )
             if not coaxial_lower:
@@ -401,9 +453,14 @@ class StepViews:
         """Проверяет центр, вход и полный габарит реальной цилиндрической грани."""
         boundary = 1 if side > 0 else 0
         candidates = [
-            (face, info.bounds) for face, info in self.faces
-            if info.kind == "cylinder" and info.axis == 2 and info.inward and near(info.radius, radius)
-            and near(info.center[0], x) and near(info.center[1], y)
+            (face, info.bounds)
+            for face, info in self.faces
+            if info.kind == "cylinder"
+            and info.axis == 2
+            and info.inward
+            and near(info.radius, radius)
+            and near(info.center[0], x)
+            and near(info.center[1], y)
             and near((info.bounds.lower, info.bounds.upper)[boundary][2], entry)
             and all(near(width, 2 * radius) for width in info.bounds.size()[:2])
         ]
@@ -426,13 +483,25 @@ class StepViews:
             near(min(p[1] for p in line), low) and near(max(p[1] for p in line), high) for line in walls
         ):
             raise SketchUnavailable("На осевом разрезе не подтверждены обе непрерывные стенки отверстия.")
-        return FeatureViews(box, 0, y, self.top if side > 0 else self.bottom, (outline,),
-                            self.section(self.solid, 0, y), (*walls, *shoulder), side=side)
+        return FeatureViews(
+            box,
+            0,
+            y,
+            self.top if side > 0 else self.bottom,
+            (outline,),
+            self.section(self.solid, 0, y),
+            (*walls, *shoulder),
+            side=side,
+        )
 
     def counterbore(self, feature: Feature) -> FeatureViews:
         """Показывает цилиндр и кольцевую площадку ступени, открытой со стороны базы A."""
-        if (feature.access_dirs != ["-Z"] or not {"x", "y", "z"} <= feature.position.keys()
-                or not {"dia", "depth"} <= feature.dims.keys() or not near(feature.position["z"], 0)):
+        if (
+            feature.access_dirs != ["-Z"]
+            or not {"x", "y", "z"} <= feature.position.keys()
+            or not {"dia", "depth"} <= feature.dims.keys()
+            or not near(feature.position["z"], 0)
+        ):
             raise SketchUnavailable("В A2 не подтверждён вход цековки со стороны базы A.")
         x, y = feature.position["x"], feature.position["y"]
         radius = feature.dims["dia"] / 2
@@ -442,11 +511,14 @@ class StepViews:
             raise SketchUnavailable("Глубина нижней ступени расходится с длиной цилиндрической грани STEP.")
         edges = tuple(subshapes(face, TopAbs_EDGE))
         shoulders = [
-            shoulder for shoulder, info in self.faces
-            if info.kind == "plane" and info.axis == 2 and near(info.bounds.lower[2], high)
+            shoulder
+            for shoulder, info in self.faces
+            if info.kind == "plane"
+            and info.axis == 2
+            and near(info.bounds.lower[2], high)
             and outward(shoulder, 2) < 0
-            and all(near(a, b) for a, b in zip(info.bounds.lower[:2], box.lower[:2]))
-            and all(near(a, b) for a, b in zip(info.bounds.upper[:2], box.upper[:2]))
+            and all(near(a, b) for a, b in zip(info.bounds.lower[:2], box.lower[:2], strict=True))
+            and all(near(a, b) for a, b in zip(info.bounds.upper[:2], box.upper[:2], strict=True))
             and any(edge.IsSame(rim) for edge in subshapes(shoulder, TopAbs_EDGE) for rim in edges)
         ]
         if len(shoulders) != 1 or not (shoulder_lines := self.section(shoulders[0], 0, y)):
@@ -459,8 +531,7 @@ class StepViews:
         if not 0 < preliminary < finished:
             raise SketchUnavailable("Диаметр подготовительного сверла не оставляет припуска.")
         length = box.size()[2]
-        axis = gp_Ax2(gp_Pnt(self.origin[0] + x, self.origin[1] + y, self.origin[2] + box.lower[2]),
-                      gp_Dir(0, 0, 1))
+        axis = gp_Ax2(gp_Pnt(self.origin[0] + x, self.origin[1] + y, self.origin[2] + box.lower[2]), gp_Dir(0, 0, 1))
         finished_void = BRepPrimAPI_MakeCylinder(axis, finished, length).Shape()
         drilled_void = BRepPrimAPI_MakeCylinder(axis, preliminary, length).Shape()
         stock = BRepAlgoAPI_Cut(finished_void, drilled_void)
@@ -468,7 +539,7 @@ class StepViews:
             raise SketchUnavailable("Не удалось построить припуск под развёртывание.")
         result = BRepAlgoAPI_Fuse(self.solid, stock.Shape())
         solids = list(subshapes(result.Shape(), TopAbs_SOLID)) if result.IsDone() else []
-        expected = pi * (finished ** 2 - preliminary ** 2) * length
+        expected = pi * (finished**2 - preliminary**2) * length
         if len(solids) != 1 or not isclose(volume(solids[0]) - volume(self.solid), expected, rel_tol=1e-5):
             raise SketchUnavailable("Промежуточный цилиндр не удалось достоверно восстановить из STEP.")
         view = StepViews.__new__(StepViews)

@@ -8,6 +8,7 @@ import { Ref, Refs, rowState } from '../kit';
 
 type View = 'tooling' | 'modes' | 'rules';
 
+/** Вкладка «Справочники»: оснастка, режимы и правила прогона. */
 export function RefsTab() {
   const { eng, sel, focus, select } = useWorkspace();
   const [view, setView] = useState<View>('tooling');

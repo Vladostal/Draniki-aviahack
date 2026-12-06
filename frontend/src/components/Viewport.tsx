@@ -14,6 +14,7 @@ import { haltIndex, leftovers, pose, stockLeft, type Pose } from '../partplan';
 import type { Axis, ModelStep, PartModel } from '../types';
 import type { PartScene, PoseLook, StockLook, ViewName } from './part/scene';
 
+/** Свойства 3D-вида: источник модели, выбранная операция, подсветка и выбор элемента щелчком. */
 export interface ViewportProps {
   api: Api;
   /** Что показывать: модель прогона или комплекта; null — нечего. */
@@ -41,7 +42,7 @@ const VIEW_BUTTONS: readonly (readonly [ViewName, string])[] = [
 ];
 
 /** Что этап сделал с деталью, словами: снятый припуск, полученные или доработанные элементы. */
-export function stageWork(step: ModelStep): string {
+function stageWork(step: ModelStep): string {
   const parts: string[] = [];
   if (step.axes.length) parts.push(`снят припуск по ${step.axes.map((a) => a.toUpperCase()).join(', ')}`);
   if (step.cut.length) parts.push(`${step.cut.length > 1 ? 'получены элементы' : 'получен элемент'} ${step.cut.join(', ')}`);
@@ -51,7 +52,7 @@ export function stageWork(step: ModelStep): string {
 }
 
 /** Ответ похож на модель: сетка детали, элементы и шаги — массивы. */
-export function isModel(value: unknown): value is PartModel {
+function isModel(value: unknown): value is PartModel {
   const m = value as PartModel | null;
   return Boolean(
     m && typeof m === 'object' && m.part && Array.isArray(m.part.positions) && Array.isArray(m.part.indices)
@@ -65,6 +66,7 @@ export function datumPlane(text: string | null): { axis: Axis; at: number } | nu
   return m ? { axis: m[1].toLowerCase() as Axis, at: Number(m[2].replace(',', '.')) } : null;
 }
 
+/** 3D-вид детали с ходом обработки по маршруту. */
 export function Viewport({ api, source, selectedSeq, highlight, datum, onPick, onStep }: ViewportProps) {
   const [model, setModel] = useState<PartModel | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'none' | 'broken'>('loading');
@@ -250,6 +252,7 @@ export function Viewport({ api, source, selectedSeq, highlight, datum, onPick, o
   );
 }
 
+/** Что показано в кадре: поза хода обработки и её вид. */
 interface FrameState {
   pose: Pose;
   look: PoseLook;
@@ -267,7 +270,7 @@ function stockLook(model: PartModel, step: number | null): StockLook {
  * Деталь на этапе: -1 — заготовка, i — после шага i, null — после всего маршрута.
  * После первой заблокированной операции деталь не меняется и показана цветом ошибки.
  */
-export function stageFrame(model: PartModel, stage: Stage): FrameState {
+function stageFrame(model: PartModel, stage: Stage): FrameState {
   const halt = haltIndex(model);
   if (stage === -1) return { pose: pose(model, -1), look: {} };
   if (stage === null) {

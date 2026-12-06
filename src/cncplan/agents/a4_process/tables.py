@@ -53,10 +53,7 @@ def fmt(value: float | None, decimals: int | None = None) -> str:
     """Число для карты: десятичная запятая, без лишних нулей (или ровно `decimals` знаков)."""
     if value is None:
         return "—"
-    if decimals is None:
-        text = f"{value:.6f}".rstrip("0").rstrip(".")
-    else:
-        text = f"{value:.{decimals}f}"
+    text = f"{value:.6f}".rstrip("0").rstrip(".") if decimals is None else f"{value:.{decimals}f}"
     return text.replace(".", ",")
 
 

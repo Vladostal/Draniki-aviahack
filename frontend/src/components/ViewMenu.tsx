@@ -6,22 +6,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 
-export const THEME_KEY = 'cncplan-theme';
-export const SCALE_KEY = 'cncplan-scale';
+/** Ключи выбора темы и масштаба в localStorage (их же читает скрипт в index.html). */
+const THEME_KEY = 'cncplan-theme';
+const SCALE_KEY = 'cncplan-scale';
 /** Масштаб окна, %: границы и шаг. */
-export const SCALE = { min: 80, max: 160, step: 10, initial: 100 } as const;
+const SCALE = { min: 80, max: 160, step: 10, initial: 100 } as const;
 
+/** Тема окна. */
 export type Theme = 'light' | 'dark';
 
 /** Масштаб из сохранённой строки: число в границах, иначе 100. */
-export function readScale(raw: string | null | undefined): number {
+function readScale(raw: string | null | undefined): number {
   const value = Number(raw);
   return raw && Number.isFinite(value) && value >= SCALE.min && value <= SCALE.max ? Math.round(value) : SCALE.initial;
 }
 
+/** Запись в localStorage; недоступное хранилище (приватный режим) — без ошибки. */
 const save = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* хранилище недоступно */ } };
+/** Чтение из localStorage; недоступное хранилище — null. */
 const load = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
 
+/** Кнопка и меню «Вид»: масштаб, тема, размеры панелей. */
 export function ViewMenu({ onResetLayout }: { onResetLayout: () => void }) {
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));

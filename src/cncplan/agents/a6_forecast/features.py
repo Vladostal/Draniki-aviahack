@@ -2,33 +2,60 @@
 
 Абсолютная наработка в признаки не входит — только приращение за 24 ч.
 """
+
 from __future__ import annotations
 
 import numpy as np
 
 from .load import HOUR, Series
 
-CAP_H = 336.0          # потолок «часов с последнего события», 14 суток
+CAP_H = 336.0  # потолок «часов с последнего события», 14 суток
 MIN_SLOPE_PTS = 3
 
 BASE_FEATURES = [
-    "vib", "temp", "load", "warn",
-    "vib_max_24h", "vib_mean_12h", "vib_mean_24h", "vib_slope_24h", "vib_delta_12h",
-    "temp_mean_24h", "temp_slope_24h", "load_mean_24h", "warn_sum_12h", "warn_sum_24h",
-    "vib_ratio_7d", "share_run_24h", "share_idle_24h", "share_stop_24h",
-    "hours_since_failure", "hours_since_maint", "d_hours_24h",
+    "vib",
+    "temp",
+    "load",
+    "warn",
+    "vib_max_24h",
+    "vib_mean_12h",
+    "vib_mean_24h",
+    "vib_slope_24h",
+    "vib_delta_12h",
+    "temp_mean_24h",
+    "temp_slope_24h",
+    "load_mean_24h",
+    "warn_sum_12h",
+    "warn_sum_24h",
+    "vib_ratio_7d",
+    "share_run_24h",
+    "share_idle_24h",
+    "share_stop_24h",
+    "hours_since_failure",
+    "hours_since_maint",
+    "d_hours_24h",
 ]
 RU = {
-    "vib": "вибрация RMS, текущая", "temp": "температура шпинделя, текущая",
-    "load": "нагрузка шпинделя, текущая", "warn": "предупреждения, текущие",
-    "vib_max_24h": "вибрация, максимум за 24 ч", "vib_mean_12h": "вибрация, среднее за 12 ч",
-    "vib_mean_24h": "вибрация, среднее за 24 ч", "vib_slope_24h": "вибрация, наклон за 24 ч",
-    "vib_delta_12h": "вибрация, изменение за 12 ч", "temp_mean_24h": "температура, среднее за 24 ч",
-    "temp_slope_24h": "температура, наклон за 24 ч", "load_mean_24h": "нагрузка, среднее за 24 ч",
-    "warn_sum_12h": "предупреждения, сумма за 12 ч", "warn_sum_24h": "предупреждения, сумма за 24 ч",
-    "vib_ratio_7d": "вибрация к медиане за 7 сут", "share_run_24h": "доля RUN за 24 ч",
-    "share_idle_24h": "доля IDLE за 24 ч", "share_stop_24h": "доля ТО и прочих остановок за 24 ч",
-    "hours_since_failure": "часов с последнего отказа", "hours_since_maint": "часов с последнего планового ТО",
+    "vib": "вибрация RMS, текущая",
+    "temp": "температура шпинделя, текущая",
+    "load": "нагрузка шпинделя, текущая",
+    "warn": "предупреждения, текущие",
+    "vib_max_24h": "вибрация, максимум за 24 ч",
+    "vib_mean_12h": "вибрация, среднее за 12 ч",
+    "vib_mean_24h": "вибрация, среднее за 24 ч",
+    "vib_slope_24h": "вибрация, наклон за 24 ч",
+    "vib_delta_12h": "вибрация, изменение за 12 ч",
+    "temp_mean_24h": "температура, среднее за 24 ч",
+    "temp_slope_24h": "температура, наклон за 24 ч",
+    "load_mean_24h": "нагрузка, среднее за 24 ч",
+    "warn_sum_12h": "предупреждения, сумма за 12 ч",
+    "warn_sum_24h": "предупреждения, сумма за 24 ч",
+    "vib_ratio_7d": "вибрация к медиане за 7 сут",
+    "share_run_24h": "доля RUN за 24 ч",
+    "share_idle_24h": "доля IDLE за 24 ч",
+    "share_stop_24h": "доля ТО и прочих остановок за 24 ч",
+    "hours_since_failure": "часов с последнего отказа",
+    "hours_since_maint": "часов с последнего планового ТО",
     "d_hours_24h": "прирост наработки за 24 ч",
 }
 
@@ -90,16 +117,26 @@ def features_at(s: Series, t: int, machines: list[str]) -> tuple[np.ndarray | No
         d_hours = float(seg[-1] - seg[0])
 
     v = {
-        "vib": vib[-1], "temp": temp[-1], "load": load[-1], "warn": warn[-1],
-        "vib_max_24h": vib[lo24:].max(), "vib_mean_12h": vib[lo12:].mean(), "vib_mean_24h": vib[lo24:].mean(),
+        "vib": vib[-1],
+        "temp": temp[-1],
+        "load": load[-1],
+        "warn": warn[-1],
+        "vib_max_24h": vib[lo24:].max(),
+        "vib_mean_12h": vib[lo12:].mean(),
+        "vib_mean_24h": vib[lo24:].mean(),
         "vib_slope_24h": _slope_per_h(ts[lo24:], vib[lo24:]),
         "vib_delta_12h": float(vib[-1] - vib[a12]) if a12 >= 0 else float("nan"),
-        "temp_mean_24h": temp[lo24:].mean(), "temp_slope_24h": _slope_per_h(ts[lo24:], temp[lo24:]),
-        "load_mean_24h": load[lo24:].mean(), "warn_sum_12h": warn[lo12:].sum(), "warn_sum_24h": warn[lo24:].sum(),
+        "temp_mean_24h": temp[lo24:].mean(),
+        "temp_slope_24h": _slope_per_h(ts[lo24:], temp[lo24:]),
+        "load_mean_24h": load[lo24:].mean(),
+        "warn_sum_12h": warn[lo12:].sum(),
+        "warn_sum_24h": warn[lo24:].sum(),
         "vib_ratio_7d": float(vib[-1] / med7) if med7 > 0 else float("nan"),
-        "share_run_24h": w24.count("RUN") / n24, "share_idle_24h": w24.count("IDLE") / n24,
+        "share_run_24h": w24.count("RUN") / n24,
+        "share_idle_24h": w24.count("IDLE") / n24,
         "share_stop_24h": (w24.count("OTHER_STOP") + w24.count("PLANNED_MAINT")) / n24,
-        "hours_since_failure": _since(state, ts, t, "FAILURE"), "hours_since_maint": _since(state, ts, t, "PLANNED_MAINT"),
+        "hours_since_failure": _since(state, ts, t, "FAILURE"),
+        "hours_since_maint": _since(state, ts, t, "PLANNED_MAINT"),
         "d_hours_24h": d_hours,
     }
     x = np.array([v[k] for k in BASE_FEATURES] + [1.0 if s.machine_id == m else 0.0 for m in machines], float)

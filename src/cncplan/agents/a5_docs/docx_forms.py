@@ -116,15 +116,16 @@ def fill_rows(table: Table, rows: list[list[CellValue]]) -> None:
         clone = deepcopy(template_row)
         table._tbl.append(clone)
         data_rows = list(table.rows)[1:]
-    for extra in data_rows[len(rows):]:
+    for extra in data_rows[len(rows) :]:
         table._tbl.remove(extra._tr)
-    for row, values in zip(list(table.rows)[1:], rows):
-        for cell, value in zip(row.cells, values):
+    for row, values in zip(list(table.rows)[1:], rows, strict=False):
+        for cell, value in zip(row.cells, values, strict=False):
             set_cell(cell, value)
 
 
-def add_text(doc: DocxDocument, text: str, *, bold: bool = False, size: float | None = None,
-             style: str | None = None) -> Paragraph:
+def add_text(
+    doc: DocxDocument, text: str, *, bold: bool = False, size: float | None = None, style: str | None = None
+) -> Paragraph:
     """Абзац в конце документа (перед свойствами раздела)."""
     paragraph = doc.add_paragraph(style=style) if style else doc.add_paragraph()
     run = paragraph.add_run(text)

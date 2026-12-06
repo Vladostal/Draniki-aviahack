@@ -8,6 +8,7 @@ import type { JobEvent } from '../types';
 import { useWorkspace } from './ctx';
 import { AGENT_ORDER, agentLive } from './dock/LogTab';
 
+/** Свойства строки состояния: стадия расчёта, живые события, ошибка и очередь заказа. */
 export interface StatusBarProps {
   stage: StageState;
   /** Живые события идущего расчёта: по ним видно, какой агент считает. */
@@ -18,6 +19,7 @@ export interface StatusBarProps {
   onQueue?: () => void;
 }
 
+/** Строка состояния окна. */
 export function StatusBar({ stage, events, failure, queue, onQueue }: StatusBarProps) {
   const { run, eng, select, openTab } = useWorkspace();
   const order = eng?.order ?? null;

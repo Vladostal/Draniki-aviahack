@@ -26,8 +26,12 @@ VERSION = "0.2"
 
 def describe(path: Path, run_dir: Path, kind: str, card_id: str | None = None) -> dict:
     """Запись о выпущенном файле для 05_docs.json."""
-    return {"kind": kind, "path": str(path.relative_to(run_dir)), "card_id": card_id,
-            "sha256": sha256(path.read_bytes()).hexdigest()}
+    return {
+        "kind": kind,
+        "path": str(path.relative_to(run_dir)),
+        "card_id": card_id,
+        "sha256": sha256(path.read_bytes()).hexdigest(),
+    }
 
 
 def link_check(d: c.DocInput, files: list[dict]) -> list[str]:
@@ -86,12 +90,18 @@ def release_sketch(d: c.DocInput, out: Path, files: list[dict]) -> dict | None:
         item = describe(path, d.run_dir, "КЭ", card.card_id)
         files.append(item)
         kind = {"OP15": "transfer", "OP75": "instruction", "OP80": "inspection"}.get(card.op_code, "machining")
-        return {"status": "written", "path": item["path"], "seq": card.seq, "card_id": card.card_id, "kind": kind,
-                "target": sketch.target}
+        return {
+            "status": "written",
+            "path": item["path"],
+            "seq": card.seq,
+            "card_id": card.card_id,
+            "kind": kind,
+            "target": sketch.target,
+        }
     return {"status": "unavailable", "reason": " ".join(failures)}
 
 
-def run(ctx: "RunContext") -> Envelope[DocsReport]:
+def run(ctx: RunContext) -> Envelope[DocsReport]:
     """Входная точка A5 для раннера: пишет файлы в `run_dir/out`."""
     d = c.load(ctx)
     out = ctx.run_dir / "out"
@@ -115,13 +125,31 @@ def run(ctx: "RunContext") -> Envelope[DocsReport]:
     files.append(describe(html_kit.write(d, out), ctx.run_dir, "HTML-комплект"))
 
     problems = link_check(d, files)
-    questions = [Question(qid="A5-LINKS", origin_agent="A5", severity="warn",
-                          text="Не все ссылки МК ведут на выпущенные карты: " + "; ".join(problems))] if problems else []
-    report = DocsReport(files=files, links_ok=not problems, questions_count=len(d.questions),
-                        blocked_cards=[card.card_id for card in d.blocked])
+    questions = (
+        [
+            Question(
+                qid="A5-LINKS",
+                origin_agent="A5",
+                severity="warn",
+                text="Не все ссылки МК ведут на выпущенные карты: " + "; ".join(problems),
+            )
+        ]
+        if problems
+        else []
+    )
+    report = DocsReport(
+        files=files,
+        links_ok=not problems,
+        questions_count=len(d.questions),
+        blocked_cards=[card.card_id for card in d.blocked],
+    )
     if sketch:
         report.sketch = sketch
     return Envelope[DocsReport](
-        agent="A5", version=VERSION, payload=report, issues=[*problems, *sketch_issues], questions=questions,
+        agent="A5",
+        version=VERSION,
+        payload=report,
+        issues=[*problems, *sketch_issues],
+        questions=questions,
         sources=[ctx.kit.files[key] for key in ("A07_01", "A07_02", "order") if key in ctx.kit.files],
     )

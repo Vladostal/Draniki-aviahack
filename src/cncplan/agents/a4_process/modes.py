@@ -31,8 +31,9 @@ def pick(lo: float, hi: float, fraction: float, step: int) -> float:
     return float(min(max(value, lo), hi))
 
 
-def bounded_range(shop: Shop, mode_id: str, machine_id: str, low_col: str, high_col: str,
-                  machine_col: str) -> tuple[float | None, float | None, str]:
+def bounded_range(
+    shop: Shop, mode_id: str, machine_id: str, low_col: str, high_col: str, machine_col: str
+) -> tuple[float | None, float | None, str]:
     """[max(A06.min); min(A06.max, станок.max)] и текст вывода."""
     row = shop.kit.modes[mode_id]
     lo, hi_row = num(row.get(low_col)), num(row.get(high_col))
@@ -50,8 +51,14 @@ def split_passes(cut: float, ap_max: float) -> tuple[int, float]:
     return passes, round(cut / passes, 3)
 
 
-def select_mode(shop: Shop, transition_id: str, machine_id: str, cut: float | None,
-                depth: Depth, others: list[tuple[str, float | None, Depth]] = ()) -> tuple[Mode | None, str | None]:
+def select_mode(
+    shop: Shop,
+    transition_id: str,
+    machine_id: str,
+    cut: float | None,
+    depth: Depth,
+    others: list[tuple[str, float | None, Depth]] = (),
+) -> tuple[Mode | None, str | None]:
     """Режим перехода на станке. Возвращает (режим, примечание) или (None, причина).
 
     ap и число проходов считаются по самому глубокому элементу операции (`depth`, `cut`);
@@ -69,23 +76,32 @@ def select_mode(shop: Shop, transition_id: str, machine_id: str, cut: float | No
     policy_ru = "чистовая: n — 2/3, F — 1/3 диапазона" if policy == "finish" else "середина диапазона"
 
     n_lo, n_hi, n_text = bounded_range(shop, mode_id, machine_id, "n_min_rpm", "n_max_rpm", "max_spindle_rpm")
-    f_lo, f_hi, f_text = bounded_range(shop, mode_id, machine_id, "feed_min_mm_min", "feed_max_mm_min",
-                                       "max_feed_mm_min")
+    f_lo, f_hi, f_text = bounded_range(
+        shop, mode_id, machine_id, "feed_min_mm_min", "feed_max_mm_min", "max_feed_mm_min"
+    )
     if n_lo is None or n_hi is None or n_lo > n_hi:
         return None, f"RPM_RANGE_EMPTY: n {n_text}"
     if f_lo is None or f_hi is None or f_lo > f_hi:
         return None, f"FEED_GT_MACHINE: F {f_text}"
 
     n = Value(
-        value=pick(n_lo, n_hi, n_frac, N_STEP), unit="об/мин",
-        sources=[shop.ref("A06_02", mode_id, "n_min_rpm"), shop.ref("A06_02", mode_id, "n_max_rpm"),
-                 shop.ref("A05_01", machine_id, "max_spindle_rpm")],
+        value=pick(n_lo, n_hi, n_frac, N_STEP),
+        unit="об/мин",
+        sources=[
+            shop.ref("A06_02", mode_id, "n_min_rpm"),
+            shop.ref("A06_02", mode_id, "n_max_rpm"),
+            shop.ref("A05_01", machine_id, "max_spindle_rpm"),
+        ],
         derivation=f"n ∈ {n_text} = [{fmt(n_lo)}; {fmt(n_hi)}], {policy_ru}",
     )
     feed = Value(
-        value=pick(f_lo, f_hi, f_frac, F_STEP), unit="мм/мин",
-        sources=[shop.ref("A06_02", mode_id, "feed_min_mm_min"), shop.ref("A06_02", mode_id, "feed_max_mm_min"),
-                 shop.ref("A05_01", machine_id, "max_feed_mm_min")],
+        value=pick(f_lo, f_hi, f_frac, F_STEP),
+        unit="мм/мин",
+        sources=[
+            shop.ref("A06_02", mode_id, "feed_min_mm_min"),
+            shop.ref("A06_02", mode_id, "feed_max_mm_min"),
+            shop.ref("A05_01", machine_id, "max_feed_mm_min"),
+        ],
         derivation=f"F ∈ {f_text} = [{fmt(f_lo)}; {fmt(f_hi)}], {policy_ru}",
     )
 
@@ -94,25 +110,33 @@ def select_mode(shop: Shop, transition_id: str, machine_id: str, cut: float | No
     passes = 1
     note = None
     if ap_max is not None:
-        ap_sources = [shop.ref("A06_02", mode_id, "ap_min_mm"), shop.ref("A06_02", mode_id, "ap_max_mm"),
-                      *depth.sources]
+        ap_sources = [
+            shop.ref("A06_02", mode_id, "ap_min_mm"),
+            shop.ref("A06_02", mode_id, "ap_max_mm"),
+            *depth.sources,
+        ]
         if cut is None or cut <= 0:
-            ap = Value(value=ap_max, unit="мм", sources=ap_sources,
-                       derivation=f"глубина не определена по A02 — принято ap_max {fmt(ap_max)} мм")
+            ap = Value(
+                value=ap_max,
+                unit="мм",
+                sources=ap_sources,
+                derivation=f"глубина не определена по A02 — принято ap_max {fmt(ap_max)} мм",
+            )
             note = "глубина резания не определена по A02"
         else:
             passes, value = split_passes(cut, ap_max)
             if ap_min is not None and value < ap_min:
                 value = ap_min
                 note = f"съём {fmt(cut)} мм меньше ap_min {fmt(ap_min)} мм"
-            derivation = (f"съём {fmt(cut)} мм ({depth.text}); ap ≤ {fmt(ap_max)} → "
-                          f"{passes} прох. по {fmt(value)} мм")
+            derivation = f"съём {fmt(cut)} мм ({depth.text}); ap ≤ {fmt(ap_max)} → {passes} прох. по {fmt(value)} мм"
             for label, other_cut, other_depth in others:
                 if other_cut is None or other_cut <= 0:
                     continue
                 other_passes, other_value = split_passes(other_cut, ap_max)
-                derivation += (f"; {label}: съём {fmt(other_cut)} мм ({other_depth.text}) → "
-                               f"{other_passes} прох. по {fmt(other_value)} мм")
+                derivation += (
+                    f"; {label}: съём {fmt(other_cut)} мм ({other_depth.text}) → "
+                    f"{other_passes} прох. по {fmt(other_value)} мм"
+                )
                 ap_sources.extend(other_depth.sources)
             ap = Value(value=value, unit="мм", sources=ap_sources, derivation=derivation)
     mode = Mode(cutting_resource_id=mode_id, policy=policy, n=n, F=feed, ap=ap, passes=passes)
@@ -126,12 +150,14 @@ def cut_plan(shop: Shop, transition_ids: list[str], depth: Depth) -> dict[str, f
     (допущение), черновому — остальное. Обработка плоскостей: каждый переход снимает свой
     припуск на сторону. Иначе каждый переход снимает всю глубину.
     """
-    plan: dict[str, float | None] = {tid: depth.value for tid in transition_ids}
+    plan: dict[str, float | None] = dict.fromkeys(transition_ids, depth.value)
     if depth.value is None or depth.kind == "face":
         return plan
-    cutting = [tid for tid in transition_ids
-               if num(shop.kit.modes.get(shop.transition(tid).get("cutting_resource_id", ""), {})
-                      .get("ap_max_mm")) is not None]
+    cutting = [
+        tid
+        for tid in transition_ids
+        if num(shop.kit.modes.get(shop.transition(tid).get("cutting_resource_id", ""), {}).get("ap_max_mm")) is not None
+    ]
     finishing = [tid for tid in cutting if policy_of(shop.transition(tid).get("action", "")) == "finish"]
     roughing = [tid for tid in cutting if tid not in finishing]
     if finishing and roughing:
