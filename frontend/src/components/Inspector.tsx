@@ -124,10 +124,9 @@ function PartView({ run, eng }: { run: RunSummary; eng: Engineering }) {
         ['Партия', eng.order?.batch_size != null && <>{eng.order.batch_size}<span className="u">шт</span></>],
         ['Габарит', size3(g?.bbox)],
         ['Объём', g?.volume_mm3 != null && unit(g.volume_mm3 / 1000, 'см³', 1)],
-        ['Момент прогноза', moment(eng.order?.as_of ?? run.as_of)],
       ]} />
       {g?.datum && (
-        <Section title="Система баз">
+        <Section title="Система баз" fold>
           <Props rows={(['A', 'B', 'C'] as const).map((id) => [`База ${id}`, g.datum?.[id] && <Ref to={{ t: 'datum', id }}>{g.datum[id]}</Ref>] as PropRow)} />
         </Section>
       )}
@@ -192,11 +191,7 @@ function FeatureView({ eng, id }: { eng: Engineering; id: string }) {
       <Title kind="Элемент STEP" code={f.fid} icon={featureIcon(f.kind)}>{kindRu(f.kind)} {dimsText(f)}</Title>
       <Props rows={[
         ...Object.entries(f.dims).map(([key, value]) => [DIM_RU[key] ?? key, mm(value)] as PropRow),
-        ['Положение X; Y; Z', <>{xyz(f.position)}<span className="u">мм</span></>],
-        ['Доступ инструмента', f.access_dirs.join(', ')],
         ['Элемент A02', f.element_id && <Code>{f.element_id}</Code>],
-        ['Сопоставление', methodRu(f.method)],
-        ['Невязка', mm(f.residual_mm)],
       ]} />
       <Section title="Требования">
         {reqs.length ? (
@@ -215,6 +210,14 @@ function FeatureView({ eng, id }: { eng: Engineering; id: string }) {
       </Section>
       <Section title="Операции">
         <OpList eng={eng} seqs={f.ops} />
+      </Section>
+      <Section title="Положение и сопоставление с A02" fold>
+        <Props rows={[
+          ['Положение X; Y; Z', <>{xyz(f.position)}<span className="u">мм</span></>],
+          ['Доступ инструмента', f.access_dirs.join(', ')],
+          ['Сопоставление', methodRu(f.method)],
+          ['Невязка', mm(f.residual_mm)],
+        ]} />
       </Section>
     </>
   );
@@ -248,26 +251,27 @@ function OpView({ run, eng, seq }: { run: RunSummary; eng: Engineering; seq: str
   const forecast = machineRisk(run, op.machine_id);
   const questions = run.questions.filter((q) => (q.affected_ops ?? []).includes(op.seq));
   const blockText = op.block_reason || reasonRu(op.reason_code);
+  // Станки, которых справочник A05 к операции не относит, в таблицу выбора не идут: они названы одной строкой
+  const isForeign = (c: { verdict: string; reason_code?: string | null }) => c.verdict === 'rejected' && /^(NOT_ALLOWED_A05|NOT_IN_A05_01)/.test(c.reason_code ?? '');
+  const sorted = sortCandidates(op.candidates);
+  const rivals = sorted.filter((c) => !isForeign(c));
+  const foreign = sorted.filter(isForeign);
   return (
     <>
-      <Title kind="Операция" code={op.seq} icon={op.status === 'blocked' ? 'ban' : 'op'} tone={op.status === 'blocked' ? 'bad' : 'k-proc'}>{op.name}</Title>
+      <Title kind={op.op_code ? `Операция · ${op.op_code}` : 'Операция'} code={op.seq} icon={op.status === 'blocked' ? 'ban' : 'op'} tone={op.status === 'blocked' ? 'bad' : 'k-proc'}>{op.name}</Title>
       {op.status === 'blocked' && blockText && <p className="note bad">{ruText(blockText)}</p>}
       <Props rows={[
-        ['Код операции', op.op_code && <Code>{op.op_code}</Code>],
         ['Карта', op.card_id && (cardSel(run, op.card_id) ? <Ref to={cardSel(run, op.card_id) as Sel} title="Открыть карту в окне">{op.card_id}</Ref> : <Code>{op.card_id}</Code>)],
         ['Станок', op.machine_id ? <><Ref to={{ t: 'machine', id: op.machine_id }}>{op.machine_id}</Ref> {machine?.model}</> : <span className="bad">не назначен</span>],
         ['Статус', <Mark tone={statusTone === 'ok' || statusTone === 'warn' ? statusTone : 'bad'}>{statusText}</Mark>],
-        ['Установ', op.setup_id && <Code>{setupText(op.setup_id)}</Code>],
-        ['Тпз', op.t_pz && <Val q={op.t_pz} unit />],
-        ['Тшт', op.t_sht && <Val q={op.t_sht} unit />],
+        ['Тпз · Тшт', (op.t_pz || op.t_sht) && <><Val q={op.t_pz} unit /> · <Val q={op.t_sht} unit /></>],
         ['Т на партию', unit(op.t_batch, 'мин')],
         ['Риск станка, 24 ч', forecast && <>{risk(forecast.risk)} <Level level={forecast.level} /></>],
         ['Элементы', op.features.length > 0 && <Refs ids={op.features} to={(id) => ({ t: 'feature', id })} />],
         ['Требования', op.requirement_ids.length > 0 && <Refs ids={op.requirement_ids} to={(id) => ({ t: 'req', id })} />],
       ]} />
-      {op.setup_text && <Section title="Базирование и установ"><Note text={op.setup_text} /></Section>}
       {op.transitions.length > 0 && (
-        <Section title="Переходы">
+        <Section title={`Переходы · ${op.transitions.length}`} fold>
           <table className="grid">
             <tbody>
               {op.transitions.map((tr) => (
@@ -281,33 +285,32 @@ function OpView({ run, eng, seq }: { run: RunSummary; eng: Engineering; seq: str
           </table>
         </Section>
       )}
-      {op.op_control && <Section title="Операционный контроль"><Note text={op.op_control.replace(/^Операционный контроль:\s*/, '')} /></Section>}
       {(op.candidates.length > 0 || op.risk_effect) && (
         <Section title="Выбор станка">
           <Note text={op.risk_effect} />
-          <table className="grid">
-            <thead><tr><th className="fit">Станок</th><th className="fit">Решение</th><th className="n fit">Риск</th><th>Причина</th></tr></thead>
-            <tbody>
-              {sortCandidates(op.candidates).map((c) => (
-                <tr key={c.machine}>
-                  <td className="fit"><Ref to={{ t: 'machine', id: c.machine }}>{c.machine}</Ref></td>
-                  <td className={`fit ${c.verdict === 'chosen' ? 'ok' : c.verdict === 'rejected' ? 'dim' : ''}`}>{VERDICT_RU[c.verdict] ?? c.verdict}</td>
-                  <td className="n fit">{risk(c.risk)}</td>
-                  <td title={ruText(c.detail)}>{reasonRu(c.reason_code) ?? ruText(c.detail)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {rivals.length > 0 && (
+            <table className="grid">
+              <thead><tr><th className="fit">Станок</th><th className="fit">Решение</th><th className="n fit">Риск</th><th>Причина</th></tr></thead>
+              <tbody>
+                {rivals.map((c) => (
+                  <tr key={c.machine} title={ruText(c.detail)}>
+                    <td className="fit"><Ref to={{ t: 'machine', id: c.machine }}>{c.machine}</Ref></td>
+                    <td className={`fit ${c.verdict === 'chosen' ? 'ok' : c.verdict === 'rejected' ? 'dim' : ''}`}>{VERDICT_RU[c.verdict] ?? c.verdict}</td>
+                    <td className="n fit">{risk(c.risk)}</td>
+                    <td>{reasonRu(c.reason_code) ?? (c.verdict === 'rejected' ? ruText(c.detail) : '')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {foreign.length > 0 && (
+            <div className="note">Не для этой операции по A05: <Refs ids={foreign.map((c) => c.machine)} to={(id) => ({ t: 'machine', id })} /></div>
+          )}
           {op.feasibility_text && op.machine_id && (
             <p className="note">
               <Ref to={{ t: 'feas', op: op.seq, machine: op.machine_id }}>{ruText(op.feasibility_text)}</Ref>
             </p>
           )}
-        </Section>
-      )}
-      {op.rules.length > 0 && (
-        <Section title="Правила A04">
-          <div className="note"><Refs ids={op.rules} to={(id) => ({ t: 'rule', id })} /></div>
         </Section>
       )}
       {questions.length > 0 && (
@@ -317,6 +320,18 @@ function OpView({ run, eng, seq }: { run: RunSummary; eng: Engineering; seq: str
             const [word, tone] = labeled(SEVERITY_RU, q.severity ?? parts.severity ?? 'info');
             return <p className="note" key={q.qid}><span className={toneClass(tone)}>{word}</span>. {parts.head} {parts.rest}</p>;
           })}
+        </Section>
+      )}
+      {(op.setup_text || op.setup_id) && (
+        <Section title="Базирование и установ" fold>
+          <Props rows={[['Установ', op.setup_id && <Code>{setupText(op.setup_id)}</Code>]]} />
+          <Note text={op.setup_text} />
+        </Section>
+      )}
+      {op.op_control && <Section title="Операционный контроль" fold><Note text={op.op_control.replace(/^Операционный контроль:\s*/, '')} /></Section>}
+      {op.rules.length > 0 && (
+        <Section title={`Правила A04 · ${op.rules.length}`} fold>
+          <div className="note"><Refs ids={op.rules} to={(id) => ({ t: 'rule', id })} /></div>
         </Section>
       )}
       <Section title="Источники" fold>
@@ -348,7 +363,6 @@ function ModeLine({ name, q, range, limit, digits }: {
           </div>
         </>
       )}
-      {q.derivation && <p className="why">{ruText(q.derivation)}</p>}
     </div>
   );
 }
@@ -364,12 +378,15 @@ function TransitionView({ eng, seq, no }: { eng: Engineering; seq: string; no: s
   const desc = (id: string | null) => eng.tooling.find((t) => t.id === id)?.description ?? null;
   const tool = (id: string | null) => (id ? <><Ref to={{ t: 'tool', id }}>{id}</Ref> {desc(id)}</> : null);
   const mode = tr.mode;
+  // Правила получения n, F и ap — одним свёрнутым блоком под режимом, а не абзацем под каждой шкалой
+  const derivations: [string, string][] = mode
+    ? ([['n', mode.n], ['F', mode.F], ['ap', mode.ap]] as const).flatMap(([name, q]) => (q?.derivation ? [[name, q.derivation] as [string, string]] : []))
+    : [];
   return (
     <>
-      <Title kind={`Переход ${op.seq}.${Number(tr.tr_no) || tr.tr_no}`} icon="tr" tone="k-proc">{tr.text}</Title>
+      <Title kind={`Переход ${op.seq}.${Number(tr.tr_no) || tr.tr_no}${tr.tid ? ` · ${tr.tid}` : ''}`} icon="tr" tone="k-proc">{tr.text}</Title>
       <Props rows={[
         ['Операция', <><Ref to={{ t: 'op', id: op.seq }}>{op.seq}</Ref> {op.name}</>],
-        ['Код перехода', <Code>{tr.tid}</Code>],
         ['Станок', op.machine_id && <Ref to={{ t: 'machine', id: op.machine_id }}>{op.machine_id}</Ref>],
         ['Инструмент', tool(tr.tool_id)],
         ['Державка', tool(tr.holder_id)],
@@ -388,10 +405,16 @@ function TransitionView({ eng, seq, no }: { eng: Engineering; seq: string; no: s
               ['f на оборот, расчёт', mode.derived.f_rev && <Val q={mode.derived.f_rev} digits={3} unit />],
             ]} />
           )}
+          {derivations.length > 0 && (
+            <details className="note">
+              <summary>Как получены значения</summary>
+              {derivations.map(([name, text]) => <p key={name}><b>{name}</b>: {ruText(text)}</p>)}
+            </details>
+          )}
         </Section>
       ) : tr.mode_note && <Section title="Режим резания"><Note text={tr.mode_note} /></Section>}
       {tr.control_text && <Section title="Контроль на переходе"><Note text={tr.control_text} /></Section>}
-      {tr.compat_line && <Section title="Совместимость"><Note text={tr.compat_line} /></Section>}
+      {tr.compat_line && <Section title="Совместимость" fold><Note text={tr.compat_line} /></Section>}
       <Section title="Источники" fold>
         <Sources list={[...(mode ? modeSources(mode) : []), ...tr.sources]} />
       </Section>
@@ -476,7 +499,7 @@ function Factors({ factors }: { factors: ForecastFactor[] }) {
           const width = `${(Math.abs(c) / top) * 50}%`;
           return (
             <tr key={f.feature ?? f.label_ru}>
-              <td title={f.feature ?? undefined}>{f.label_ru ?? f.feature}</td>
+              <td className="wrap">{f.label_ru ?? f.feature}</td>
               <td className="n">{factorValue(f.value, f.feature)}</td>
               <td style={{ width: '30%' }} title={`${c > 0 ? 'повышает' : 'снижает'} риск: ${num(c, 3)}`}>
                 <div className="contrib"><i className={c > 0 ? 'up' : 'down'} style={{ width }} /></div>
@@ -509,23 +532,13 @@ function MachineView({ run, eng, id, telemetry }: { run: RunSummary; eng: Engine
       <Title kind="Станок" code={m.id} icon={m.available ? 'machine' : 'ban'} tone={m.available ? 'k-mach' : 'bad'}>{m.model ?? ''}</Title>
       <Props rows={[
         ['Тип', m.equipment_type],
-        ['ЧПУ', m.cnc_type],
         ['В работе', <Mark tone={m.available ? 'ok' : 'bad'}>{m.available ? 'да' : 'выключен'}</Mark>],
-        ['Рабочая зона X × Y × Z', size3(m.capacity)],
-        ['n макс', unit(m.max_spindle_rpm, 'об/мин', 0)],
-        ['F макс', unit(m.max_feed_mm_min, 'мм/мин', 0)],
-        ['Гнёзд в магазине', m.tool_slots],
-        ['Точность позиционирования', mm(m.positioning_limit_mm)],
-        ['Ограничения', m.constraints],
-        ['Допущен к операциям', m.operation_ids.length > 0 && m.operation_ids.join(' ')],
       ]} />
       {forecast && (
         <Section title="Риск отказа на 24 ч">
           <Props rows={[
-            ['Оценка риска', <span data-testid="machine-risk">{risk(forecast.risk)}</span>],
-            ['Уровень', <Level level={forecast.level} />],
-            ['Состояние на момент прогноза', forecast.in_failure_at_as_of ? <span className="bad">в отказе</span> : forecast.status === 'insufficient_data' ? <span className="warn">мало данных</span> : 'исправен'],
-            ['Окно прогноза до', moment(forecast.horizon_end)],
+            ['Оценка риска', <><span data-testid="machine-risk">{risk(forecast.risk)}</span> <Level level={forecast.level} /></>],
+            ['Состояние', forecast.in_failure_at_as_of ? <span className="bad">в отказе</span> : forecast.status === 'insufficient_data' ? <span className="warn">мало данных</span> : 'исправен'],
           ]} />
           {factors.length > 0 && <Factors factors={factors} />}
           {(forecast.factors?.length ?? 0) > (forecast.top_factors?.length ?? 0) && (
@@ -543,8 +556,23 @@ function MachineView({ run, eng, id, telemetry }: { run: RunSummary; eng: Engine
           )}
         </Section>
       )}
+      <Section title="Операции на станке">
+        <OpList eng={eng} seqs={ops.map((o) => o.seq)} />
+      </Section>
+      <Section title="Паспорт станка A05_01" fold>
+        <Props rows={[
+          ['ЧПУ', m.cnc_type],
+          ['Рабочая зона X × Y × Z', size3(m.capacity)],
+          ['n макс', unit(m.max_spindle_rpm, 'об/мин', 0)],
+          ['F макс', unit(m.max_feed_mm_min, 'мм/мин', 0)],
+          ['Гнёзд в магазине', m.tool_slots],
+          ['Точность позиционирования', mm(m.positioning_limit_mm)],
+          ['Ограничения', m.constraints],
+          ['Допущен к операциям', m.operation_ids.length > 0 && m.operation_ids.join(' ')],
+        ]} />
+      </Section>
       {series && series.points.length > 1 && (
-        <Section title="Показания A08 до момента прогноза">
+        <Section title="Показания A08 и события A09" fold>
           <StateStrip points={series.points} />
           <Spark name="Вибрация" points={series.points} field="vib" unitText="мм/с" events={series.events} />
           <Spark name="Температура шпинделя" points={series.points} field="temp" unitText="°C" events={series.events} />
@@ -565,12 +593,10 @@ function MachineView({ run, eng, id, telemetry }: { run: RunSummary; eng: Engine
           )}
         </Section>
       )}
-      <Section title="Операции на станке">
-        <OpList eng={eng} seqs={ops.map((o) => o.seq)} />
-      </Section>
       {fc && forecast && (
         <Section title="Модель прогноза" fold>
           <Props rows={[
+            ['Окно прогноза до', moment(forecast.horizon_end)],
             ['Модель', cap(modelRu(fc.model.name))],
             ['Признаков', fc.model.n_features],
             ['Точек обучения', fc.model.n_train != null && `${fc.model.n_train}, из них с отказом ${fc.model.n_pos_train ?? DASH}`],
@@ -601,10 +627,7 @@ function RequirementView({ eng, id }: { eng: Engineering; id: string }) {
       <Title kind="Требование A02" code={r.requirement_id} icon="ruler">{paramText(r.parameter)}</Title>
       <Props rows={[
         ['Элемент', <><Code>{r.element_id}</Code> {r.feature_type}</>],
-        ['Привязка', r.locator],
-        ['Координаты X; Y; Z', (r.x_mm ?? r.y_mm ?? r.z_mm) != null && xyz({ x: r.x_mm, y: r.y_mm, z: r.z_mm })],
-        ['Номинал', <>{nominalText(r)}{r.unit && <span className="u">{unitRu(r.unit)}</span>}</>],
-        ['Отклонения', devText(r)],
+        ['Номинал', <>{nominalText(r)}{r.unit && <span className="u">{unitRu(r.unit)}</span>} {devText(r)}</>],
         ['Базы', r.bases.length > 0 && <Refs ids={r.bases} to={(b) => ({ t: 'datum', id: b })} />],
         ['Средство измерений', r.measurement_id && <Ref to={{ t: 'tool', id: r.measurement_id }}>{r.measurement_id}</Ref>],
         ['Элемент STEP', r.fid ? <Ref to={{ t: 'feature', id: r.fid }}>{r.fid}</Ref> : null],
@@ -618,9 +641,21 @@ function RequirementView({ eng, id }: { eng: Engineering; id: string }) {
             ['Допуск', ruText(line.criterion_text)],
             ['Метод', ruText(line.method)],
             ['Пригодность СИ', line.instrument_ok === null ? null : line.instrument_ok ? <span className="ok">пригодно</span> : <span className="bad">не пригодно</span>],
-            ['Обоснование', ruText(line.instrument_note)],
             ['Результат', line.result],
           ]} />
+        </Section>
+      )}
+      {(r.locator || (r.x_mm ?? r.y_mm ?? r.z_mm) != null) && (
+        <Section title="Привязка по чертежу" fold>
+          <Props rows={[
+            ['Привязка', r.locator],
+            ['Координаты X; Y; Z', (r.x_mm ?? r.y_mm ?? r.z_mm) != null && xyz({ x: r.x_mm, y: r.y_mm, z: r.z_mm })],
+          ]} />
+        </Section>
+      )}
+      {line && (
+        <Section title="Обоснование и источники" fold>
+          <Props rows={[['Пригодность СИ', ruText(line.instrument_note)]]} />
           <Sources list={line.sources} />
         </Section>
       )}
@@ -715,12 +750,14 @@ function RuleView({ eng, id }: { eng: Engineering; id: string }) {
       <Props rows={[
         ['Относится к', r.applies_to.join(', ')],
         ['Почему применено', ruText(r.reason)],
-        ['Проверка в коде', r.check_id && <Code>{r.check_id}</Code>],
       ]} />
       <Section title="Операции">
         <OpList eng={eng} seqs={r.ops} />
       </Section>
-      <Section title="Источник" fold><Sources list={[{ table: 'A04', file: '', row: r.rule_id, column: null }]} /></Section>
+      <Section title="Источник" fold>
+        <Props rows={[['Проверка в коде', r.check_id && <Code>{r.check_id}</Code>]]} />
+        <Sources list={[{ table: 'A04', file: '', row: r.rule_id, column: null }]} />
+      </Section>
     </>
   );
 }

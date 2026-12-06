@@ -96,6 +96,17 @@ def parser() -> argparse.ArgumentParser:
     rerun.add_argument("--sketch", type=sketch_mode, metavar="auto|НОМЕР|none", help="По умолчанию выбор из базы")
     rerun.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
 
+    intake = commands.add_parser("intake", help="Прочитать документ с изменением условий и пересчитать")
+    intake.add_argument("--base", type=Path, required=True)
+    intake_source = intake.add_mutually_exclusive_group(required=True)
+    intake_source.add_argument("--doc", type=Path, help="Документ: txt, md, docx, pdf (csv и json уходят в rerun --change)")
+    intake_source.add_argument("--text", help="Текст изменения прямо в команде")
+    intake.add_argument("--llm", choices=LLM_PROVIDERS, help="По умолчанию режим из .env; none — только правила")
+    intake.add_argument("--dry-run", action="store_true", help="Показать решения и извещение без пересчёта")
+    intake.add_argument("--require-ready", action="store_true", help=READY_HELP)
+    intake.add_argument("--output", type=Path)
+    intake.add_argument("--allow-control-kit", action="store_true", help=CONTROL_HELP)
+
     diff = commands.add_parser("diff", help="Сравнить два сохранённых прогона")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
@@ -178,17 +189,18 @@ def base_inputs(base: Path, manifest: Manifest) -> dict[str, Path]:
     return inputs
 
 
-def rerun(args: argparse.Namespace) -> int:
-    """Пересчёт базового прогона с изменёнными условиями; результат — новый прогон и diff."""
-    timing = RunTiming()
-    base = participant_path(args.base)
+def rerunnable(base: Path) -> Manifest:
+    """Манифест базового прогона, если от него можно пересчитывать этой версией кода."""
     previous = read_manifest(base)
-    allowed = args.allow_control_kit or previous.control_kit_allowed
-    allow_control_kit(allowed)
     if previous.status in {"failed", "invalid", "running"} or previous.documents_from:
         raise ValueError("Для повторного расчёта нужен завершённый базовый прогон")
     if previous.code_sha256 != code_hash():
         raise ValueError("Код изменился. Выполните новый базовый прогон этой версией.")
+    return previous
+
+
+def base_editor(base: Path, previous: Manifest) -> tuple[KitEditor, dict[str, Path]]:
+    """Редактор комплекта в состоянии базового прогона: исходные входы и уже применённые в нём изменения."""
     source_paths = base_inputs(base, previous)
     originals = source_paths.copy()
     if previous.telemetry_snapshot:
@@ -202,7 +214,21 @@ def rerun(args: argparse.Namespace) -> int:
     for change in previous.changes:
         if change.table != TELEMETRY or not previous.telemetry_snapshot:
             editor.apply(change)
-    changes: list[Change] = []
+    return editor, source_paths
+
+
+def rerun_result(args: argparse.Namespace, extra: list[Change] | None = None) -> tuple[int, dict | list]:
+    """Пересчёт базового прогона с изменёнными условиями: код завершения и JSON-ответ команды.
+
+    extra — изменения, подготовленные программой (приёмщик документов), в добавление к флагам команды.
+    """
+    timing = RunTiming()
+    base = participant_path(args.base)
+    allowed = args.allow_control_kit or read_manifest(base).control_kit_allowed
+    allow_control_kit(allowed)
+    previous = rerunnable(base)
+    editor, source_paths = base_editor(base, previous)
+    changes: list[Change] = list(extra or [])
     for path in args.change:
         changes.extend(read_changes(path, editor))
     changes += [parse_set(value) for value in args.set] + [parse_drop(value) for value in args.drop]
@@ -223,8 +249,7 @@ def rerun(args: argparse.Namespace) -> int:
     if args.dry_run:
         with tempfile.TemporaryDirectory() as folder:
             build_kit(previous.kit, previous.common, editor.materialize(Path(folder)), override)
-        output([item.model_dump(mode="json") | {"text": describe(item)} for item in applied])
-        return 0
+        return 0, [item.model_dump(mode="json") | {"text": describe(item)} for item in applied]
 
     run_dir = new_run_dir(args.output or base.parent)
     try:
@@ -250,13 +275,88 @@ def rerun(args: argparse.Namespace) -> int:
     save(path / "timing.json", timing.snapshot())
     report(chain_summary(path, manifest) + ["", "Сравнение с базовым прогоном:"] + summary_lines(diff))
     report_sketch(manifest.sketch_result)
-    output({
+    return run_exit_code(manifest, args.require_ready), {
         "run_dir": str(path), "status": manifest.status, "diff": str(diff_json), "diff_md": str(diff_md),
         "readiness": manifest.readiness.model_dump() if manifest.readiness is not None else None,
         "llm_status": manifest.llm_status,
         **({"sketch": manifest.sketch_result} if manifest.sketch_result else {}),
-    })
-    return run_exit_code(manifest, args.require_ready)
+    }
+
+
+def rerun(args: argparse.Namespace) -> int:
+    """Команда rerun: пересчёт и печать ответа."""
+    code, result = rerun_result(args)
+    output(result)
+    return code
+
+
+def intake(args: argparse.Namespace) -> int:
+    """Команда intake: документ в свободной форме → проверенные изменения условий → обычный пересчёт.
+
+    Коды: 0 — изменения применены и пересчитаны; 3 — применять нечего (всё отклонено или не разобрано),
+    либо пересчитанный комплект не прошёл --require-ready.
+    """
+    from datetime import datetime, timezone
+
+    from .intake import notice
+    from .intake.agent import changes as accepted_changes, digest
+    from .intake.reader import checked_text, read_document
+
+    base = participant_path(args.base)
+    allowed = args.allow_control_kit or read_manifest(base).control_kit_allowed
+    allow_control_kit(allowed)
+    previous = rerunnable(base)
+    if args.doc:
+        path = participant_path(args.doc)
+        if path.suffix.lower() in {".csv", ".json"}:
+            # Таблица или готовый патч — уже структурированное изменение: его читает rerun --change
+            return rerun(rerun_args(args, ["--change", str(path)]))
+        document, name = read_document(path), path.name
+    else:
+        document, name = checked_text(args.text, "текст"), "текст из запроса"
+    override = previous.as_of if previous.as_of_source == "cli" else None
+    found = digest(
+        document, name, base.name, lambda: base_editor(base, previous)[0],
+        lambda paths: build_kit(previous.kit, previous.common, paths, override), args.llm,
+    )
+    changes = accepted_changes(found)
+    summary = {
+        "accepted": [notice.proposed(item) for item in found.accepted],
+        "rejected": [{"proposal": notice.proposed(item), "reason": item.reason} for item in found.rejected],
+        "unparsed": found.unparsed, "llm": found.llm.model_dump(),
+    }
+    runs_root = args.output or base.parent
+    if not changes or args.dry_run:
+        folder = runs_root / "intake" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        files = notice.write(found, folder, document, [])
+        if not changes:
+            lines = ["Документ прочитан, но применять нечего: расчёт не запускался."]
+            lines += [f"  отклонено: {item['proposal']} — {item['reason']}" for item in summary["rejected"]]
+            lines += [f"  нужен технолог: {line}" for line in found.unparsed]
+            report(lines)
+        output({"run_dir": None, "status": "dry_run" if changes else "nothing_to_apply", "intake": summary, "notice": files})
+        return 0 if changes else 3
+    code, result = rerun_result(rerun_args(args, []), changes)
+    run_dir = Path(result["run_dir"])
+    found = found.model_copy(update={"run_dir": str(run_dir)})
+    files = notice.write(found, run_dir / "intake", document, summary_lines(diff_runs(base, run_dir)))
+    report([f"Извещение об изменении: {files['md']}"])
+    output(result | {"intake": summary, "notice": files})
+    return code
+
+
+def rerun_args(args: argparse.Namespace, extra: list[str]) -> argparse.Namespace:
+    """Аргументы rerun для пересчёта, который запускает приёмщик."""
+    values = ["rerun", "--base", str(args.base), *extra]
+    if args.output:
+        values += ["--output", str(args.output)]
+    if args.llm:
+        values += ["--llm", args.llm]
+    if args.require_ready:
+        values.append("--require-ready")
+    if args.allow_control_kit:
+        values.append("--allow-control-kit")
+    return parser().parse_args(values)
 
 
 def llm_settings(args: argparse.Namespace, env: dict[str, str], previous: LLMSettings | None = None) -> LLMSettings:
@@ -349,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "rerun":
             return rerun(args)
+        if args.command == "intake":
+            return intake(args)
         if args.command == "run":
             return run(args)
         if args.command == "sketch":

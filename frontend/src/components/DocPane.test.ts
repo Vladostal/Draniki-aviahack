@@ -1,4 +1,4 @@
-// Документ в окне: из HTML-копии комплекта показывается одна карта, без оглавления и соседних карт.
+// Документ в окне: из HTML-копии комплекта показывается одна карта (без оглавления и соседних карт) или весь комплект с оглавлением.
 
 import { describe, expect, it } from 'vitest';
 import { cardNodes } from './DocPane';
@@ -30,10 +30,10 @@ describe('cardNodes: одна карта из комплекта', () => {
     expect(text(mk)).not.toContain('Операционная карта');
   });
 
-  it('без карты или с неизвестной — весь комплект, но без оглавления и строки о прогоне', () => {
+  it('без карты или с неизвестной — весь комплект с оглавлением, без строки о прогоне', () => {
     for (const anchor of [null, 'ОК-999']) {
       const nodes = cardNodes(kit(), anchor);
-      expect(nodes.some((n) => n.tagName === 'NAV')).toBe(false);
+      expect(nodes.some((n) => n.tagName === 'NAV')).toBe(true);
       expect(text(nodes)).not.toContain('Прогон 1');
       expect(text(nodes)).toContain('Операционная карта ОК-020');
     }
