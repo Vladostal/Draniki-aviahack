@@ -10,6 +10,7 @@ export const REQUIRED_KINDS: readonly KitFileKind[] = ['step', 'A02', 'order'];
 /** Справочники цеха: по желанию, иначе берутся стандартные. */
 export const SHOP_KINDS: readonly KitFileKind[] = ['A05_01', 'A05_02', 'A05_03', 'A06_01', 'A06_02', 'A08', 'A09'];
 
+/** Название вида файла комплекта для строки окна «Свой комплект». */
 export const KIND_TITLES: Record<KitFileKind, string> = {
   step: '3D-модель STEP',
   A02: 'Требования A02',
@@ -45,7 +46,7 @@ export function csvColumns(head: string): string[] {
 }
 
 /** Профиль импорта: первая строка «что,было,стало». */
-export const isProfile = (head: string): boolean => csvColumns(head).slice(0, 3).map((c) => c.toLowerCase()).join(',') === 'что,было,стало';
+const isProfile = (head: string): boolean => csvColumns(head).slice(0, 3).map((c) => c.toLowerCase()).join(',') === 'что,было,стало';
 
 /** Переименования столбцов из профиля импорта: заводское название (без регистра) → столбец схемы. */
 export function profileColumns(head: string): Map<string, string> {

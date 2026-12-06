@@ -31,7 +31,9 @@ import tempfile
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
+from typing import Any
 
+from cncplan.contracts.forecast import format_risk
 from cncplan.io.change_applier import AppliedChange, Change, describe
 
 # Сколько вариантов перебирать и показывать: пробный пересчёт идёт 2–5 секунд.
@@ -56,11 +58,18 @@ class TrialRoute:
 
     def as_dict(self) -> dict:
         """Для JSON-ответа."""
-        return {"ok": self.ok, "error": self.error, "status": self.status, "readiness": self.readiness,
-                "minutes": self.minutes, "ops": self.ops, "blocked": self.blocked}
+        return {
+            "ok": self.ok,
+            "error": self.error,
+            "status": self.status,
+            "readiness": self.readiness,
+            "minutes": self.minutes,
+            "ops": self.ops,
+            "blocked": self.blocked,
+        }
 
 
-def read_json(path: Path, default=None):
+def read_json(path: Path, default: Any = None) -> Any:
     """JSON-файл или default."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -73,36 +82,78 @@ def route_of(run_dir: Path) -> TrialRoute:
     manifest = read_json(run_dir / "manifest.json", {}) or {}
     payload = (read_json(run_dir / "03_route.json", {}) or {}).get("payload") or {}
     ops = [
-        {"key": op["key"], "seq": op.get("seq"), "op_code": op.get("op_code"), "name": op.get("name"),
-         "machine": op.get("machine_id"), "status": op.get("status"), "t_batch": op.get("t_batch")}
+        {
+            "key": op["key"],
+            "seq": op.get("seq"),
+            "op_code": op.get("op_code"),
+            "name": op.get("name"),
+            "machine": op.get("machine_id"),
+            "status": op.get("status"),
+            "t_batch": op.get("t_batch"),
+        }
         for op in payload.get("ops") or []
     ]
     return TrialRoute(
-        ok=True, status=manifest.get("status"), readiness=(manifest.get("readiness") or {}).get("status"),
-        minutes=payload.get("total_planned_minutes"), ops=ops,
+        ok=True,
+        status=manifest.get("status"),
+        readiness=(manifest.get("readiness") or {}).get("status"),
+        minutes=payload.get("total_planned_minutes"),
+        ops=ops,
         blocked=[op["key"] for op in ops if op["status"] == "blocked"],
     )
 
 
 def run_trial(base: Path, changes: list[Change], repo_root: Path) -> TrialRoute:
     """Пересчёт от base с изменениями во временной папке (LLM и КЭ выключены): итог маршрута."""
+    if not changes:
+        # Без изменений rerun не запускается: итог — сам базовый прогон
+        return route_of(base)
     with tempfile.TemporaryDirectory(prefix="cncplan-trial-") as folder:
         patch = Path(folder) / "patch.json"
-        patch.write_text(json.dumps([change.model_dump(include={"table", "key", "field", "value", "op"})
-                                     for change in changes], ensure_ascii=False), encoding="utf-8")
+        patch.write_text(
+            json.dumps(
+                [change.model_dump(include={"table", "key", "field", "value", "op"}) for change in changes],
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
         output = Path(folder) / "runs"
-        command = [sys.executable, "-m", "cncplan.cli", "rerun", "--base", str(base), "--output", str(output),
-                   "--llm", "none", "--sketch", "none"]
-        if changes:
-            command += ["--change", str(patch)]
-        else:
-            # Без изменений rerun не запускается: итог — сам базовый прогон
-            return route_of(base)
-        env = dict(os.environ, CNCPLAN_LLM_PROVIDER="none", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
-                   PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+        command = [
+            sys.executable,
+            "-m",
+            "cncplan.cli",
+            "rerun",
+            "--base",
+            str(base),
+            "--output",
+            str(output),
+            "--llm",
+            "none",
+            "--sketch",
+            "none",
+            "--change",
+            str(patch),
+        ]
+        env = dict(
+            os.environ,
+            CNCPLAN_LLM_PROVIDER="none",
+            OPENBLAS_NUM_THREADS="1",
+            OMP_NUM_THREADS="1",
+            PYTHONUTF8="1",
+            PYTHONIOENCODING="utf-8",
+        )
         try:
-            done = subprocess.run(command, cwd=repo_root, env=env, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=TRIAL_TIMEOUT_S, check=False)
+            done = subprocess.run(
+                command,
+                cwd=repo_root,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=TRIAL_TIMEOUT_S,
+                check=False,
+            )
         except subprocess.TimeoutExpired:
             return TrialRoute(ok=False, error=f"пробный пересчёт дольше {TRIAL_TIMEOUT_S} с")
         try:
@@ -114,11 +165,6 @@ def run_trial(base: Path, changes: list[Change], repo_root: Path) -> TrialRoute:
             lines = [line for line in done.stderr.splitlines() if line.strip()]
             return TrialRoute(ok=False, error=(lines[-1] if lines else f"код {done.returncode}")[:300])
         return route_of(Path(run_dir))
-
-
-def change_text(change: Change) -> str:
-    """Изменение словами для технолога."""
-    return describe(change)
 
 
 def applied_changes(manifest: dict) -> list[AppliedChange]:
@@ -139,6 +185,7 @@ def plain(change: Change) -> Change:
 
 def machine_rows(run_dir: Path) -> dict[str, dict[str, str]]:
     """Строки A05_01 в состоянии прогона (исходный файл плюс применённые изменения)."""
+    # Импорт по месту: модуль cli при загрузке настраивает потоки численных библиотек
     from cncplan.cli import base_editor
     from cncplan.orchestrator.runner import read_manifest
 
@@ -169,6 +216,7 @@ def fix_candidates(run_dir: Path, blocked_ops: list[dict]) -> tuple[list[dict], 
     seen: set[str] = set()
 
     def add(text: str, base: Path, changes: list[Change], why: str) -> None:
+        """Добавляет кандидата, если такого набора изменений от той же базы ещё нет."""
         key = json.dumps([str(base), [c.model_dump() for c in changes]], ensure_ascii=False, sort_keys=True)
         if key in seen:
             return
@@ -195,9 +243,12 @@ def fix_candidates(run_dir: Path, blocked_ops: list[dict]) -> tuple[list[dict], 
             if row is None:
                 continue
             if reason == "NOT_AVAILABLE" and machine not in switched_off:
-                add(f"Вернуть станок {machine} в работу (A05_01.available = yes)", run_dir,
+                add(
+                    f"Вернуть станок {machine} в работу (A05_01.available = yes)",
+                    run_dir,
                     [Change(table="A05_01", key=machine, field="available", value="yes")],
-                    f"{op['seq']} {op['name']}: {candidate.get('detail') or 'станок недоступен'}")
+                    f"{op['seq']} {op['name']}: {candidate.get('detail') or 'станок недоступен'}",
+                )
             elif reason == "ENVELOPE" and blank:
                 changes = []
                 for axis in ("x", "y", "z"):
@@ -207,11 +258,19 @@ def fix_candidates(run_dir: Path, blocked_ops: list[dict]) -> tuple[list[dict], 
                         changes.append(Change(table="A05_01", key=machine, field=column, value=f"{blank[axis]:g}"))
                 if changes:
                     sizes = ", ".join(f"{c.field.split('_')[1].upper()} ≥ {c.value} мм" for c in changes)
-                    add(f"Рабочая зона {machine}: {sizes}", run_dir, changes,
-                        f"{op['seq']} {op['name']}: {candidate.get('detail') or 'заготовка не помещается'}")
+                    add(
+                        f"Рабочая зона {machine}: {sizes}",
+                        run_dir,
+                        changes,
+                        f"{op['seq']} {op['name']}: {candidate.get('detail') or 'заготовка не помещается'}",
+                    )
             elif reason == "ACTIVE_FAILURE":
-                actions.append({"text": f"Устранить активный отказ станка {machine} (журнал A09) и пересчитать",
-                                "why": f"{op['seq']} {op['name']}: {candidate.get('detail') or 'отказ активен'}"})
+                actions.append(
+                    {
+                        "text": f"Устранить активный отказ станка {machine} (журнал A09) и пересчитать",
+                        "why": f"{op['seq']} {op['name']}: {candidate.get('detail') or 'отказ активен'}",
+                    }
+                )
     return options[:MAX_UNBLOCK_TRIALS], actions
 
 
@@ -230,23 +289,31 @@ def unblock(run_dir: Path, repo_root: Path) -> dict:
         trial = run_trial(option["base"], option["changes"], repo_root)
         after = set(trial.blocked)
         unblocked = sorted(before - after) if trial.ok else []
-        results.append({
-            "text": option["text"], "why": option["why"],
-            "base": option["base"].name, "changes": [c.model_dump(include={"table", "key", "field", "value", "op"})
-                                                     for c in option["changes"]],
-            "change_texts": [describe(c) for c in option["changes"]],
-            "verified": trial.ok, "error": trial.error,
-            "solves": trial.ok and not after,
-            "unblocked": [names.get(key, key) for key in unblocked],
-            "still_blocked": [names.get(key, key) for key in sorted(after & before)],
-            "new_blocked": [key for key in sorted(after - before)],
-            "readiness": trial.readiness, "minutes_before": current.minutes, "minutes_after": trial.minutes,
-        })
+        results.append(
+            {
+                "text": option["text"],
+                "why": option["why"],
+                "base": option["base"].name,
+                "changes": [c.model_dump(include={"table", "key", "field", "value", "op"}) for c in option["changes"]],
+                "change_texts": [describe(c) for c in option["changes"]],
+                "verified": trial.ok,
+                "error": trial.error,
+                "solves": trial.ok and not after,
+                "unblocked": [names.get(key, key) for key in unblocked],
+                "still_blocked": [names.get(key, key) for key in sorted(after & before)],
+                "new_blocked": sorted(after - before),
+                "readiness": trial.readiness,
+                "minutes_before": current.minutes,
+                "minutes_after": trial.minutes,
+            }
+        )
     # Полностью снимающие блокировку — первыми, среди них — с меньшим числом изменений и меньшим временем
     results.sort(key=lambda r: (not r["solves"], -len(r["unblocked"]), len(r["changes"]), r["minutes_after"] or 0))
     return {
-        "run": run_dir.name, "blocked": [names.get(op["key"], op["key"]) for op in blocked_ops],
-        "options": results, "actions": actions,
+        "run": run_dir.name,
+        "blocked": [names.get(op["key"], op["key"]) for op in blocked_ops],
+        "options": results,
+        "actions": actions,
     }
 
 
@@ -264,15 +331,15 @@ def priority_reason(run_dir: Path, seq_key: str, alternative_machine: str | None
         return f"{alternative_machine} отклонён: {other.get('detail') or other.get('reason_code')}"
     risk_chosen, risk_other = (chosen or {}).get("risk"), other.get("risk")
     if risk_chosen is not None and risk_other is not None:
-        from cncplan.agents.a3_route import format_risk
-
-        return (f"оба станка доступны и применимы; выбран {op.get('machine_id')}: риск отказа за 24 ч "
-                f"{format_risk(risk_chosen)} против {format_risk(risk_other)} у {alternative_machine} "
-                "(U03: доступность → применимость → риск)")
+        return (
+            f"оба станка доступны и применимы; выбран {op.get('machine_id')}: риск отказа за 24 ч "
+            f"{format_risk(risk_chosen)} против {format_risk(risk_other)} у {alternative_machine} "
+            "(U03: доступность → применимость → риск)"
+        )
     return f"оба станка допустимы; выбран {op.get('machine_id')} по порядку U03 (доступность → применимость → риск)"
 
 
-def variant_conditions(run_dir: Path, current: TrialRoute) -> list[tuple[str, list[Change]]]:
+def variant_conditions(run_dir: Path) -> list[tuple[str, list[Change]]]:
     """Условия, при которых A3 выберет другой маршрут: (подпись варианта, изменения для пробного пересчёта).
 
     1. Перенос на другой допустимый станок: операции, для которых станок X допустим (кандидат A3 «feasible»),
@@ -280,8 +347,11 @@ def variant_conditions(run_dir: Path, current: TrialRoute) -> list[tuple[str, li
     2. Без станка: станок маршрута исключается целиком (A05_01.available = no), A3 подбирает замену сам.
     """
     payload = (read_json(run_dir / "03_route.json", {}) or {}).get("payload") or {}
-    ops = [op for op in payload.get("ops") or [] if op.get("op_code") and op.get("machine_id")
-           and not str(op["machine_id"]).startswith(SERVICE_MACHINES_PREFIX)]
+    ops = [
+        op
+        for op in payload.get("ops") or []
+        if op.get("op_code") and op.get("machine_id") and not str(op["machine_id"]).startswith(SERVICE_MACHINES_PREFIX)
+    ]
     conditions: list[tuple[str, list[Change]]] = []
     others: dict[str, list[dict]] = {}
     for op in ops:
@@ -292,12 +362,20 @@ def variant_conditions(run_dir: Path, current: TrialRoute) -> list[tuple[str, li
     for machine, moved in sorted(others.items()):
         codes = sorted({op["op_code"] for op in moved})
         seqs = ", ".join(sorted({op["seq"] for op in moved}))
-        conditions.append((f"Операции {seqs} на {machine}",
-                           [Change(table="A05_02", key=code, field="machine_ids", value=machine) for code in codes]))
+        conditions.append(
+            (
+                f"Операции {seqs} на {machine}",
+                [Change(table="A05_02", key=code, field="machine_ids", value=machine) for code in codes],
+            )
+        )
     used = sorted({op["machine_id"] for op in ops})
     for excluded in [(m,) for m in used] + list(combinations(used, 2)):
-        conditions.append((f"Без {', '.join(excluded)}",
-                           [Change(table="A05_01", key=m, field="available", value="no") for m in excluded]))
+        conditions.append(
+            (
+                f"Без {', '.join(excluded)}",
+                [Change(table="A05_01", key=m, field="available", value="no") for m in excluded],
+            )
+        )
     return conditions
 
 
@@ -309,12 +387,17 @@ def alternatives(run_dir: Path, repo_root: Path) -> dict:
         "transfers": sum(1 for op in current.ops if (op["op_code"] or "") == "OP15"),
     }
     if current.blocked:
-        return {"run": run_dir.name, "current": summary, "variants": [], "tried": [],
-                "note": "В маршруте есть заблокированные операции: сначала снимите блокировку."}
+        return {
+            "run": run_dir.name,
+            "current": summary,
+            "variants": [],
+            "tried": [],
+            "note": "В маршруте есть заблокированные операции: сначала снимите блокировку.",
+        }
     seen = {tuple((op["key"], op["machine"]) for op in current.ops)}
     by_key = {op["key"]: op for op in current.ops}
     variants, tried = [], []
-    for title, changes in variant_conditions(run_dir, current):
+    for title, changes in variant_conditions(run_dir):
         if len(variants) >= MAX_ALTERNATIVES:
             break
         trial = run_trial(run_dir, changes, repo_root)
@@ -325,15 +408,25 @@ def alternatives(run_dir: Path, repo_root: Path) -> dict:
         if mark in seen:
             continue
         seen.add(mark)
-        first = next((op for op in trial.ops if op["key"] in by_key and by_key[op["key"]]["machine"] != op["machine"]), None)
-        variants.append({
-            "title": title, "condition": [describe(c) for c in changes],
-            "machines": sorted({op["machine"] for op in trial.ops if op["machine"]}),
-            "transfers": sum(1 for op in trial.ops if (op["op_code"] or "") == "OP15"),
-            "minutes": trial.minutes, "readiness": trial.readiness, "ops": trial.ops,
-            "first_difference": first and {
-                "op": f"{first['seq']} {first['name']}", "current": by_key[first["key"]]["machine"],
-                "variant": first["machine"], "why_current": priority_reason(run_dir, first["key"], first["machine"]),
-            },
-        })
+        first = next(
+            (op for op in trial.ops if op["key"] in by_key and by_key[op["key"]]["machine"] != op["machine"]), None
+        )
+        variants.append(
+            {
+                "title": title,
+                "condition": [describe(c) for c in changes],
+                "machines": sorted({op["machine"] for op in trial.ops if op["machine"]}),
+                "transfers": sum(1 for op in trial.ops if (op["op_code"] or "") == "OP15"),
+                "minutes": trial.minutes,
+                "readiness": trial.readiness,
+                "ops": trial.ops,
+                "first_difference": first
+                and {
+                    "op": f"{first['seq']} {first['name']}",
+                    "current": by_key[first["key"]]["machine"],
+                    "variant": first["machine"],
+                    "why_current": priority_reason(run_dir, first["key"], first["machine"]),
+                },
+            }
+        )
     return {"run": run_dir.name, "current": summary, "variants": variants, "tried": tried}

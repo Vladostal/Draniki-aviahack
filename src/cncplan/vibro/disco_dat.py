@@ -9,6 +9,7 @@
 
 CLI: python -m cncplan.vibro.disco_dat FILE.dat [--csv out.csv]
 """
+
 from __future__ import annotations
 
 import struct
@@ -31,7 +32,7 @@ SAMPLE_PERIOD_BY_CODE = {
     0x34: 30e-6,  # 03.dat (05.12): ≈33,3 кГц
     0x35: 20e-6,  # 04.dat (05.12): 50 кГц
     0x36: 10e-6,  # MAHO 02 холостой ход: 100 кГц
-    0x37: 9e-6,   # AXILE G6, фреза Ø20 мм (05.12): ~111,1 кГц
+    0x37: 9e-6,  # AXILE G6, фреза Ø20 мм (05.12): ~111,1 кГц
 }
 
 HEADER_TAG = 0xA0
@@ -43,10 +44,10 @@ class DiscoRecord:
     """Запись осциллографа DiSco: частота дискретизации, сигналы каналов в вольтах и служебные поля заголовка."""
 
     path: Path
-    fs: float | None                      # Гц; None, если код дискретизации неизвестен
-    channels: dict[str, np.ndarray]       # имя канала -> сигнал, В (float64)
+    fs: float | None  # Гц; None, если код дискретизации неизвестен
+    channels: dict[str, np.ndarray]  # имя канала -> сигнал, В (float64)
     period_code: int
-    range_codes: dict[str, int]           # код диапазона В/дел по каналам (для справки)
+    range_codes: dict[str, int]  # код диапазона В/дел по каналам (для справки)
     display_strings: list[str] = field(default_factory=list)  # строки с экрана DiSco (Umax/Umin/Uср)
 
     @property
@@ -74,7 +75,7 @@ def _pascal_strings(buf: bytes) -> list[str]:
         if not ln:  # строки разделены нулевыми байтами
             i += 1
             continue
-        out.append(buf[i + 1:i + 1 + ln].decode("cp1251", "replace").strip())
+        out.append(buf[i + 1 : i + 1 + ln].decode("cp1251", "replace").strip())
         i += 1 + ln
     return out
 
@@ -95,8 +96,12 @@ def read_header(path: str | Path) -> dict:
     period_code = head[0x12]
     period = SAMPLE_PERIOD_BY_CODE.get(period_code)
     channels = [name for flag, name in ((head[0x10], "A"), (head[0x11], "B")) if flag]
-    return {"period_code": period_code, "fs": 1 / period if period else None, "samples": n,
-            "channels": channels or [CHANNEL_TAGS[head[hdr_len + 9]]]}
+    return {
+        "period_code": period_code,
+        "fs": 1 / period if period else None,
+        "samples": n,
+        "channels": channels or [CHANNEL_TAGS[head[hdr_len + 9]]],
+    }
 
 
 def read_disco(path: str | Path) -> DiscoRecord:
@@ -109,7 +114,7 @@ def read_disco(path: str | Path) -> DiscoRecord:
     b = path.read_bytes()
     if b[0] != HEADER_TAG:
         raise ValueError(f"{path.name}: не похоже на DiSco .dat (первый байт {b[0]:#x})")
-    hdr_len = struct.unpack_from("<I", b, 1)[0]          # 0x3B7B у всех известных файлов
+    hdr_len = struct.unpack_from("<I", b, 1)[0]  # 0x3B7B у всех известных файлов
     period_code = b[0x12]
     range_codes = {"A": b[0x14], "B": b[0x16]}
     strings = _pascal_strings(b[0x48:0x90])
@@ -144,16 +149,23 @@ def _main(argv: list[str]) -> None:
         print(__doc__)
         return
     rec = read_disco(argv[0])
-    print(f"{rec.path.name}: fs={rec.fs} Гц, n={rec.n}, длительность={rec.duration} с, "
-          f"код дискр.={rec.period_code:#x}, экран: {rec.display_strings}")
+    print(
+        f"{rec.path.name}: fs={rec.fs} Гц, n={rec.n}, длительность={rec.duration} с, "
+        f"код дискр.={rec.period_code:#x}, экран: {rec.display_strings}"
+    )
     for name, y in rec.channels.items():
-        print(f"  канал {name}: min={y.min():.4f} max={y.max():.4f} mean={y.mean():.4f} "
-              f"СКЗ(без пост.)={y.std():.4f} В")
+        print(f"  канал {name}: min={y.min():.4f} max={y.max():.4f} mean={y.mean():.4f} СКЗ(без пост.)={y.std():.4f} В")
     if "--csv" in argv:
         out = argv[argv.index("--csv") + 1]
-        cols = [rec.time()] + list(rec.channels.values())
-        np.savetxt(out, np.column_stack(cols), delimiter=",", fmt="%.7g",
-                   header="t_s," + ",".join(f"{k}_V" for k in rec.channels), comments="")
+        cols = [rec.time(), *rec.channels.values()]
+        np.savetxt(
+            out,
+            np.column_stack(cols),
+            delimiter=",",
+            fmt="%.7g",
+            header="t_s," + ",".join(f"{k}_V" for k in rec.channels),
+            comments="",
+        )
         print(f"  -> {out}")
 
 

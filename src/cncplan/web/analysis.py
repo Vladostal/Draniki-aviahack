@@ -66,7 +66,8 @@ class AnalysisManager:
             with self.slots:
                 result = KINDS[kind](run_dir, self.repo_root)
             state = {"state": "done", "kind": kind, "run": run_dir.name, "result": result}
-        except Exception as error:  # noqa: BLE001 — сбой разбора показывается в окне, а не роняет сервер
+        except Exception as error:
+            # Любой сбой разбора показывается в окне, а не роняет поток сервера
             state = {"state": "failed", "kind": kind, "run": run_dir.name, "error": str(error)[:400]}
         self.folder.mkdir(parents=True, exist_ok=True)
         target = self.path(run_dir.name, kind)

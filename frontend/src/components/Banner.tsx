@@ -10,11 +10,13 @@ export interface BannerError {
   tail: string;
 }
 
+/** Свойства баннера: ошибка (null — скрыт) и закрытие. */
 export interface BannerProps {
   error: BannerError | null;
   onClose?: () => void;
 }
 
+/** Баннер ошибки над строкой состояния. */
 export function Banner({ error, onClose }: BannerProps) {
   return (
     <div className="banner" id="banner" role="alert" hidden={!error} data-testid="banner">

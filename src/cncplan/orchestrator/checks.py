@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from hashlib import sha256
+from itertools import pairwise
 from math import isfinite
 from pathlib import Path
 from typing import Literal
@@ -39,8 +40,13 @@ class Readiness(BaseModel):
 
 
 def assess_readiness(
-    kit: Kit, route: RoutePlan, process: ProcessPlan | None, questions: list[Question],
-    checks: list[Check], *, docs_generated: bool,
+    kit: Kit,
+    route: RoutePlan,
+    process: ProcessPlan | None,
+    questions: list[Question],
+    checks: list[Check],
+    *,
+    docs_generated: bool,
 ) -> Readiness:
     """Выводит готовность из проверок, фактических назначений и вопросов технологу."""
     cards = [*process.op_cards, process.inspection_card] if process is not None else []
@@ -50,19 +56,24 @@ def assess_readiness(
     if blocked:
         failures.append(ReadinessFinding(code="blocked_operations", details=sorted(blocked)))
     if process is not None and process.infeasible:
-        failures.append(ReadinessFinding(
-            code="unresolved_feasibility", details=[f"{item.op_code}@{item.machine_id}: {item.reason_code}"
-                                                   for item in process.infeasible],
-        ))
+        failures.append(
+            ReadinessFinding(
+                code="unresolved_feasibility",
+                details=[f"{item.op_code}@{item.machine_id}: {item.reason_code}" for item in process.infeasible],
+            )
+        )
     blockers = [question.qid for question in questions if question.severity == "blocker"]
     if blockers:
         failures.append(ReadinessFinding(code="blocking_questions", details=blockers))
     if failures:
         return Readiness(status="blocked", reasons=failures)
     if not docs_generated:
-        return Readiness(status="not_evaluated", reasons=[
-            ReadinessFinding(code="documents_not_generated", details=["Полный комплект A5 не выпущен."]),
-        ])
+        return Readiness(
+            status="not_evaluated",
+            reasons=[
+                ReadinessFinding(code="documents_not_generated", details=["Полный комплект A5 не выпущен."]),
+            ],
+        )
 
     conditional = {op.seq for op in route.ops if op.status == "conditional"}
     conditional.update(str(card.get("seq")) for card in cards if card.get("status") == "conditional")
@@ -91,9 +102,12 @@ def unverified_measurements(kit: Kit, process: ProcessPlan) -> list[str]:
         instrument = row.get("measurement_id")
         trace = {(source.get("sha256"), source.get("row_key")) for source in sources if isinstance(source, dict)}
         if (
-            line.get("instrument_ok") is not True or not instrument or instrument not in kit.resources
+            line.get("instrument_ok") is not True
+            or not instrument
+            or instrument not in kit.resources
             or line.get("instrument_id") != instrument
-            or not line.get("criterion_text") or not bounds
+            or not line.get("criterion_text")
+            or not bounds
             or (line.get("lower"), line.get("upper")) != (expected.lower, expected.upper)
             or any(type(value) not in {int, float} or not isfinite(value) for value in bounds)
             or (len(bounds) == 2 and bounds[0] > bounds[1])
@@ -166,8 +180,7 @@ def check_kit(kit: Kit) -> list[str]:
             missing = resources - kit.resources.keys()
             if missing:
                 issues.append(
-                    f"A06_01: нет оснастки {', '.join(sorted(missing))} для перехода {key} "
-                    f"({operation.operation_id})"
+                    f"A06_01: нет оснастки {', '.join(sorted(missing))} для перехода {key} ({operation.operation_id})"
                 )
             mode = transition["cutting_resource_id"]
             if mode and mode not in kit.modes:
@@ -251,8 +264,11 @@ def check_route(kit: Kit, route: RoutePlan, process: ProcessPlan | None) -> list
         machine = kit.machines.get(op.machine_id)
         operation = kit.operations.get(op.op_code)
         if (
-            machine is None or machine.available == "no" or operation is None
-            or op.machine_id not in operation.machine_ids or op.op_code not in machine.operation_ids
+            machine is None
+            or machine.available == "no"
+            or operation is None
+            or op.machine_id not in operation.machine_ids
+            or op.op_code not in machine.operation_ids
             or not any(c.machine == op.machine_id and c.verdict == "chosen" for c in op.candidates)
         ):
             eligibility.append(op.seq)
@@ -267,7 +283,7 @@ def check_route(kit: Kit, route: RoutePlan, process: ProcessPlan | None) -> list
         sequence.append("OP50 и OP60 требуют общего станка и установа.")
     # Заблокированные операции (без станка) пропускаем: сравниваем соседние операции со станком.
     placed = [op for op in route.ops if op.machine_id or op.op_code == "OP15"]
-    for left, right in zip(placed, placed[1:]):
+    for left, right in pairwise(placed):
         if left.op_code == "OP15" or right.op_code == "OP15":
             continue
         if left.machine_id != right.machine_id:
@@ -279,10 +295,7 @@ def check_route(kit: Kit, route: RoutePlan, process: ProcessPlan | None) -> list
         Check(check_id="sequence_and_control", ok=not sequence, details=sequence),
     ]
     if process is not None:
-        planned = {
-            op.seq: op for op in route.ops
-            if op.machine_id and op.op_code != "OP80" and op.status != "blocked"
-        }
+        planned = {op.seq: op for op in route.ops if op.machine_id and op.op_code != "OP80" and op.status != "blocked"}
         required = {seq for seq, op in planned.items() if op.op_code != "OP15"}
         blocked = {op.seq for op in route.ops if op.status == "blocked"}
         seen = set()

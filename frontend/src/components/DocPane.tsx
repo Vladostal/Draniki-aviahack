@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+/** Свойства области документа: адрес, карта внутри комплекта, заголовок и вид файла. */
 export interface DocPaneProps {
   url: string;
   anchor: string | null;
@@ -62,6 +63,7 @@ function PdfPane({ url, title }: { url: string; title: string }) {
 /** Пауза перед повторной попыткой загрузки, мс. */
 const RETRY_MS = 1000;
 
+/** Карта или весь комплект из HTML-копии комплекта в shadow DOM. */
 function HtmlPane({ url, anchor, title, onOpen }: Omit<DocPaneProps, 'kind'>) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Разобранный комплект: из него берётся показанная карта. */

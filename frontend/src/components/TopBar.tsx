@@ -7,11 +7,12 @@ import { Icon } from '../icons';
 import type { Kit } from '../types';
 import { ViewMenu } from './ViewMenu';
 
+/** Свойства шапки: комплекты, выбранный комплект, занятость расчётом и действия кнопок. */
 export interface TopBarProps {
+  /** Комплекты и выбранный: по нему подписана кнопка «Рассчитать». */
   kits: Kit[];
   kitId: string;
-  /** Не используется шапкой: деталь меняется на вкладке «Детали» (оставлено для совместимости вызова). */
-  onKitChange?: (id: string) => void;
+  /** Идёт расчёт: «Загрузить» и «Рассчитать» недоступны. */
   busy: boolean;
   onRun: () => void;
   /** Загрузка своего комплекта; undefined — недоступна (режим образцов). */
@@ -19,18 +20,14 @@ export interface TopBarProps {
   onSearch: () => void;
   /** Вернуть размеры панелей к исходным. */
   onResetLayout: () => void;
-  /** Значок проверки данных выбранного комплекта (KitCheck) рядом с выбором детали. */
+  /** Значок проверки данных выбранного комплекта (KitCheck) после названия программы. */
   kitStatus?: ReactNode;
 }
 
 /** Название детали: номер; загруженная через «Загрузить» — с пометкой «(свой)». */
 const kitName = (k: Kit): string => `${k.part ?? k.label}${k.uploaded ? ' (свой)' : ''}`;
 
-/** Комплекты по алфавиту, числа в названии — как числа (NP-2 раньше NP-10); при равном номере выданный раньше своего. */
-export const sortKits = (kits: readonly Kit[]): Kit[] => [...kits].sort((a, b) => (
-  (a.part ?? a.label).localeCompare(b.part ?? b.label, 'ru', { numeric: true }) || Number(Boolean(a.uploaded)) - Number(Boolean(b.uploaded)) || a.id.localeCompare(b.id)
-));
-
+/** Шапка окна: название, проверка комплекта, «Загрузить», «Рассчитать», поиск и меню «Вид». */
 export function TopBar({ kits, kitId, busy, onRun, onUpload, onSearch, onResetLayout, kitStatus }: TopBarProps) {
   const part = kits.find((k) => k.id === kitId);
   return (

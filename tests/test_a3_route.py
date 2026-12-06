@@ -1,6 +1,7 @@
 """Проверки A1, A3 и фактов для LLM на комплектах NP-01…NP-04 и SYNTHETIC-изменениях в памяти."""
 
 import json
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ def kit_of(team: int = 3):
 
 
 def test_changed_rule_with_same_id_requires_review(tmp_path):
+    """Правило U03 с прежним номером, но другим текстом не применяется молча: A1 задаёт вопрос."""
     kit = kit_of()
     document = Document(kit.path("A04"))
     original = next(p for p in document.paragraphs if p.text.startswith("U03."))
@@ -42,7 +44,9 @@ def test_changed_rule_with_same_id_requires_review(tmp_path):
 def synthetic_geometry(kit) -> GeometryReport:
     """SYNTHETIC: геометрия из строк A02 вместо STEP, чтобы проверять A3 отдельно от A2."""
     rows = kit.requirements
-    size = {r["parameter"].casefold(): float(r["nominal_or_limit"]) for r in rows.values() if r["feature_type"] == "Габарит"}
+    size = {
+        r["parameter"].casefold(): float(r["nominal_or_limit"]) for r in rows.values() if r["feature_type"] == "Габарит"
+    }
     features, links = [], []
     for element in sorted({row["element_id"] for row in rows.values()}):
         own = [key for key, row in rows.items() if row["element_id"] == element]
@@ -51,14 +55,22 @@ def synthetic_geometry(kit) -> GeometryReport:
             continue
         first = rows[own[0]]
         fid = f"F{len(features) + 1:03}"
-        features.append(Feature(
-            fid=fid, kind=kind, access_dirs=["+Z", "-Z"] if kind == "through_hole" else ["+Z"],
-            position={axis: float(first[f"{axis}_mm"]) for axis in ("x", "y") if first[f"{axis}_mm"]},
-        ))
+        features.append(
+            Feature(
+                fid=fid,
+                kind=kind,
+                access_dirs=["+Z", "-Z"] if kind == "through_hole" else ["+Z"],
+                position={axis: float(first[f"{axis}_mm"]) for axis in ("x", "y") if first[f"{axis}_mm"]},
+            )
+        )
         links.append(GeometryLink(fid=fid, element_id=element, requirement_ids=own))
     return GeometryReport(
-        step_sha256=kit.files["step"].sha256, units="mm", features=features, links=links,
-        bbox=Dimensions(x=size["габарит_x"], y=size["габарит_y"], z=size["толщина_z"]), data_type="SYNTHETIC",
+        step_sha256=kit.files["step"].sha256,
+        units="mm",
+        features=features,
+        links=links,
+        bbox=Dimensions(x=size["габарит_x"], y=size["габарит_y"], z=size["толщина_z"]),
+        data_type="SYNTHETIC",
     )
 
 
@@ -108,14 +120,26 @@ def add_element(kit, geometry, element_id, kind, position, access, diameter="11"
     for index, (parameter, nominal, lower, upper) in enumerate(rows):
         key = f"RQ-S{len(kit.requirements) + index}"
         kit.requirements[key] = {
-            **template, "requirement_id": key, "element_id": element_id, "feature_type": "SYNTHETIC",
-            "parameter": parameter, "nominal_or_limit": nominal, "lower_deviation": lower, "upper_deviation": upper,
+            **template,
+            "requirement_id": key,
+            "element_id": element_id,
+            "feature_type": "SYNTHETIC",
+            "parameter": parameter,
+            "nominal_or_limit": nominal,
+            "lower_deviation": lower,
+            "upper_deviation": upper,
         }
         keys.append(key)
     fid = f"F{900 + len(geometry.features)}"
-    geometry.features.append(Feature.model_construct(
-        fid=fid, kind=kind, dims={}, position=position, access_dirs=access,
-    ))
+    geometry.features.append(
+        Feature.model_construct(
+            fid=fid,
+            kind=kind,
+            dims={},
+            position=position,
+            access_dirs=access,
+        )
+    )
     geometry.links.append(GeometryLink(fid=fid, element_id=element_id, requirement_ids=keys))
     return fid
 
@@ -123,7 +147,7 @@ def add_element(kit, geometry, element_id, kind, position, access, diameter="11"
 def assert_transfers(plan):
     """Между соседними станочными позициями на разных станках есть OP15 (заблокированные пропускаются)."""
     placed = [op for op in plan.ops if op.machine_id or op.op_code == "OP15"]
-    for left, right in zip(placed, placed[1:]):
+    for left, right in pairwise(placed):
         if "OP15" not in (left.op_code, right.op_code):
             assert left.machine_id == right.machine_id, (left.seq, right.seq)
 
@@ -142,7 +166,8 @@ def test_training_routes_and_honest_risk_text(team):
     plan = route(kit)
     assert [(op.key, op.machine_id, op.status) for op in plan.ops] == [
         *((code, "M02", "planned") for code in ("OP10", "OP20", "OP25", "OP30", "OP40", "OP50", "OP60", "OP75")),
-        ("OP15:OP75:OP80", "LOG01", "planned"), ("OP80", "Q01", "planned"),
+        ("OP15:OP75:OP80", "LOG01", "planned"),
+        ("OP80", "Q01", "planned"),
     ]
     assert all(check.ok for check in check_route(kit, plan, None))
     effect = ops(plan)["OP10"].decision.risk_effect
@@ -186,9 +211,9 @@ def test_risk_levels_and_missing_forecast():
     plan = route(kit, forecast=high)
     by_key = ops(plan)
     assert by_key["OP40"].machine_id == "M03"
-    assert "Риск изменил выбор: M03 (low, 2.0e-07) вместо M01 (high, 0.990) — уровень low ниже, чем high." == (
+    assert (
         by_key["OP40"].decision.risk_effect
-    )
+    ) == "Риск изменил выбор: M03 (low, 2.0e-07) вместо M01 (high, 0.990) — уровень low ниже, чем high."
     risk_question = next(q for q in plan.questions if q.qid == "A3-HIGH_RISK-M01")
     assert "M01 (high, 0.990)" in risk_question.text and "M02 (high, 0.995)" in risk_question.text
     assert risk_question.affected_ops == [by_key[code].seq for code in ("OP10", "OP20", "OP25", "OP30")]
@@ -197,7 +222,10 @@ def test_risk_levels_and_missing_forecast():
     plan = route(set_available(kit_of(), M02="no"), forecast=synthetic_forecast(kit, M01=None))
     assert ops(plan)["OP10"].reason_code == "RISK_UNCONFIRMED"
     # Уровень сравнивается раньше числа перемещений: OP40 уходит с unknown M01 на low M03.
-    assert ops(plan)["OP40"].machine_id == "M03" and "уровень low ниже, чем unknown" in ops(plan)["OP40"].decision.risk_effect
+    assert (
+        ops(plan)["OP40"].machine_id == "M03"
+        and "уровень low ниже, чем unknown" in ops(plan)["OP40"].decision.risk_effect
+    )
     assert "M01 (unknown, нет оценки)" in plan.questions[0].text
     assert_questions_filled(plan)
 
@@ -206,8 +234,13 @@ def test_a4_whole_refusal_keeps_reason_and_evidence():
     """Отказ A4 на всю операцию: причина REJECTED_BY_A4 с текстом и evidence из Infeasibility."""
     kit = kit_of()
     refusals = [
-        Infeasibility(op_code="OP30", machine_id=machine, reason_code="FIXTURE_TEST", text="SYNTHETIC: нет прижима",
-                      evidence=[{"check": "fixture", "data_type": "SYNTHETIC"}])
+        Infeasibility(
+            op_code="OP30",
+            machine_id=machine,
+            reason_code="FIXTURE_TEST",
+            text="SYNTHETIC: нет прижима",
+            evidence=[{"check": "fixture", "data_type": "SYNTHETIC"}],
+        )
         for machine in ("M01", "M02")
     ]
     plan = route(kit, refusals=refusals)
@@ -224,7 +257,9 @@ def test_a4_feature_refusal_moves_or_splits_elements():
     kit = set_available(kit_of(), M01="no")
     geometry = synthetic_geometry(kit)
     hole = fid_of(geometry, "H01")
-    refusal = Infeasibility(op_code="OP40", machine_id="M02", reason_code="TEST", features=[hole], text="SYNTHETIC: вылет")
+    refusal = Infeasibility(
+        op_code="OP40", machine_id="M02", reason_code="TEST", features=[hole], text="SYNTHETIC: вылет"
+    )
     # Есть другой станок без отказа: операция целиком переходит на него.
     plan = route(kit, geometry, refusals=[refusal])
     assert ops(plan)["OP40"].machine_id == "M03" and hole in ops(plan)["OP40"].features
@@ -248,10 +283,14 @@ def test_complementary_refusals_split_independent_elements():
     original = ops(route(kit, geometry))["OP40"].features
     remaining = set(original) - {hole}
     assert remaining
-    plan = route(kit, geometry, refusals=[
-        Infeasibility(op_code="OP40", machine_id="M02", reason_code="TEST", features=[hole]),
-        Infeasibility(op_code="OP40", machine_id="M03", reason_code="TEST", features=sorted(remaining)),
-    ])
+    plan = route(
+        kit,
+        geometry,
+        refusals=[
+            Infeasibility(op_code="OP40", machine_id="M02", reason_code="TEST", features=[hole]),
+            Infeasibility(op_code="OP40", machine_id="M03", reason_code="TEST", features=sorted(remaining)),
+        ],
+    )
 
     groups = [op for op in plan.ops if op.op_code == "OP40"]
     assert {op.machine_id: set(op.features) for op in groups} == {"M02": remaining, "M03": {hole}}
@@ -312,8 +351,9 @@ def test_bottom_element_off_axis_gets_op70_with_warning(kind):
     assert "переустанова" in question.what_to_clarify and "ОК технического контроля" in question.default_assumed
     assert_questions_filled(plan)
     # Если A4 вынесла в блокировку только элемент без оси, у оставшейся операции есть привязка.
-    refusals = [Infeasibility(op_code="OP70", machine_id=m, reason_code="TEST", features=[off])
-                for m in ("M01", "M02", "M03")]
+    refusals = [
+        Infeasibility(op_code="OP70", machine_id=m, reason_code="TEST", features=[off]) for m in ("M01", "M02", "M03")
+    ]
     after_split = route(kit, geometry, refusals=refusals)
     assert ops(after_split)["OP70"].status == "planned"
     assert all(q.qid != "A3-ANCHOR-OP70" for q in after_split.questions)
@@ -367,7 +407,12 @@ def test_transition_conflict_names_actual_cause():
         ({"n_max_rpm": "1"}, {}, "MODE_RANGE_EMPTY", f"n_min_rpm {row['n_min_rpm']} > n_max_rpm 1"),
         ({}, {"max_spindle_rpm": None}, "RPM_LIMIT_MISSING", "не задан max_spindle_rpm"),
         ({}, {"max_spindle_rpm": 1.0}, "RPM_RANGE_EMPTY", f"{row['n_min_rpm']} об/мин > max_spindle_rpm станка 1"),
-        ({"feed_max_mm_min": "1"}, {}, "MODE_RANGE_EMPTY", f"feed_min_mm_min {row['feed_min_mm_min']} > feed_max_mm_min 1"),
+        (
+            {"feed_max_mm_min": "1"},
+            {},
+            "MODE_RANGE_EMPTY",
+            f"feed_min_mm_min {row['feed_min_mm_min']} > feed_max_mm_min 1",
+        ),
         ({}, {"max_feed_mm_min": None}, "FEED_LIMIT_MISSING", "не задан max_feed_mm_min"),
         ({}, {"max_feed_mm_min": 1.0}, "FEED_RANGE_EMPTY", "мм/мин > max_feed_mm_min станка 1"),
         ({"material": "SYNTHETIC"}, {}, "NO_MODE_ROW", "задан для материала «SYNTHETIC»"),
@@ -399,9 +444,14 @@ def test_bottom_step_axis_from_reamed_hole_and_predecessor():
     assert ops(plan)["OP70"].status == "conditional" and ops(plan)["OP70"].reason_code == "PREDECESSOR_BLOCKED"
 
 
-@pytest.mark.parametrize(("table", "key", "text"), [
-    ("resources", "T05", "T05"), ("modes", "RES_POCK_F", "RES_POCK_F"), ("transitions", "P30B", "P30B"),
-])
+@pytest.mark.parametrize(
+    ("table", "key", "text"),
+    [
+        ("resources", "T05", "T05"),
+        ("modes", "RES_POCK_F", "RES_POCK_F"),
+        ("transitions", "P30B", "P30B"),
+    ],
+)
 def test_removed_catalog_row_blocks_with_resource_missing(table, key, text):
     """Убранная строка справочника блокирует операцию с RESOURCE_MISSING и вопросом."""
     kit = kit_of()
@@ -432,7 +482,9 @@ def test_norms_depend_on_kit():
     assert all(rule.source.row_key == rule.rule_id for rule in report.rules)
     for row in kit.requirements.values():  # SYNTHETIC: без допусков и предельных значений
         row.update(lower_deviation="", upper_deviation="", parameter=row["parameter"].replace("_макс", ""))
-    kit.operations = {code: op.model_copy(update={"machine_ids": op.machine_ids[:1]}) for code, op in kit.operations.items()}
+    kit.operations = {
+        code: op.model_copy(update={"machine_ids": op.machine_ids[:1]}) for code, op in kit.operations.items()
+    }
     changed = a1_norms.run(kit).payload
     assert "U02" in {rule.rule_id for rule in changed.not_applicable}
     assert {rule.rule_id: rule.reason for rule in changed.rules}["U03"] != reasons["U03"]

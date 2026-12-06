@@ -49,9 +49,7 @@ def anchor(rows: list[dict[str, str]]) -> tuple[float, float] | None:
     return (point["x"], point["y"]) if len(point) == 2 else None
 
 
-def nearest_group(
-    element: Element, unmatched: dict[str, list[dict[str, str]]]
-) -> str:
+def nearest_group(element: Element, unmatched: dict[str, list[dict[str, str]]]) -> str:
     """Ближайшая к элементу несвязанная группа A02 — подсказка технологу."""
     best = None
     for element_id, rows in unmatched.items():
@@ -83,8 +81,7 @@ def feature_question(fid: str, element: Element, unmatched: dict[str, list[dict[
             severity="warn",
             text=f"Элемент STEP {fid} не распознан: {where(element)}.{hint}",
             what_to_clarify=(
-                f"Какой элемент чертежа (обозначение A02) находится в этом месте, его форма и "
-                "требования к нему."
+                "Какой элемент чертежа (обозначение A02) находится в этом месте, его форма и требования к нему."
             ),
             default_assumed="Технология для элемента не назначается; операция по нему ждёт ответа.",
         )
@@ -93,28 +90,20 @@ def feature_question(fid: str, element: Element, unmatched: dict[str, list[dict[
         qid=f"A2-{fid}",
         origin_agent="A2",
         severity="warn",
-        text=(
-            f"Элемент STEP {fid} ({element.kind}: {dims} мм) не связан со строками A02: "
-            f"{where(element)}.{hint}"
-        ),
+        text=(f"Элемент STEP {fid} ({element.kind}: {dims} мм) не связан со строками A02: {where(element)}.{hint}"),
         what_to_clarify="Какие строки A02 задают требования к этому элементу.",
-        default_assumed=(
-            "Размеры берутся из STEP; допуски, шероховатость и базы по A02 для элемента не заданы."
-        ),
+        default_assumed=("Размеры берутся из STEP; допуски, шероховатость и базы по A02 для элемента не заданы."),
     )
 
 
-def requirement_question(
-    element_id: str, rows: list[dict[str, str]], unmatched: set[str], reason: str
-) -> Question:
+def requirement_question(element_id: str, rows: list[dict[str, str]], unmatched: set[str], reason: str) -> Question:
     """Вопрос по группе строк A02, для которой не найден элемент STEP."""
     rows = sorted(
         (row for row in rows if row["requirement_id"] in unmatched),
         key=lambda row: row["requirement_id"],
     )
     listed = "; ".join(
-        f"{row['requirement_id']} {row['parameter']} {row.get('nominal_or_limit', '')}".strip()
-        for row in rows
+        f"{row['requirement_id']} {row['parameter']} {row.get('nominal_or_limit', '')}".strip() for row in rows
     )
     first = rows[0]
     return Question(
@@ -126,9 +115,7 @@ def requirement_question(
             f"({first.get('locator', '')}): {listed} — не связаны с элементом STEP: "
             f"{reason or 'причина не определена'}."
         ),
-        what_to_clarify=(
-            f"Есть ли элемент {element_id} в модели STEP и верны ли его вид, координаты и размеры в A02."
-        ),
+        what_to_clarify=(f"Есть ли элемент {element_id} в модели STEP и верны ли его вид, координаты и размеры в A02."),
         default_assumed="Требования этих строк не попадают в маршрут и карты до уточнения.",
     )
 
@@ -170,9 +157,7 @@ def analyze_kit(kit: Kit) -> Envelope[GeometryReport]:
         )
         for index, note in enumerate(geometry.notes, 1)
     ]
-    questions += [
-        feature_question(fid, indexed[fid], unmatched_groups) for fid in result.unmatched_features
-    ]
+    questions += [feature_question(fid, indexed[fid], unmatched_groups) for fid in result.unmatched_features]
     questions += [
         requirement_question(
             element_id,
@@ -191,7 +176,7 @@ def analyze_kit(kit: Kit) -> Envelope[GeometryReport]:
     payload = GeometryReport(
         step_sha256=step.sha256,
         units="mm",
-        bbox=Dimensions(**dict(zip(AXES, part.size()))),
+        bbox=Dimensions(**dict(zip(AXES, part.size(), strict=True))),
         features=features,
         links=result.links,
         unmatched_features=result.unmatched_features,

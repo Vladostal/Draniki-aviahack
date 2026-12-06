@@ -25,7 +25,7 @@ class QueryError(ValueError):
     """Запрос отклонён: текст для модели или оператора."""
 
 
-def authorizer(action, arg1, arg2, db_name, trigger):
+def authorizer(action: int, arg1: str | None, arg2: str | None, db_name: str | None, trigger: str | None) -> int:
     """Только чтение: всё, кроме SELECT, чтения столбцов и безопасных функций, — запрет."""
     if action not in ALLOWED:
         return sqlite3.SQLITE_DENY
@@ -43,7 +43,7 @@ def query(db: Path, sql: str, max_rows: int = MAX_ROWS) -> dict:
         raise QueryError(f"Запрос длиннее {MAX_SQL} символов")
     if ";" in text:
         raise QueryError("Только одна инструкция SELECT без «;» внутри")
-    if not text[:6].lower() in {"select"} and not text[:4].lower() == "with":
+    if text[:6].lower() != "select" and text[:4].lower() != "with":
         raise QueryError("Разрешён только SELECT (или WITH … SELECT)")
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
     try:

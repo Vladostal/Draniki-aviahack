@@ -30,9 +30,18 @@ class Feature(BaseModel):
 
     fid: str
     kind: Literal[
-        "base_plane", "outer_contour", "through_hole", "blind_hole",
-        "counterbore", "pocket", "step", "bottom_step",
-        "chamfer", "slot", "boss", "unknown",
+        "base_plane",
+        "outer_contour",
+        "through_hole",
+        "blind_hole",
+        "counterbore",
+        "pocket",
+        "step",
+        "bottom_step",
+        "chamfer",
+        "slot",
+        "boss",
+        "unknown",
     ]
     dims: dict[str, float] = Field(default_factory=dict)
     position: dict[str, float] = Field(default_factory=dict)

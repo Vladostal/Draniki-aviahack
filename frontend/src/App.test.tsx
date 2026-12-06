@@ -1,5 +1,5 @@
 // Окно целиком на образцах (?mock): один выбранный объект связывает навигатор, таблицы и «Свойства»;
-// сценарии проверки открывают доказательство; расчёт и перезапуск идут в том же окне.
+// расчёт и перезапуск идут в том же окне.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

@@ -26,33 +26,41 @@ def agent_inputs(tmp_path):
     """SYNTHETIC-результаты A2 и A6 для NP-03: геометрия по A02 и прогноз с тремя уровнями риска."""
     kit = load_kit(KIT)
     features = {
-        "H01": "through_hole", "H02": "through_hole", "H03": "through_hole",
-        "H04": "through_hole", "P01": "pocket", "S01": "step",
+        "H01": "through_hole",
+        "H02": "through_hole",
+        "H03": "through_hole",
+        "H04": "through_hole",
+        "P01": "pocket",
+        "S01": "step",
     }
-    geometry_path = write_report(tmp_path / "geometry.json", {
-        "step_sha256": kit.files["step"].sha256,
-        "units": "mm",
-        "bbox": {"x": 102, "y": 72, "z": 16},
-        "data_type": "SYNTHETIC",
-        "features": [
-            {"fid": part, "kind": kind, "access_dirs": ["+Z"]}
-            for part, kind in features.items()
-        ],
-        "links": [
-            {
-                "fid": part, "element_id": part,
-                "requirement_ids": [key for key, row in kit.requirements.items() if row["element_id"] == part],
-            }
-            for part in features
-        ],
-    })
-    forecast_path = write_report(tmp_path / "forecast.json", {
-        "data_type": "SYNTHETIC",
-        "forecasts": [
-            {"machine_id": machine, "as_of": kit.order.as_of.isoformat(), "risk": risk, "level": level}
-            for machine, risk, level in (("M01", 0.05, "low"), ("M02", 0.2, "medium"), ("M03", 0.8, "high"))
-        ],
-    })
+    geometry_path = write_report(
+        tmp_path / "geometry.json",
+        {
+            "step_sha256": kit.files["step"].sha256,
+            "units": "mm",
+            "bbox": {"x": 102, "y": 72, "z": 16},
+            "data_type": "SYNTHETIC",
+            "features": [{"fid": part, "kind": kind, "access_dirs": ["+Z"]} for part, kind in features.items()],
+            "links": [
+                {
+                    "fid": part,
+                    "element_id": part,
+                    "requirement_ids": [key for key, row in kit.requirements.items() if row["element_id"] == part],
+                }
+                for part in features
+            ],
+        },
+    )
+    forecast_path = write_report(
+        tmp_path / "forecast.json",
+        {
+            "data_type": "SYNTHETIC",
+            "forecasts": [
+                {"machine_id": machine, "as_of": kit.order.as_of.isoformat(), "risk": risk, "level": level}
+                for machine, risk, level in (("M01", 0.05, "low"), ("M02", 0.2, "medium"), ("M03", 0.8, "high"))
+            ],
+        },
+    )
     return geometry_path, forecast_path
 
 
@@ -60,10 +68,21 @@ def cli_run(tmp_path, capsys, *options):
     """Прогон на SYNTHETIC-результатах A2/A6; без явных --agent A4/A5 отключены (только маршрут)."""
     geometry, forecast = agent_inputs(tmp_path)
     agents = [] if "--agent" in options else ["--agent", "A4=none"]
-    status = main([
-        "run", "--kit", str(KIT), "--geometry", str(geometry),
-        "--forecast", str(forecast), "--output", str(tmp_path / "runs"), *agents, *options,
-    ])
+    status = main(
+        [
+            "run",
+            "--kit",
+            str(KIT),
+            "--geometry",
+            str(geometry),
+            "--forecast",
+            str(forecast),
+            "--output",
+            str(tmp_path / "runs"),
+            *agents,
+            *options,
+        ]
+    )
     captured = capsys.readouterr()
     assert status == 0, captured.err
     return json.loads(captured.out)
@@ -85,13 +104,26 @@ def test_auto_prefers_claude_over_qwen():
     assert auto.effective_provider("", "qwen-key") == "qwen"
     assert auto.effective_provider("", "") == "stub"
     assert provider.LLMSettings(provider="qwen").effective_provider("claude-key", "qwen-key") == "qwen"
-    env = {key: "" for key in ("CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL",
-                                "QWEN_BASE_URL", "QWEN_MODEL")}
-    both = llm_settings(Namespace(llm="auto", forecast_provider=None, forecast_model=None),
-                        {**env, "ANTHROPIC_API_KEY": "claude-key", "QWEN_API_KEY": "qwen-key"})
+    env = dict.fromkeys(
+        (
+            "CNCPLAN_LLM_PROVIDER",
+            "CNCPLAN_NORMS_MODEL",
+            "CNCPLAN_ROUTE_MODEL",
+            "A6_LLM_MODEL",
+            "QWEN_BASE_URL",
+            "QWEN_MODEL",
+        ),
+        "",
+    )
+    both = llm_settings(
+        Namespace(llm="auto", forecast_provider=None, forecast_model=None),
+        {**env, "ANTHROPIC_API_KEY": "claude-key", "QWEN_API_KEY": "qwen-key"},
+    )
     assert not both.auto_uses_qwen and both.route_model.startswith("claude")
-    only_qwen = llm_settings(Namespace(llm="auto", forecast_provider=None, forecast_model=None),
-                             {**env, "ANTHROPIC_API_KEY": "", "QWEN_API_KEY": "qwen-key"})
+    only_qwen = llm_settings(
+        Namespace(llm="auto", forecast_provider=None, forecast_model=None),
+        {**env, "ANTHROPIC_API_KEY": "", "QWEN_API_KEY": "qwen-key"},
+    )
     assert only_qwen.auto_uses_qwen and only_qwen.route_model == provider.QWEN_MODEL
 
 
@@ -109,17 +141,25 @@ def test_qwen_run_and_rerun(tmp_path, capsys, monkeypatch):
         assert body["model"] == "qwen-test-model"
         assert body["response_format"] == {"type": "json_object"}
         requests.append(body)
-        return httpx.Response(200, json={
-            "id": "test-qwen",
-            "model": body["model"],
-            "choices": [{"finish_reason": "stop", "message": {"content": '{"text":"Расчёт выполнен."}'}}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 4, "prompt_tokens_details": {"cached_tokens": 3}},
-        })
+        return httpx.Response(
+            200,
+            json={
+                "id": "test-qwen",
+                "model": body["model"],
+                "choices": [{"finish_reason": "stop", "message": {"content": '{"text":"Расчёт выполнен."}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "prompt_tokens_details": {"cached_tokens": 3}},
+            },
+        )
 
     client = httpx.Client
-    monkeypatch.setattr(provider.httpx, "Client", lambda **kwargs: client(
-        transport=httpx.MockTransport(respond), **kwargs,
-    ))
+    monkeypatch.setattr(
+        provider.httpx,
+        "Client",
+        lambda **kwargs: client(
+            transport=httpx.MockTransport(respond),
+            **kwargs,
+        ),
+    )
     result = cli_run(tmp_path, capsys, "--llm", "qwen")
     assert result["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
     assert len(requests) == 3
@@ -187,10 +227,26 @@ def test_route_and_machine_shutdown(tmp_path, capsys):
 def test_forecast_must_match_run_time(tmp_path, capsys):
     """Прогноз с другим as_of отклоняется с понятной ошибкой."""
     geometry, forecast = agent_inputs(tmp_path)
-    assert main([
-        "run", "--kit", str(KIT), "--geometry", str(geometry), "--forecast", str(forecast),
-        "--as-of", "2026-11-28T12:00+03:00", "--output", str(tmp_path / "runs"), "--llm", "none",
-    ]) == 2
+    assert (
+        main(
+            [
+                "run",
+                "--kit",
+                str(KIT),
+                "--geometry",
+                str(geometry),
+                "--forecast",
+                str(forecast),
+                "--as-of",
+                "2026-11-28T12:00+03:00",
+                "--output",
+                str(tmp_path / "runs"),
+                "--llm",
+                "none",
+            ]
+        )
+        == 2
+    )
     assert "момент прогноза" in capsys.readouterr().err
 
 
@@ -220,7 +276,14 @@ def check(ctx):
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     result = cli_run(
-        tmp_path, capsys, "--agent", "A4=integration_fixture:check", "--agent", "A5=none", "--llm", "none",
+        tmp_path,
+        capsys,
+        "--agent",
+        "A4=integration_fixture:check",
+        "--agent",
+        "A5=none",
+        "--llm",
+        "none",
     )
     run_dir = Path(result["run_dir"])
     assert result["status"] == "process_only"
@@ -228,9 +291,12 @@ def check(ctx):
     assert operation_map(run_dir)["OP25"]["machine_id"] == "M02"
     assert operation_map(run_dir)["OP60"]["machine_id"] != "M03"
 
-    patch = write_report(tmp_path / "change.json", [
-        {"table": "A05_01", "key": "M02", "field": "available", "value": "no"},
-    ])
+    patch = write_report(
+        tmp_path / "change.json",
+        [
+            {"table": "A05_01", "key": "M02", "field": "available", "value": "no"},
+        ],
+    )
     assert main(["rerun", "--base", str(run_dir), "--change", str(patch)]) == 0
     rerun = json.loads(capsys.readouterr().out)
     assert rerun["status"] == "blocked"
@@ -263,16 +329,29 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
         else:
             text = "OP25 назначена на M01."
         requests.append(body)
-        return httpx.Response(200, headers={"request-id": "req_test"}, json={
-            "id": f"msg_{len(requests)}", "type": "message", "role": "assistant", "model": model,
-            "content": [{"type": "text", "text": json.dumps({"text": text})}],
-            "stop_reason": "end_turn", "stop_sequence": None,
-            "usage": {"input_tokens": 10, "output_tokens": 10},
-        })
+        return httpx.Response(
+            200,
+            headers={"request-id": "req_test"},
+            json={
+                "id": f"msg_{len(requests)}",
+                "type": "message",
+                "role": "assistant",
+                "model": model,
+                "content": [{"type": "text", "text": json.dumps({"text": text})}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 10, "output_tokens": 10},
+            },
+        )
 
-    monkeypatch.setattr(provider, "Anthropic", lambda **kwargs: Anthropic(
-        **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(respond)),
-    ))
+    monkeypatch.setattr(
+        provider,
+        "Anthropic",
+        lambda **kwargs: Anthropic(
+            **kwargs,
+            http_client=httpx.Client(transport=httpx.MockTransport(respond)),
+        ),
+    )
     result = cli_run(tmp_path, capsys, "--llm", "anthropic", "--forecast-model", "claude-haiku-5-5")
     run_dir = Path(result["run_dir"])
     assert result["llm_status"] == {"A1": "ok", "A3": "ok", "A6": "ok"}
@@ -283,7 +362,11 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
     assert read_json(run_dir / "06_forecast.anthropic.json")["status"] == "ok"
     assert read_json(run_dir / "03_route.anthropic.json")["text"] == "OP25 назначена на M01."
     assert {stage["stage"] for stage in read_json(run_dir / "timing.json")["stages"]} >= {
-        "load_kit", "A1", "A2", "A3", "A6",
+        "load_kit",
+        "A1",
+        "A2",
+        "A3",
+        "A6",
     }
 
     collector = Path(__file__).resolve().parents[1] / "scripts" / "measure_run.py"
@@ -347,6 +430,7 @@ def test_claude_messages_and_rerun(tmp_path, capsys, monkeypatch):
 
 
 def test_fact_guard_compares_the_whole_timestamp():
+    """Проверка фактов LLM сравнивает дату, время и часовой пояс целиком."""
     facts = provider.fact_tokens("2026-11-28T09:00:00+03:00")
     assert provider.fact_tokens("28.11.2026 в 09:00") <= facts
     assert provider.fact_tokens("2026-11-28 09:00+03:00") <= facts
@@ -359,10 +443,24 @@ def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     geometry, forecast = agent_inputs(tmp_path)
-    assert main([
-        "run", "--kit", str(KIT), "--geometry", str(geometry), "--forecast", str(forecast),
-        "--output", str(tmp_path / "runs"), "--llm", "anthropic",
-    ]) == 2
+    assert (
+        main(
+            [
+                "run",
+                "--kit",
+                str(KIT),
+                "--geometry",
+                str(geometry),
+                "--forecast",
+                str(forecast),
+                "--output",
+                str(tmp_path / "runs"),
+                "--llm",
+                "anthropic",
+            ]
+        )
+        == 2
+    )
     assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
 
@@ -370,8 +468,14 @@ def test_claude_mode_requires_api_key(tmp_path, capsys, monkeypatch):
 def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     """Режим auto: без ключа — заглушка, с ключом из .env — вызов Claude."""
     monkeypatch.chdir(tmp_path)
-    for name in ("ANTHROPIC_API_KEY", "QWEN_API_KEY", "CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL",
-                 "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL"):
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "QWEN_API_KEY",
+        "CNCPLAN_LLM_PROVIDER",
+        "CNCPLAN_NORMS_MODEL",
+        "CNCPLAN_ROUTE_MODEL",
+        "A6_LLM_MODEL",
+    ):
         monkeypatch.delenv(name, raising=False)
     env = tmp_path / ".env"
     config = "CNCPLAN_LLM_PROVIDER=auto\nCNCPLAN_NORMS_MODEL=test-haiku\n"
@@ -401,8 +505,9 @@ def test_dotenv_auto_uses_stub_then_claude(tmp_path, capsys, monkeypatch):
     assert sorted(calls) == ["claude-sonnet-5-5", "claude-sonnet-5-5", "test-haiku"]
     assert "env-test-key" not in (Path(updated["run_dir"]) / "manifest.json").read_text(encoding="utf-8")
 
-    env.write_text("CNCPLAN_LLM_PROVIDER=none\nA6_LLM_MODEL=test-forecast\nANTHROPIC_API_KEY=env-test-key\n",
-                   encoding="utf-8")
+    env.write_text(
+        "CNCPLAN_LLM_PROVIDER=none\nA6_LLM_MODEL=test-forecast\nANTHROPIC_API_KEY=env-test-key\n", encoding="utf-8"
+    )
     result = cli_run(tmp_path, capsys)
     assert result["llm_status"] == {"A6": "ok"}
     assert calls[-1] == "test-forecast"

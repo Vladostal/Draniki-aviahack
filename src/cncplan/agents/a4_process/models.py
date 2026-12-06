@@ -46,6 +46,7 @@ class Mode(BaseModel):
     def cell(self) -> str:
         """Текст графы «Режимы n / F / ap»."""
         from .tables import fmt
+
         ap = "—"
         if self.ap is not None and self.ap.value is not None:
             ap = f"{fmt(self.ap.value)} мм"

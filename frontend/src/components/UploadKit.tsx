@@ -1,4 +1,4 @@
-// Окно «Свой комплект» (кнопка «+» рядом со списком комплектов). Оператор перетаскивает или выбирает файлы,
+// Окно «Свой комплект» (кнопка «Загрузить» в шапке). Оператор перетаскивает или выбирает файлы,
 // каждый определяется по содержимому (uploadkit.ts) и встаёт галочкой в свою строку:
 // - «Обязательно» — 3D-модель STEP, требования A02, задание: без всех трёх расчёт не запустить, и рядом
 //   с кнопкой написано, чего не хватает;
@@ -17,6 +17,7 @@ import {
 } from '../uploadkit';
 import './UploadKit.css';
 
+/** Свойства окна «Свой комплект». */
 export interface UploadKitProps {
   open: boolean;
   api: Api;
@@ -35,8 +36,10 @@ const sizeText = (bytes: number) => (bytes < 1024 * 1024
 /** Что ждём в строке обязательного файла, пока его нет. */
 const NEED: Partial<Record<KitFileKind, string>> = { step: 'нужен файл .step', A02: 'нужен CSV', order: 'нужен CSV или Word' };
 
+/** Текст ошибки для оператора. */
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Окно загрузки своего комплекта или архива заказа. */
 export function UploadKit({ open, api, onClose, onUploaded, onOrder }: UploadKitProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);

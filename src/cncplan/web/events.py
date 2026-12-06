@@ -65,21 +65,25 @@ def summarize(agent: str, envelope: dict) -> tuple[str | None, int]:
     if isinstance(agent_payload, dict):
         try:
             summary = agent_facts(agent, agent_payload)
-        except Exception:  # noqa: BLE001 — чужой или неполный payload не должен ломать ответ API
+        except Exception:
+            # Сводка необязательна: payload чужой версии не должен ломать ленту событий
             summary = None
     return summary, count
 
 
-def refusal_items(refusals) -> list[dict]:
+def refusal_items(refusals: object) -> list[dict]:
     """Короткая форма отказов A4 из события replan: операция, станок, код причины."""
     items = []
     for item in refusals if isinstance(refusals, list) else []:
         if not isinstance(item, dict):
             continue
-        items.append({
-            "op": str(item.get("op_code") or ""), "machine": item.get("machine_id"),
-            "reason_code": item.get("reason_code"),
-        })
+        items.append(
+            {
+                "op": str(item.get("op_code") or ""),
+                "machine": item.get("machine_id"),
+                "reason_code": item.get("reason_code"),
+            }
+        )
     return items
 
 

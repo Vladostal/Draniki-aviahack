@@ -1,6 +1,8 @@
 .DEFAULT_GOAL := help
 
 UV ?= uv
+UVX ?= uvx
+PY_SOURCES := src tests scripts vibro
 BENCH_REPEAT ?= 1
 GEOMETRY_REPEAT ?= 7
 BENCH_OUT_ROOT ?= runs
@@ -24,10 +26,14 @@ a6_targets := bench-a6 bench-full
 participant_kits = $(foreach team,1 2 3 4,--kit "$(KITS_ROOT)/Команда_$(team)")
 synthetic_kits = $(foreach part,$(BENCH_PARTS),--kit "$$route_data/$(part)")
 
-.PHONY: help $(sort $(route_targets) $(a6_targets)) bench-geometry
+.PHONY: help lint test check $(sort $(route_targets) $(a6_targets)) bench-geometry
 
+# Справка по целям (цель по умолчанию)
 help:
 	@printf '%s\n' \
+	  'make lint         — ruff: замечания линтера и проверка форматирования Python' \
+	  'make test         — pytest и тесты фронтенда (проверка типов TypeScript и vitest)' \
+	  'make check        — make lint и make test, запускать перед PR' \
 	  'make bench        — восемь маршрутов с Qwen, включая пересчёт каждого' \
 	  'make bench-route  — то же, что make bench' \
 	  'make bench-full   — восемь маршрутов и два набора телеметрии A6 с Qwen' \
@@ -35,6 +41,21 @@ help:
 	  'make bench-replan — сравнить лимиты цикла A3 и A4 офлайн' \
 	  'make bench-geometry — замерить время на разной геометрии и сохранить отчёт с PNG'
 
+# Замечания ruff и проверка форматирования; настройки — в pyproject.toml
+lint:
+	$(UVX) ruff check $(PY_SOURCES)
+	$(UVX) ruff format --check $(PY_SOURCES)
+
+# Все тесты: Python (pytest) и фронтенд (tsc без сборки и vitest)
+test:
+	$(UV) run --locked pytest -q
+	cd frontend && npx tsc --noEmit -p . && npx vitest run
+
+# Линтер и все тесты одной командой
+check: lint test
+
+# Бенчмарки с общим рецептом ниже: bench и bench-route — маршруты, bench-a6 — телеметрия A6,
+# bench-full — оба набора, bench-replan — лимиты цикла A3 ↔ A4, bench-geometry — время на разной геометрии
 $(route_targets): run_route = yes
 $(a6_targets): run_a6 = yes
 

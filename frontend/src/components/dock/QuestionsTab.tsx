@@ -8,6 +8,7 @@ import { Ref } from '../kit';
 import { toneWord } from './text';
 import './QuestionsTab.css';
 
+/** Свойства вкладки «Вопросы». */
 export interface QuestionsTabProps {
   run: RunSummary;
 }
@@ -27,6 +28,7 @@ function questionText(q: Question): string {
   return rest ? `${own}. ${rest}` : own;
 }
 
+/** Таблица вопросов технологу. */
 function QuestionsTable({ run }: { run: RunSummary }) {
   const questions = run.questions || [];
   if (!questions.length) return <p className="empty">Вопросов к технологу нет</p>;
@@ -68,6 +70,7 @@ function QuestionsTable({ run }: { run: RunSummary }) {
   );
 }
 
+/** Вкладка «Вопросы»: вопросы технологу открытого прогона. */
 export function QuestionsTab({ run }: QuestionsTabProps) {
   return (
     <div className="cols" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }} data-testid="questions-tab">

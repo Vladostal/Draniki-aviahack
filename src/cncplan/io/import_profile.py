@@ -57,7 +57,7 @@ def rows_of(text: str) -> list[list[str]]:
     """Строки CSV с разделителем, который чаще всего встречается в первой строке."""
     first = text.splitlines()[0] if text.strip() else ""
     delimiter = max(DELIMITERS, key=first.count) if first else ","
-    return [row for row in csv.reader(io.StringIO(text), delimiter=delimiter)]
+    return list(csv.reader(io.StringIO(text), delimiter=delimiter))
 
 
 def key(value: str) -> str:
@@ -113,7 +113,7 @@ def apply(profile: Profile, name: str, data: bytes, columns: bool = True) -> tup
     body = []
     for row in rows[1:]:
         cells = list(row)
-        for index, column in enumerate(header[:len(cells)]):
+        for index, column in enumerate(header[: len(cells)]):
             mapping = profile.values.get(column)
             if mapping and (new := mapping.get(key(cells[index]))) is not None and new != cells[index]:
                 counts[(column, cells[index].strip(), new)] = counts.get((column, cells[index].strip(), new), 0) + 1

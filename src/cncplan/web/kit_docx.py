@@ -17,6 +17,7 @@ from docx.opc.packuri import PackURI
 from docx.opc.part import Part, XmlPart
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.oxml.xmlchemy import BaseOxmlElement
 
 KIT_NAME = "Комплект_ТД.docx"
 
@@ -61,7 +62,7 @@ def copy_part(part: Part, target: DocxDocument) -> Part:
     return Part(PackURI(partname), part.content_type, part.blob, package)
 
 
-def remap(element, source: Part, dest: Part, target: DocxDocument) -> None:
+def remap(element: BaseOxmlElement, source: Part, dest: Part, target: DocxDocument) -> None:
     """Переписывает r:id внутри element со связей source на новые связи dest."""
     cache: dict[str, str] = {}
     for node in element.iter():

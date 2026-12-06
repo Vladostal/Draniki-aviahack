@@ -1,7 +1,7 @@
 // Тексты вкладок дока «Изменения», «Вопросы», «Журнал»: изменение условия коротко по-русски,
 // названия проверок прогона и событий журнала, время события. Только чистые функции, без DOM.
 
-import { moment, num, ruText, type PillTone } from '../../format';
+import { moment, num, ruText, type StatusTone } from '../../format';
 
 const YES = new Set(['yes', 'да', 'true', '1']);
 
@@ -33,12 +33,12 @@ export function changeRu(text: string): string {
 }
 
 /** Класс цвета слова-статуса (styles/app.css: .ok, .warn, .bad); нейтральный оттенок — без класса. */
-export function toneWord(tone: PillTone): string | undefined {
+export function toneWord(tone: StatusTone): string | undefined {
   return tone === 'ok' || tone === 'bad' || tone === 'warn' ? tone : undefined;
 }
 
 /** Проверки готового прогона (orchestrator/checks.py) по-русски. */
-export const INVARIANT_RU: Record<string, string> = {
+const INVARIANT_RU: Record<string, string> = {
   machine_eligible: 'Станок допустим для операции',
   sequence_and_control: 'Порядок операций и контроль',
   process_matches_route: 'Карты соответствуют маршруту',
@@ -47,15 +47,17 @@ export const INVARIANT_RU: Record<string, string> = {
   documents_verified: 'Документы проверены',
 };
 
+/** Проверка прогона по-русски; незнакомая — код без подчёркиваний. */
 export const invariantRu = (id: string | null | undefined): string => (id && INVARIANT_RU[id]) || (id ?? '').replace(/_/g, ' ');
 
 /** Вид события журнала прогона (runner.event) по-русски. */
-export const EVENT_RU: Record<string, string> = {
+const EVENT_RU: Record<string, string> = {
   started: 'начал расчёт', output: 'результат готов', recomputed: 'пересчитан', cache_hit: 'взят из базового прогона',
   external: 'внешний результат', replan: 'возврат в маршрут', replan_limit: 'возвраты исчерпаны', failed: 'ошибка',
   llm: 'пояснение LLM', llm_cache_hit: 'пояснение LLM из кэша',
 };
 
+/** Вид события журнала по-русски; незнакомый — как есть. */
 export const eventRu = (kind: string | null | undefined): string => (kind && EVENT_RU[kind]) || kind || '';
 
 const CLOCK = new Intl.DateTimeFormat('ru-RU', {

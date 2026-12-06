@@ -12,11 +12,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+import test_web as tw
 
 from cncplan.io.kit_loader import load_kit, order_cells, read_order
 from cncplan.web.uploads import UploadError, classify, save_kit
-
-import test_web as tw
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи"
 KIT = DATA / "Команда_3"
@@ -89,12 +88,19 @@ def test_save_kit_builds_folder_with_shop_override(tmp_path):
     assert Path(kit.files["order"].file).suffix == ".csv"
 
 
-@pytest.mark.parametrize("files, message", [
-    (lambda: kit_files(**{"задание.csv": b""}), "Не хватает: Производственное задание"),
-    (lambda: [*kit_files(), ("ещё.stp", next(KIT.glob("*.step")).read_bytes())], "Два файла одного вида"),
-    (lambda: kit_files(**{"требования.csv": next(KIT.glob("*_Требования.csv")).read_bytes().replace(b"NP-03", b"NP-99")}),
-     "разным деталям"),
-])
+@pytest.mark.parametrize(
+    "files, message",
+    [
+        (lambda: kit_files(**{"задание.csv": b""}), "Не хватает: Производственное задание"),
+        (lambda: [*kit_files(), ("ещё.stp", next(KIT.glob("*.step")).read_bytes())], "Два файла одного вида"),
+        (
+            lambda: kit_files(
+                **{"требования.csv": next(KIT.glob("*_Требования.csv")).read_bytes().replace(b"NP-03", b"NP-99")}
+            ),
+            "разным деталям",
+        ),
+    ],
+)
 def test_save_kit_rejects_with_reason(tmp_path, files, message):
     """Неполный или противоречивый комплект не принимается; папка не остаётся."""
     with pytest.raises(UploadError, match=message):

@@ -3,6 +3,7 @@
 Модификации входных данных во временных папках помечены SYNTHETIC: это искусственные варианты
 выданных A08/A09/A05_01, нужные только для проверки поведения кода.
 """
+
 from __future__ import annotations
 
 import ast
@@ -19,8 +20,16 @@ from cncplan.agents.a6_forecast.__main__ import main as a6_main
 from cncplan.agents.a6_forecast.features import features_at
 from cncplan.agents.a6_forecast.labels import H, label_point
 from cncplan.agents.a6_forecast.llm_text import explain_with_anthropic, fact_guard
-from cncplan.agents.a6_forecast.load import (Event, Telemetry, cut_events, data_types, fmt_ts, parse_ts, read_a08,
-                                             read_a09)
+from cncplan.agents.a6_forecast.load import (
+    Event,
+    Telemetry,
+    cut_events,
+    data_types,
+    fmt_ts,
+    parse_ts,
+    read_a08,
+    read_a09,
+)
 from cncplan.agents.a6_forecast.model import build_points, expanding_folds, levels_from_oof, split_points
 from cncplan.agents.a6_forecast.pipeline import run_a6
 from cncplan.agents.a6_forecast.report import a07_02_rows, metrics_markdown, write_outputs
@@ -124,13 +133,20 @@ def _copy_with_future_scrambled(tmp_path):
         if parse_ts(r["timestamp"]) > as_of:
             r.update(state="FAILURE", vibration_rms_mm_s="99", spindle_temp_c="999", warning_count="50")
     ev9, cols9 = read_csv(A09)
-    for r in ev9:   # меняем только будущее: конец событий, идущих через as_of, и события после as_of
+    for r in ev9:  # меняем только будущее: конец событий, идущих через as_of, и события после as_of
         if parse_ts(r["started_at"]) > as_of:
             r["event_type"] = "FAILURE"
         elif parse_ts(r["ended_at"]) > as_of:
             r["ended_at"] = "2026-12-31T00:00:00+03:00"
-    ev9.append({**ev9[0], "event_id": "X", "started_at": "2026-11-29T00:00:00+03:00",
-                "ended_at": "2026-11-29T05:00:00+03:00", "event_type": "FAILURE"})
+    ev9.append(
+        {
+            **ev9[0],
+            "event_id": "X",
+            "started_at": "2026-11-29T00:00:00+03:00",
+            "ended_at": "2026-11-29T05:00:00+03:00",
+            "event_type": "FAILURE",
+        }
+    )
     return write_csv(tmp_path / "a08.csv", cols, data), write_csv(tmp_path / "a09.csv", cols9, ev9)
 
 
@@ -213,7 +229,7 @@ def test_a07_02_rows_print_small_risk_and_bounds(np03):
     """Малый риск печатается через format_risk (не «0.000»), границы уровней и тип данных — в строке."""
     rows = a07_02_rows(np03)
     assert len(rows) == len(MACHINES)
-    for row, f in zip(rows, np03.forecasts):
+    for row, f in zip(rows, np03.forecasts, strict=True):
         assert not row["Риск 0–1 / уровень"].startswith("0.000")
         assert row["Границы уровней"] == np03.levels["summary"] and row["Тип данных"] == "SYNTHETIC"
         if f.risk < 0.001:
@@ -241,7 +257,7 @@ def test_data_type_from_columns(np03, tmp_path):
     assert np03.data_type == "SYNTHETIC"
     assert np03.assumptions[0].endswith("SYNTHETIC.")
     rows, cols = read_csv(A09)
-    rows[0]["data_type"] = "REAL"                      # SYNTHETIC-модификация для проверки смешения
+    rows[0]["data_type"] = "REAL"  # SYNTHETIC-модификация для проверки смешения
     mixed = write_csv(tmp_path / "SYNTHETIC_a09.csv", cols, rows)
     assert data_types(A08, mixed) == "REAL|SYNTHETIC"
 
@@ -318,9 +334,14 @@ def test_cli_qwen_explanations(tmp_path, monkeypatch, np03_env):
         assert (model, api_key, base_url) == ("test-qwen-model", "test-qwen-key", "https://qwen.test/v1")
         machine = facts["machine_id"]
         machines.append(machine)
-        answer = {"status": "ok", "text": "Оценка выполнена."} if machine == "M01" else {
-            "status": "fallback", "reason": "HTTP_503",
-        }
+        answer = (
+            {"status": "ok", "text": "Оценка выполнена."}
+            if machine == "M01"
+            else {
+                "status": "fallback",
+                "reason": "HTTP_503",
+            }
+        )
         return LLMResult(provider="qwen", model=model, prompt_sha256="test", **answer)
 
     monkeypatch.setattr(cli, "explain_qwen", explain)
@@ -339,6 +360,7 @@ def test_cli_requires_as_of_without_kit():
 def test_init_is_docstring_only():
     """В __init__.py пакета A6 только докстринг."""
     import cncplan.agents.a6_forecast as pkg
+
     body = ast.parse(Path(pkg.__file__).read_text(encoding="utf-8")).body
     assert len(body) == 1 and isinstance(body[0], ast.Expr)
 
@@ -379,11 +401,13 @@ def test_early_as_of_gives_insufficient_data(as_of, tmp_path):
     """Момент раньше границы проверки или мало истории: без падения, unknown и вопрос о модели."""
     rep = run_a6(A08, A09, as_of, MACHINES)
     assert rep.model is None and rep.inference_model is None and rep.metrics["not_validated"]
-    assert all(f.risk is None and f.level == "unknown" and f.status in ("insufficient_data", "in_failure")
-               for f in rep.forecasts)
+    assert all(
+        f.risk is None and f.level == "unknown" and f.status in ("insufficient_data", "in_failure")
+        for f in rep.forecasts
+    )
     assert "A6-MODEL-NOT_VALIDATED" in {q.qid for q in rep.questions}
     _questions_ok(rep.questions)
-    metrics_markdown(rep)                               # отчёт строится и без модели
+    metrics_markdown(rep)  # отчёт строится и без модели
 
 
 def test_no_failures_in_validation_gives_undefined_metric():
@@ -392,7 +416,7 @@ def test_no_failures_in_validation_gives_undefined_metric():
     assert rep.metrics["n_val"] > 0 and rep.metrics["n_val_pos"] == 0
     assert rep.metrics["pr_auc"] is None and rep.metrics["roc_auc"] is None and rep.metrics["pr_auc_note"]
     assert rep.baselines["warning_rule"]["average_precision"] is None
-    assert {f.machine_id: f.level for f in rep.forecasts}["M01"] == "high"   # сценарий для показа влияния риска
+    assert {f.machine_id: f.level for f in rep.forecasts}["M01"] == "high"  # сценарий для показа влияния риска
 
 
 def test_active_failure_gives_explicit_null_risk_and_question():
@@ -422,7 +446,7 @@ def test_operating_hours_reset_is_flagged(tmp_path):
     h = [r for r in data if parse_ts(r["timestamp"]) < cut]
     n = [dict(r) for r in data if cut <= parse_ts(r["timestamp"]) <= as_of]
     for r in n:
-        r["operating_hours_h"] = str(float(r["operating_hours_h"]) - 1000)   # счётчик сброшен
+        r["operating_hours_h"] = str(float(r["operating_hours_h"]) - 1000)  # счётчик сброшен
     hist = write_csv(tmp_path / "SYNTHETIC_hist.csv", cols, h)
     new = write_csv(tmp_path / "SYNTHETIC_new.csv", cols, n)
     kit = load_kit(KITS / "Команда_3", telemetry=new)

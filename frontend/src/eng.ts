@@ -5,16 +5,17 @@
 import { DASH, num } from './format';
 import type { Sel } from './selection';
 import type {
-  DocItem, EngFeature, EngOp, EngRequirement, Engineering, ForecastMachine, Quantity, RunSummary, SourceRef,
+  DocItem, EngFeature, EngRequirement, Engineering, ForecastMachine, Quantity, RunSummary, SourceRef,
 } from './types';
 
 /** Вид элемента STEP по-русски (contracts/geometry.py Feature.kind). */
-export const KIND_RU: Record<string, string> = {
+const KIND_RU: Record<string, string> = {
   base_plane: 'Базовая плоскость', outer_contour: 'Наружный контур', through_hole: 'Сквозное отверстие',
   blind_hole: 'Глухое отверстие', counterbore: 'Цековка', pocket: 'Карман', step: 'Уступ',
   bottom_step: 'Ступень снизу', chamfer: 'Фаска', slot: 'Паз', boss: 'Бобышка', unknown: 'Не распознан',
 };
 
+/** Вид элемента по-русски; незнакомый — как есть. */
 export const kindRu = (kind: string | null | undefined): string => (kind && KIND_RU[kind]) || kind || DASH;
 
 /** Название размера элемента. */
@@ -38,8 +39,11 @@ export function xyz(p: Partial<Record<'x' | 'y' | 'z', number | null>> | null | 
   return ['x', 'y', 'z'].map((k) => num(p[k as 'x'], 3)).join('; ');
 }
 
+/** Число в тексте требования: «0.1», «-0,05». */
 const NUMERIC = /^[+-]?\d+(?:[.,]\d+)?$/;
+/** Число из текста с десятичной запятой; не число — как есть. */
 const ru = (text: string): string => (NUMERIC.test(text) ? num(Number(text.replace(',', '.')), 4) : text);
+/** Отклонение со знаком «+» или «−»; не число — как есть. */
 const signed = (text: string): string => {
   const v = Number(text.replace(',', '.'));
   if (!NUMERIC.test(text)) return text;
@@ -87,12 +91,13 @@ export function quantityTitle(q: Quantity | null | undefined): string | undefine
 }
 
 /** Проверка выполнимости по-русски (agents/a4_process). */
-export const CHECK_RU: Record<string, string> = {
+const CHECK_RU: Record<string, string> = {
   envelope: 'Рабочая зона', method: 'Метод обработки', tool_machine: 'Инструмент', holder_machine: 'Державка',
   fixture_machine: 'Приспособление', mode_row: 'Строка режимов', rpm_range: 'Обороты', feed_range: 'Подача',
   reach: 'Вылет инструмента', geometry: 'Геометрия', positioning: 'Точность станка',
 };
 
+/** Проверка выполнимости по-русски; незнакомая — код без подчёркиваний. */
 export const checkRu = (check: string): string => CHECK_RU[check] || check.replace(/_/g, ' ');
 
 /** Состояние станка в A08 по-русски. */
@@ -101,7 +106,7 @@ export const STATE_RU: Record<string, string> = {
 };
 
 /** Категория оснастки A06_01 коротко: для заголовка свойств. */
-export function toolKind(category: string | null | undefined): string {
+function toolKind(category: string | null | undefined): string {
   return category || 'Оснастка';
 }
 
@@ -113,10 +118,12 @@ export function machineRisk(run: Pick<RunSummary, 'forecast'> | null, machineId:
 
 /** Единицы требований (A02 пишет их латиницей) по-русски; незнакомая — как есть. */
 const UNIT_RU: Record<string, string> = { mm: 'мм', um: 'мкм', 'µm': 'мкм', deg: '°', min: 'мин', pcs: 'шт', rpm: 'об/мин' };
+/** Единица требования по-русски; пустая — пусто. */
 export const unitRu = (unit: string | null | undefined): string => (unit ? UNIT_RU[unit.trim().toLowerCase()] ?? unit : '');
 
 /** Название модели прогноза по-русски (как в сводке A07_02); незнакомое — как есть. */
 const MODEL_RU: Record<string, string> = { logreg_l2: 'логистическая регрессия с L2-регуляризацией' };
+/** Модель прогноза по-русски; пустая — «–». */
 export const modelRu = (name: string | null | undefined): string => (name ? MODEL_RU[name] ?? name : DASH);
 
 /** Установ по операциям: «setup-OP50-OP60» → «OP50–OP60». */
@@ -166,9 +173,6 @@ export function docTarget(run: Pick<RunSummary, 'docs'> | null, doc: DocItem | n
   const section = doc.card_id ?? KIND_ANCHOR[doc.kind ?? ''] ?? null;
   return html && section ? { url: html.url, anchor: section, kind: 'html' } : null;
 }
-
-/** Подпись операции: «010 Подготовка базовых плоскостей». */
-export const opTitle = (op: Pick<EngOp, 'seq' | 'name'>): string => `${op.seq} ${op.name}`;
 
 /** Число закрытых требований: у которых есть операция и пункт контроля. */
 export function coverageCount(eng: Pick<Engineering, 'requirements'>): { covered: number; total: number } {

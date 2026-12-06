@@ -31,7 +31,7 @@ function byFolder(records: VibroRecord[]): [string, VibroRecord[]][] {
 }
 
 /** Пик-фактор по записи, от которого выбросы считаем резкими ударами (у ровной синусоиды — 1,4). */
-export const CREST_SHOCK = 6;
+const CREST_SHOCK = 6;
 
 /** Вывод по каналу одной строкой: зона, есть ли удары и когда пик-фактор подскакивал; ненадёжный — почему. */
 export function verdict(c: VibroChannel): { tone: 'ok' | 'warn' | 'bad' | 'off'; text: string } {
@@ -80,6 +80,7 @@ const W = 640;
 const H = 150;
 const PAD = { l: 40, r: 12, t: 10, b: 22 };
 
+/** Линия графика: значения по окнам, подпись и класс цвета. */
 interface Line { values: number[]; label: string; className: string }
 
 /** График во времени: линии по окнам, деления осей, горизонтальные границы зон (если попадают в диапазон). */
@@ -163,6 +164,7 @@ function ChannelCharts({ channel, result }: { channel: VibroChannel; result: Vib
   );
 }
 
+/** Вкладка «Вибрации»: список записей, итоги каналов и графики по окнам. */
 export function VibroTab({ api }: { api: Api }) {
   const [records, setRecords] = useState<VibroRecord[] | null>(null);
   const [listError, setListError] = useState('');

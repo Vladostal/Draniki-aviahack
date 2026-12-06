@@ -40,8 +40,9 @@ def cell(value: c.Cell, link: str | None = None) -> str:
     return f"<td{title}>{body}{small}</td>"
 
 
-def table(header: list[str], rows: list[list[c.Cell]], links: dict[int, int] | None = None,
-          classes: list[str] | None = None) -> str:
+def table(
+    header: list[str], rows: list[list[c.Cell]], links: dict[int, int] | None = None, classes: list[str] | None = None
+) -> str:
     """Таблица HTML; в столбцах из `links` номер карты становится ссылкой на якорь."""
     out = ["<table><tr>" + "".join(f"<th>{escape(h)}</th>" for h in header) + "</tr>"]
     for index, row in enumerate(rows):
@@ -63,81 +64,131 @@ def notes(lines: list[str]) -> str:
 
 def header(labels: list[str], values: list[str]) -> str:
     """Шапка карты: «поле значение» через разделитель."""
-    return '<p class="head">' + " &nbsp;·&nbsp; ".join(
-        f"<b>{escape(label)}</b> {escape(value)}" for label, value in zip(labels, values)) + "</p>"
+    return (
+        '<p class="head">'
+        + " &nbsp;·&nbsp; ".join(
+            f"<b>{escape(label)}</b> {escape(value)}" for label, value in zip(labels, values, strict=False)
+        )
+        + "</p>"
+    )
 
 
 def build(d: c.DocInput) -> str:
     """HTML всего комплекта."""
     manifest = d.manifest
     sha = (manifest.get("code_sha256") or "")[:12]
-    banner = (f'<p class="banner">Прогон {escape(d.run_dir.name)} · хэш кода {escape(sha)} · '
-              f'момент прогноза {escape(d.as_of.isoformat())}. Значения — из выданных файлов; '
-              f'источник под каждым числом.</p>')
-    nav = ['<a href="#МК">МК</a>'] + [f'<a href="#{anchor(k.card_id)}">{escape(k.card_id)}</a>'
-                                       for k in d.cards + d.blocked]
+    banner = (
+        f'<p class="banner">Прогон {escape(d.run_dir.name)} · хэш кода {escape(sha)} · '
+        f"момент прогноза {escape(d.as_of.isoformat())}. Значения — из выданных файлов; "
+        f"источник под каждым числом.</p>"
+    )
+    nav = ['<a href="#МК">МК</a>'] + [
+        f'<a href="#{anchor(k.card_id)}">{escape(k.card_id)}</a>' for k in d.cards + d.blocked
+    ]
     if d.inspection:
         nav.append(f'<a href="#{anchor(d.inspection.card_id)}">{escape(d.inspection.card_id)}</a>')
     nav += ['<a href="#A07_02">Прогноз A07_02</a>', '<a href="#Вопросы">Вопросы</a>', '<a href="#Сводка">Сводка</a>']
-    parts = [f"<!doctype html><html lang='ru'><head><meta charset='utf-8'>"
-             f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
-             f"<title>Комплект ТД · {escape(d.part)}</title><style>{CSS}</style></head><body>",
-             f"<h1>Комплект технологической документации · {escape(d.part)}</h1>", banner,
-             "<nav>" + "".join(nav) + "</nav>"]
+    parts = [
+        f"<!doctype html><html lang='ru'><head><meta charset='utf-8'>"
+        f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>Комплект ТД · {escape(d.part)}</title><style>{CSS}</style></head><body>",
+        f"<h1>Комплект технологической документации · {escape(d.part)}</h1>",
+        banner,
+        "<nav>" + "".join(nav) + "</nav>",
+    ]
 
     mk_rows = c.mk_rows(d)
     classes = ["blocked" if op.status == "blocked" else "" for op in d.route.ops]
-    parts += ['<h2 id="МК">Маршрутная карта МК</h2>',
-              header(["Деталь", "Материал", "Заготовка", "Партия"], c.mk_header(d)),
-              table(["№ оп.", "Операция и код A05", "Рабочее место", "Оборудование ID", "Тпз на партию, мин",
-                     "Тшт, мин", "Связанная карта"], mk_rows, links={6: 6}, classes=classes),
-              notes(c.mk_notes(d))]
+    parts += [
+        '<h2 id="МК">Маршрутная карта МК</h2>',
+        header(["Деталь", "Материал", "Заготовка", "Партия"], c.mk_header(d)),
+        table(
+            [
+                "№ оп.",
+                "Операция и код A05",
+                "Рабочее место",
+                "Оборудование ID",
+                "Тпз на партию, мин",
+                "Тшт, мин",
+                "Связанная карта",
+            ],
+            mk_rows,
+            links={6: 6},
+            classes=classes,
+        ),
+        notes(c.mk_notes(d)),
+    ]
 
     if scheme := d.scheme_links.get("OP15"):
         seq, filename = scheme
-        parts.append(f'<p class="note">Операция {escape(seq)} · '
-                     f'<a href="{escape(filename)}">Схема перемещения (PDF)</a></p>')
+        parts.append(
+            f'<p class="note">Операция {escape(seq)} · <a href="{escape(filename)}">Схема перемещения (PDF)</a></p>'
+        )
 
     for card in d.cards + d.blocked:
         docx_name = file_name(card.card_id, card.op_code, card.status == "blocked")
-        sketch_link = (f' · <a href="{escape(card.ke_ref)}">Карта эскизов PDF</a>' if card.ke_ref else "")
-        parts += [f'<h2 id="{anchor(card.card_id)}">Операционная карта {escape(card.card_id)}'
-                  f'{" — ЗАБЛОКИРОВАНО" if card.status == "blocked" else ""}</h2>',
-                  header(["Деталь", "№ операции", "Станок", "Установ и базы"], c.ok_header(d, card)),
-                  table(["№ пер.", "Содержание перехода", "Оснастка и инструмент", "Режимы n / F / ap",
-                         "Требование и контроль"], c.ok_rows(card)),
-                  notes(c.ok_notes(card)),
-                  f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a>{sketch_link} · '
-                  f'<a href="#МК">к МК</a></p>']
+        sketch_link = f' · <a href="{escape(card.ke_ref)}">Карта эскизов PDF</a>' if card.ke_ref else ""
+        parts += [
+            f'<h2 id="{anchor(card.card_id)}">Операционная карта {escape(card.card_id)}'
+            f"{' — ЗАБЛОКИРОВАНО' if card.status == 'blocked' else ''}</h2>",
+            header(["Деталь", "№ операции", "Станок", "Установ и базы"], c.ok_header(d, card)),
+            table(
+                [
+                    "№ пер.",
+                    "Содержание перехода",
+                    "Оснастка и инструмент",
+                    "Режимы n / F / ap",
+                    "Требование и контроль",
+                ],
+                c.ok_rows(card),
+            ),
+            notes(c.ok_notes(card)),
+            f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a>{sketch_link} · '
+            f'<a href="#МК">к МК</a></p>',
+        ]
 
     if d.inspection:
         card = d.inspection
         docx_name = file_name(card.card_id, card.op_code)
         scheme = d.scheme_links.get("OP80")
-        sketch_link = (f' · <a href="{escape(scheme[1])}">Эскиз технического контроля (PDF)</a>' if scheme else "")
-        flagged = ["warn" if line.result == "Подлежит измерению" and line.instrument_ok is not True else ""
-                   for line in card.lines]
+        sketch_link = f' · <a href="{escape(scheme[1])}">Эскиз технического контроля (PDF)</a>' if scheme else ""
+        flagged = [
+            "warn" if line.result == "Подлежит измерению" and line.instrument_ok is not True else ""
+            for line in card.lines
+        ]
         blocked = " — ЗАБЛОКИРОВАНО" if card.status == "blocked" else ""
-        parts += [f'<h2 id="{anchor(card.card_id)}">Операционная карта технического контроля '
-                  f'{escape(card.card_id)}{blocked}</h2>',
-                  header(["Деталь", "№ операции", "Рабочее место"], c.tk_header(d, card)),
-                  table(["№ пер.", "Элемент и параметр", "Критерий годности", "Метод и средство",
-                         "Результат / заключение"], c.tk_rows(card), classes=flagged),
-                  notes(c.tk_notes(d, card)),
-                  f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a>{sketch_link} · '
-                  f'<a href="#МК">к МК</a></p>']
+        parts += [
+            f'<h2 id="{anchor(card.card_id)}">Операционная карта технического контроля '
+            f"{escape(card.card_id)}{blocked}</h2>",
+            header(["Деталь", "№ операции", "Рабочее место"], c.tk_header(d, card)),
+            table(
+                ["№ пер.", "Элемент и параметр", "Критерий годности", "Метод и средство", "Результат / заключение"],
+                c.tk_rows(card),
+                classes=flagged,
+            ),
+            notes(c.tk_notes(d, card)),
+            f'<p class="note">Файл: <a href="{escape(docx_name)}">{escape(docx_name)}</a>{sketch_link} · '
+            f'<a href="#МК">к МК</a></p>',
+        ]
 
     forecast_rows = list(c.a07_02_rows(d).values())
-    parts += ['<h2 id="A07_02">Сводка прогноза отказов (A07_02)</h2>',
-              header(["Деталь", "Модель и версия", "Время расчёта"], c.a07_02_header(d)),
-              table(["Станок ID", "Горизонт, ч", "Риск 0–1 / уровень", "Возможные признаки риска",
-                     "Влияние на рекомендацию"], forecast_rows),
-              notes(c.a07_02_notes(d))]
+    parts += [
+        '<h2 id="A07_02">Сводка прогноза отказов (A07_02)</h2>',
+        header(["Деталь", "Модель и версия", "Время расчёта"], c.a07_02_header(d)),
+        table(
+            ["Станок ID", "Горизонт, ч", "Риск 0–1 / уровень", "Возможные признаки риска", "Влияние на рекомендацию"],
+            forecast_rows,
+        ),
+        notes(c.a07_02_notes(d)),
+    ]
 
     question_rows = c.question_rows(d)
     parts.append('<h2 id="Вопросы">Вопросы технологу</h2>')
-    parts.append(table(["№", "Агент", "Важность", "Вопрос", "Операции", "Что уточнить", "Принято по умолчанию"],
-                       question_rows) if question_rows else "<p><b>Вопросов нет.</b></p>")
+    parts.append(
+        table(["№", "Агент", "Важность", "Вопрос", "Операции", "Что уточнить", "Принято по умолчанию"], question_rows)
+        if question_rows
+        else "<p><b>Вопросов нет.</b></p>"
+    )
 
     parts.append('<h2 id="Сводка">Сводка исходных данных</h2>')
     for title, head, rows in summary_sections(d):

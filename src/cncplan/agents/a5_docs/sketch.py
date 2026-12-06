@@ -1,9 +1,9 @@
 """Выбор операции A5, проверка её установочных данных и размеров по A02."""
 
+import os
 from dataclasses import dataclass
 from decimal import Decimal
 from math import isfinite
-import os
 from pathlib import Path
 
 from reportlab import rl_config
@@ -18,27 +18,46 @@ from .content import DocInput, reason_text, status_reason
 from .sketch_geometry import FeatureViews, SketchUnavailable, StepViews
 
 KINDS = {
-    "OP25": {"step"}, "OP30": {"pocket"}, "OP40": {"through_hole"},
-    "OP50": {"through_hole"}, "OP60": {"through_hole"}, "OP70": {"bottom_step", "counterbore"},
+    "OP25": {"step"},
+    "OP30": {"pocket"},
+    "OP40": {"through_hole"},
+    "OP50": {"through_hole"},
+    "OP60": {"through_hole"},
+    "OP70": {"bottom_step", "counterbore"},
 }
 SURFACES = {"OP10", "OP20", "OP75"}
 SERVICES = {"OP15", "OP80"}
 SUPPORTED = KINDS.keys() | SURFACES | SERVICES
 PARAMETERS = {
-    "ширина_x": "width_x", "длина_y": "length_y", "глубина_от_верха": "depth",
-    "x_центра": "x", "y_центра": "y", "радиус_скруглений": "corner_radius",
+    "ширина_x": "width_x",
+    "длина_y": "length_y",
+    "глубина_от_верха": "depth",
+    "x_центра": "x",
+    "y_центра": "y",
+    "радиус_скруглений": "corner_radius",
     **{f"ширина_от_торца_{axis}{side}": "width" for axis in ("x", "y") for side in ("min", "max")},
-    "диаметр": "dia", "x_оси": "x", "y_оси": "y",
-    "габарит_x": "part_x", "габарит_y": "part_y", "толщина_z": "part_z",
+    "диаметр": "dia",
+    "x_оси": "x",
+    "y_оси": "y",
+    "габарит_x": "part_x",
+    "габарит_y": "part_y",
+    "толщина_z": "part_z",
     "ra_макс": "roughness",
     "плоскостность_макс": "flatness",
 }
 LABELS = {
-    "width_x": "Ширина X", "length_y": "Длина Y", "depth": "Глубина",
-    "x": "X центра", "y": "Y центра", "corner_radius": "Радиус",
-    "width": "Ширина уступа", "roughness": "Ra, мкм",
+    "width_x": "Ширина X",
+    "length_y": "Длина Y",
+    "depth": "Глубина",
+    "x": "X центра",
+    "y": "Y центра",
+    "corner_radius": "Радиус",
+    "width": "Ширина уступа",
+    "roughness": "Ra, мкм",
     "dia": "Диаметр",
-    "part_x": "Габарит X", "part_y": "Габарит Y", "part_z": "Толщина Z",
+    "part_x": "Габарит X",
+    "part_y": "Габарит Y",
+    "part_z": "Толщина Z",
     "flatness": "Плоскостность",
 }
 REQUIRED = {
@@ -100,9 +119,11 @@ def font_candidates() -> list[Path]:
     override = os.environ.get("CNCPLAN_SKETCH_FONT")
     folders = [
         *rl_config.TTFSearchPath,
-        "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/truetype/liberation",
+        "/usr/share/fonts/truetype/dejavu",
+        "/usr/share/fonts/truetype/liberation",
         str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"),
-        "/System/Library/Fonts/Supplemental", "/Library/Fonts",
+        "/System/Library/Fonts/Supplemental",
+        "/Library/Fonts",
     ]
     names = ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "arial.ttf", "Arial.ttf")
     found = [Path(override)] if override else []
@@ -128,9 +149,9 @@ def linked_features(d: DocInput, op: RouteOperation) -> list[tuple[Feature, Geom
 def identity(d: DocInput, op: RouteOperation) -> dict:
     """Устойчивое обозначение операции по коду A05 и элементам A02."""
     elements = (
-        [link.element_id for _, link in linked_features(d, op)] if op.features else sorted({
-            d.kit.requirements[rid]["element_id"] for rid in op.requirement_ids if rid in d.kit.requirements
-        })
+        [link.element_id for _, link in linked_features(d, op)]
+        if op.features
+        else sorted({d.kit.requirements[rid]["element_id"] for rid in op.requirement_ids if rid in d.kit.requirements})
     )
     return {"key": op.key, "op_code": op.op_code, "elements": elements}
 
@@ -153,15 +174,22 @@ def datum_bases(d: DocInput, views: StepViews) -> dict[str, str]:
     bases = {}
     for name, axis in BASE_AXES.items():
         required = [
-            rid for rid, row in d.kit.requirements.items()
-            if row.get("element_id") == name and row.get("parameter", "").casefold() == "обозначение базы"
-            and row.get("nominal_or_limit") == name and (coordinate := num(row.get(f"{axis}_mm"))) is not None
+            rid
+            for rid, row in d.kit.requirements.items()
+            if row.get("element_id") == name
+            and row.get("parameter", "").casefold() == "обозначение базы"
+            and row.get("nominal_or_limit") == name
+            and (coordinate := num(row.get(f"{axis}_mm"))) is not None
             and near(coordinate, 0)
         ]
         index = AXES.index(axis)
-        if datum.get(name) != f"{axis}=0" or len(required) != 1 or not any(
-            face.kind == "plane" and face.axis == index and near(face.bounds.lower[index], 0)
-            for _, face in views.faces
+        if (
+            datum.get(name) != f"{axis}=0"
+            or len(required) != 1
+            or not any(
+                face.kind == "plane" and face.axis == index and near(face.bounds.lower[index], 0)
+                for _, face in views.faces
+            )
         ):
             raise SketchUnavailable(f"База {name} по оси {axis.upper()} не подтверждена A02 и STEP.")
         bases[name] = required[0]
@@ -199,10 +227,14 @@ def dimension(d: DocInput, rid: str, role: str, actual: float | None = None) -> 
             raise SketchUnavailable(f"В строке {rid} не подтверждён предельный размер.")
         value = "≤ " + decimal_text(Decimal(row["nominal_or_limit"]))
     else:
-        if (row["unit"] != "mm" or expected.lower is None or expected.upper is None
-                or expected.lower > expected.upper or actual is None
-                or not (expected.lower - GEOMETRY_TOLERANCE_MM <= actual
-                        <= expected.upper + GEOMETRY_TOLERANCE_MM)):
+        if (
+            row["unit"] != "mm"
+            or expected.lower is None
+            or expected.upper is None
+            or expected.lower > expected.upper
+            or actual is None
+            or not (expected.lower - GEOMETRY_TOLERANCE_MM <= actual <= expected.upper + GEOMETRY_TOLERANCE_MM)
+        ):
             raise SketchUnavailable(f"Размер STEP и пределы A02 расходятся либо отсутствуют в {rid}.")
         value = deviation_text(row)
     label = LABELS[role]
@@ -212,7 +244,11 @@ def dimension(d: DocInput, rid: str, role: str, actual: float | None = None) -> 
 
 
 def dimensions_for(
-    d: DocInput, feature: Feature, link: GeometryLink, op: RouteOperation, card: OpCard,
+    d: DocInput,
+    feature: Feature,
+    link: GeometryLink,
+    op: RouteOperation,
+    card: OpCard,
     geometry: FeatureViews,
 ) -> dict[str, Dimension]:
     """Берёт размеры только из связанных строк A02 и сверяет их с моделью STEP."""
@@ -260,9 +296,16 @@ def prepare(d: DocInput, op: RouteOperation, views: StepViews) -> Sketch:
 
     if op.op_code in SERVICES:
         return service_sketch(d, op, views)
-    if (card is None or card.op_code != op.op_code or card.machine != op.machine_id
-            or not card.machine or not card.setup_text
-            or not card.transitions or op.status != "planned" or card.status != "planned"):
+    if (
+        card is None
+        or card.op_code != op.op_code
+        or card.machine != op.machine_id
+        or not card.machine
+        or not card.setup_text
+        or not card.transitions
+        or op.status != "planned"
+        or card.status != "planned"
+    ):
         raise SketchUnavailable(f"Для операции {op.seq} не подтверждены переходы, станок или окончательный установ.")
     if op.op_code not in d.kit.operations or not any(t.fixture_ids for t in card.transitions):
         raise SketchUnavailable(f"Для операции {op.seq} не подтверждено приспособление.")

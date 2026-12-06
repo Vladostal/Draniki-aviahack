@@ -13,15 +13,25 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
+from cncplan.io.kit_loader import order_cells
+
+from .db import INPUT_FILES, snapshot, template_name
+
 FORMATS = ("md", "txt", "csv", "pdf", "json", "docx")
 FORMAT_TITLES = {
-    "md": "Markdown", "txt": "текст", "csv": "таблицы CSV", "pdf": "PDF", "json": "JSON", "docx": "Word (исходный)",
+    "md": "Markdown",
+    "txt": "текст",
+    "csv": "таблицы CSV",
+    "pdf": "PDF",
+    "json": "JSON",
+    "docx": "Word (исходный)",
 }
 ALL = "all"
 
@@ -32,15 +42,13 @@ class ExportError(ValueError):
 
 def file_url(run_dir: Path, path: Path) -> str:
     """Адрес файла прогона на сервере (/runs/<id>/out/…), имена с кириллицей — в %-кодировке."""
-    from urllib.parse import quote
-
     return "/runs/" + quote(run_dir.name) + "/" + quote(path.relative_to(run_dir).as_posix())
 
 
 def documents(run_dir: Path) -> list[Path]:
     """Документы Word, выпущенные A5 в out/ (их и переводим)."""
     out = run_dir / "out"
-    return sorted(path for path in out.glob("*.docx")) if out.is_dir() else []
+    return sorted(out.glob("*.docx")) if out.is_dir() else []
 
 
 def blocks(path: Path) -> list[tuple[str, object]]:
@@ -122,32 +130,45 @@ def to_pdf(title: str, content: list[tuple[str, object]], target: Path) -> None:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.platypus import LongTable, Paragraph as PdfParagraph, SimpleDocTemplate, Spacer, TableStyle
+    from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, TableStyle
+    from reportlab.platypus import Paragraph as PdfParagraph
 
     from cncplan.agents.a5_docs.sketch_pdf import register_fonts
 
     # Шрифт с кириллицей из комплекта A5 (Liberation Sans в репозитории): PDF одинаков на Mac, Windows и Linux
     register_fonts()
-    FONT = "KE-Regular"
-    body = ParagraphStyle("body", fontName=FONT, fontSize=9, leading=11.5)
+    body = ParagraphStyle("body", fontName="KE-Regular", fontSize=9, leading=11.5)
     head = ParagraphStyle("head", parent=body, fontSize=13, leading=16, spaceAfter=4)
     cell = ParagraphStyle("cell", parent=body, fontSize=7.5, leading=9.5)
     page = landscape(A4)
-    doc = SimpleDocTemplate(str(target), pagesize=page, leftMargin=12 * mm, rightMargin=12 * mm,
-                            topMargin=12 * mm, bottomMargin=12 * mm, title=title)
+    doc = SimpleDocTemplate(
+        str(target),
+        pagesize=page,
+        leftMargin=12 * mm,
+        rightMargin=12 * mm,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+        title=title,
+    )
     width = page[0] - 24 * mm
     story = []
     for kind, item in content:
         if kind == "table":
             columns = max(len(row) for row in item)
-            data = [[PdfParagraph(escape(text).replace("\n", "<br/>"), cell) for text in row + [""] * (columns - len(row))]
-                    for row in item]
+            data = [
+                [PdfParagraph(escape(text).replace("\n", "<br/>"), cell) for text in row + [""] * (columns - len(row))]
+                for row in item
+            ]
             table = LongTable(data, colWidths=[width / columns] * columns, repeatRows=1)
-            table.setStyle(TableStyle([
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eeeeee")),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]))
+            table.setStyle(
+                TableStyle(
+                    [
+                        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eeeeee")),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ]
+                )
+            )
             story += [table, Spacer(1, 6)]
         else:
             story.append(PdfParagraph(escape(str(item)), head if kind == "h" else body))
@@ -184,8 +205,6 @@ def template(run_dir: Path, code: str) -> Path:
 
     Имя — из таблицы formats базы помощника. Задание из Word переводится в CSV «Параметр,Значение».
     """
-    from .db import INPUT_FILES, snapshot, template_name
-
     if code not in INPUT_FILES or code == "step":
         raise ExportError(f"Шаблона «{code}» нет (есть: {', '.join(c for c in INPUT_FILES if c != 'step')})")
     source = snapshot(run_dir, code)
@@ -194,8 +213,6 @@ def template(run_dir: Path, code: str) -> Path:
     target = run_dir / "out" / "export" / "templates" / template_name(code, source)
     target.parent.mkdir(parents=True, exist_ok=True)
     if code == "order":
-        from cncplan.io.kit_loader import order_cells
-
         cells = list(order_cells(source).items())
         if not cells or cells[0][0].casefold() != "параметр":
             cells.insert(0, ("Параметр", "Значение"))

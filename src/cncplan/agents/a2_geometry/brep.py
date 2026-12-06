@@ -8,6 +8,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import pairwise
 from math import isclose, pi, prod, tan
 from pathlib import Path
 
@@ -61,23 +62,23 @@ class Bounds:
 
     def size(self) -> Point:
         """Размеры по осям X, Y, Z."""
-        x, y, z = (high - low for low, high in zip(self.lower, self.upper))
+        x, y, z = (high - low for low, high in zip(self.lower, self.upper, strict=True))
         return x, y, z
 
     def center(self) -> dict[str, float]:
         """Центр габарита по осям."""
-        return {axis: (lo + hi) / 2 for axis, lo, hi in zip(AXES, self.lower, self.upper)}
+        return {axis: (lo + hi) / 2 for axis, lo, hi in zip(AXES, self.lower, self.upper, strict=True)}
 
     def relative_to(self, origin: Point) -> "Bounds":
         """Переводит габарит в систему координат с началом в origin."""
-        x0, y0, z0 = (a - b for a, b in zip(self.lower, origin))
-        x1, y1, z1 = (a - b for a, b in zip(self.upper, origin))
+        x0, y0, z0 = (a - b for a, b in zip(self.lower, origin, strict=True))
+        x1, y1, z1 = (a - b for a, b in zip(self.upper, origin, strict=True))
         return Bounds((x0, y0, z0), (x1, y1, z1))
 
     def union(self, other: "Bounds") -> "Bounds":
         """Общий габарит двух параллелепипедов."""
-        x0, y0, z0 = (min(a, b) for a, b in zip(self.lower, other.lower))
-        x1, y1, z1 = (max(a, b) for a, b in zip(self.upper, other.upper))
+        x0, y0, z0 = (min(a, b) for a, b in zip(self.lower, other.lower, strict=True))
+        x1, y1, z1 = (max(a, b) for a, b in zip(self.upper, other.upper, strict=True))
         return Bounds((x0, y0, z0), (x1, y1, z1))
 
 
@@ -137,9 +138,7 @@ class Band:
 
     def volume(self) -> float:
         """Объём усечённого конуса (для цилиндра — объём цилиндра)."""
-        return pi * (self.high - self.low) / 3 * (
-            self.r_low**2 + self.r_low * self.r_high + self.r_high**2
-        )
+        return pi * (self.high - self.low) / 3 * (self.r_low**2 + self.r_low * self.r_high + self.r_high**2)
 
 
 def subshapes(shape: TopoDS_Shape, kind: TopAbs_ShapeEnum) -> Iterator[TopoDS_Shape]:
@@ -165,9 +164,7 @@ def read_solid(path: Path) -> tuple[TopoDS_Shape, list[str]]:
         reader = STEPControl_Reader()
         status = reader.ReadFile(str(path))
         if status != IFSelect_RetDone:
-            raise ValueError(
-                f"A2: не удалось прочитать STEP {path.name}: статус чтения {status.name}"
-            )
+            raise ValueError(f"A2: не удалось прочитать STEP {path.name}: статус чтения {status.name}")
         reader.SetSystemLengthUnit(1.0)
         if reader.TransferRoots() == 0:
             raise ValueError(f"A2: в {path.name} нет геометрии для импорта")
@@ -183,8 +180,7 @@ def read_solid(path: Path) -> tuple[TopoDS_Shape, list[str]]:
     solid = max(solids, key=volume)
     if len(solids) > 1:
         notes.append(
-            f"В {path.name} {len(solids)} твёрдых тела; разобрано самое большое по объёму, "
-            "остальные не учтены."
+            f"В {path.name} {len(solids)} твёрдых тела; разобрано самое большое по объёму, остальные не учтены."
         )
     if not BRepCheck_Analyzer(solid).IsValid():
         notes.append(f"Тело в {path.name} не прошло проверку BRepCheck; размеры могут быть неточны.")
@@ -194,11 +190,7 @@ def read_solid(path: Path) -> tuple[TopoDS_Shape, list[str]]:
 def principal_axis(direction: Point) -> int | None:
     """Номер оси X/Y/Z, вдоль которой направлен вектор, или None для наклонного."""
     return next(
-        (
-            i
-            for i in range(3)
-            if all(near(abs(value), float(j == i)) for j, value in enumerate(direction))
-        ),
+        (i for i in range(3) if all(near(abs(value), float(j == i)) for j, value in enumerate(direction))),
         None,
     )
 
@@ -209,9 +201,9 @@ def is_inward(face, surface: BRepAdaptor_Surface, axis_point: Point, axis: int) 
     v = (surface.FirstVParameter() + surface.LastVParameter()) / 2
     point, normal = gp_Pnt(), gp_Vec()
     BRepGProp_Face(face).Normal(u, v, point, normal)
-    radial = [value - base for value, base in zip(point.Coord(), axis_point)]
+    radial = [value - base for value, base in zip(point.Coord(), axis_point, strict=True)]
     radial[axis] = 0.0
-    return sum(r * n for r, n in zip(radial, normal.Coord())) < 0
+    return sum(r * n for r, n in zip(radial, normal.Coord(), strict=True)) < 0
 
 
 def surface_info(shape: TopoDS_Shape, origin: Point) -> Surface:
@@ -227,7 +219,7 @@ def surface_info(shape: TopoDS_Shape, origin: Point) -> Surface:
         cylinder = surface.Cylinder()
         axis = principal_axis(cylinder.Axis().Direction().Coord())
         location = cylinder.Location().Coord()
-        center = tuple(value - base for value, base in zip(location, origin))
+        center = tuple(value - base for value, base in zip(location, origin, strict=True))
         inward = axis is not None and is_inward(face, surface, location, axis)
         return Surface("cylinder", bounds, axis, center, cylinder.Radius(), inward=inward)
     if kind == GeomAbs_Cone:
@@ -235,7 +227,7 @@ def surface_info(shape: TopoDS_Shape, origin: Point) -> Surface:
         direction = cone.Axis().Direction().Coord()
         axis = principal_axis(direction)
         location = cone.Location().Coord()
-        center = tuple(value - base for value, base in zip(location, origin))
+        center = tuple(value - base for value, base in zip(location, origin, strict=True))
         if axis is None:
             return Surface("cone", bounds, None, center)
 
@@ -245,8 +237,12 @@ def surface_info(shape: TopoDS_Shape, origin: Point) -> Surface:
             return cone.RefRadius() + step * tan(cone.SemiAngle())
 
         return Surface(
-            "cone", bounds, axis, center,
-            radius_at(bounds.lower[axis]), radius_at(bounds.upper[axis]),
+            "cone",
+            bounds,
+            axis,
+            center,
+            radius_at(bounds.lower[axis]),
+            radius_at(bounds.upper[axis]),
         )
     return Surface("other", bounds, None)
 
@@ -273,12 +269,7 @@ def openings(surfaces: list[Surface], part_size: Point) -> tuple[str, ...]:
         sign + axis.upper()
         for i, axis in enumerate(AXES)
         for sign, coordinate in (("+", part_size[i]), ("-", 0.0))
-        if any(
-            face.kind == "plane"
-            and face.axis == i
-            and near(face.bounds.lower[i], coordinate)
-            for face in surfaces
-        )
+        if any(face.kind == "plane" and face.axis == i and near(face.bounds.lower[i], coordinate) for face in surfaces)
     )
 
 
@@ -316,29 +307,23 @@ def round_elements(
     letter = AXES[axis].upper()
     if not access or any(direction[-1] != letter for direction in access):
         return []
-    if any(
-        face.axis != axis or face.kind not in {"plane", "cylinder", "cone"} or face.inward
-        for face in surfaces
-    ):
+    if any(face.axis != axis or face.kind not in {"plane", "cylinder", "cone"} or face.inward for face in surfaces):
         return []
     across = [i for i in range(3) if i != axis]
     x, y = (rounds[0].center[i] for i in across)
-    if any(
-        not near(face.center[across[0]], x) or not near(face.center[across[1]], y)
-        for face in rounds
-    ):
+    if any(not near(face.center[across[0]], x) or not near(face.center[across[1]], y) for face in rounds):
         return []
 
     def place(along: float) -> dict[str, float]:
         """Точка на оси группы: координата along вдоль оси, остальные — центр."""
-        point = dict(zip((AXES[i] for i in across), (x, y)))
+        point = dict(zip((AXES[i] for i in across), (x, y), strict=True))
         point[AXES[axis]] = along
         return {name: point[name] for name in AXES}
 
     def box(radius: float, low: float, high: float) -> Bounds:
         """Габарит участка радиусом radius от low до high вдоль оси группы."""
         lower, upper = [0.0] * 3, [0.0] * 3
-        for i, center in zip(across, (x, y)):
+        for i, center in zip(across, (x, y), strict=True):
             lower[i], upper[i] = center - radius, center + radius
         lower[axis], upper[axis] = low, high
         return Bounds(tuple(lower), tuple(upper))
@@ -347,7 +332,7 @@ def round_elements(
     z0, z1 = bounds.lower[axis], bounds.upper[axis]
     if not near(bands[0].low, z0) or not near(bands[-1].high, z1):
         return []
-    if any(not near(below.high, above.low) for below, above in zip(bands, bands[1:])):
+    if any(not near(below.high, above.low) for below, above in pairwise(bands)):
         return []
     if not isclose(void_volume, sum(band.volume() for band in bands), rel_tol=1e-6):
         return []
@@ -413,9 +398,7 @@ def round_elements(
     return result
 
 
-def flat_element(
-    bounds: Bounds, surfaces: list[Surface], access: tuple[str, ...]
-) -> Element | None:
+def flat_element(bounds: Bounds, surfaces: list[Surface], access: tuple[str, ...]) -> Element | None:
     """Распознаёт полость с плоским дном и вертикальными стенками: карман, уступ, паз."""
     axial = tuple(direction for direction in access if direction.endswith("Z"))
     if len(axial) != 1:
@@ -431,10 +414,7 @@ def flat_element(
         ):
             return None
     floor = z0 if axial == ("+Z",) else z1
-    if not any(
-        face.kind == "plane" and face.axis == 2 and near(face.bounds.lower[2], floor)
-        for face in surfaces
-    ):
+    if not any(face.kind == "plane" and face.axis == 2 and near(face.bounds.lower[2], floor) for face in surfaces):
         return None
 
     x_size, y_size, depth = bounds.size()
@@ -449,11 +429,7 @@ def flat_element(
         return Element("pocket", dims, position, axial, bounds)
 
     # У продольного уступа сквозное открытие вдоль уступа и одна внутренняя стенка поперёк.
-    single_sides = [
-        side
-        for side in side_openings
-        if sum(s[1] == side[1] for s in side_openings) == 1
-    ]
+    single_sides = [side for side in side_openings if sum(s[1] == side[1] for s in side_openings) == 1]
     if not single_sides and len(side_openings) == 2:
         # Паз: открыт с двух противоположных торцов одной оси, стенки по другой оси.
         along = AXES.index(side_openings[0][1].lower())
@@ -466,9 +442,7 @@ def flat_element(
     side = single_sides[0]
     index = AXES.index(side[1].lower())
     dims["width"] = bounds.size()[index]
-    position[AXES[index]] = (bounds.lower if side.startswith("+") else bounds.upper)[
-        index
-    ]
+    position[AXES[index]] = (bounds.lower if side.startswith("+") else bounds.upper)[index]
     kind = "step" if axial == ("+Z",) else "bottom_step"
     return Element(kind, dims, position, axial, bounds)
 
@@ -487,8 +461,7 @@ def edge_chamfer(
     """Распознаёт фаску по ребру: треугольная призма из одной наклонной грани и граней габарита."""
     inclined = [face for face in surfaces if face.kind == "plane" and face.axis is None]
     if len(inclined) != 1 or any(
-        face.kind != "plane" or (face.axis is not None and not on_bounds(face, bounds))
-        for face in surfaces
+        face.kind != "plane" or (face.axis is not None and not on_bounds(face, bounds)) for face in surfaces
     ):
         return None
     normal = inclined[0].normal
@@ -504,9 +477,7 @@ def edge_chamfer(
     return Element("chamfer", dims, bounds.center(), access, bounds)
 
 
-def boss_elements(
-    bounds: Bounds, surfaces: list[Surface], access: tuple[str, ...]
-) -> list[Element]:
+def boss_elements(bounds: Bounds, surfaces: list[Surface], access: tuple[str, ...]) -> list[Element]:
     """Распознаёт выступы над основной плоскостью: полость открыта со всех четырёх боков."""
     axial = tuple(direction for direction in access if direction.endswith("Z"))
     if not set(SIDES) <= set(access) or len(axial) != 1:
@@ -555,11 +526,9 @@ def boss_elements(
     return result
 
 
-def unknown_element(
-    bounds: Bounds, surfaces: list[Surface], access: tuple[str, ...]
-) -> Element:
+def unknown_element(bounds: Bounds, surfaces: list[Surface], access: tuple[str, ...]) -> Element:
     """Нераспознанная полость: габарит, центр, доступ и состав граней — для вопроса технологу."""
-    dims = dict(zip(("width_x", "length_y", "depth"), bounds.size()))
+    dims = dict(zip(("width_x", "length_y", "depth"), bounds.size(), strict=True))
     return Element("unknown", dims, bounds.center(), access, bounds, describe_faces(surfaces))
 
 
@@ -609,8 +578,7 @@ def covers_xy(outer: Bounds, inner: Bounds, axis: int = 2) -> bool:
     вверх через карман, но карман не становится открытым вниз через это отверстие.
     """
     return all(
-        outer.lower[i] - SPLIT_MARGIN_MM <= inner.lower[i]
-        and inner.upper[i] <= outer.upper[i] + SPLIT_MARGIN_MM
+        outer.lower[i] - SPLIT_MARGIN_MM <= inner.lower[i] and inner.upper[i] <= outer.upper[i] + SPLIT_MARGIN_MM
         for i in range(3)
         if i != axis
     )
@@ -619,9 +587,7 @@ def covers_xy(outer: Bounds, inner: Bounds, axis: int = 2) -> bool:
 Hint = tuple[str, float]
 
 
-def with_hints(
-    access: tuple[str, ...], bounds: Bounds, hints: frozenset[Hint]
-) -> tuple[str, ...]:
+def with_hints(access: tuple[str, ...], bounds: Bounds, hints: frozenset[Hint]) -> tuple[str, ...]:
     """Добавляет к доступу направления, открытые через разрез в соседнюю открытую часть.
 
     Подсказка (направление, уровень) действует, если грань части с этой стороны лежит на уровне разреза.
@@ -631,9 +597,7 @@ def with_hints(
         i = AXES.index(direction[1].lower())
         if near((bounds.upper if direction[0] == "+" else bounds.lower)[i], level):
             extra.add(direction)
-    return access + tuple(
-        direction for direction in ("+Z", "-Z", *SIDES) if direction in extra - set(access)
-    )
+    return access + tuple(direction for direction in ("+Z", "-Z", *SIDES) if direction in extra - set(access))
 
 
 def classify(
@@ -701,17 +665,9 @@ def piece_hints(
         for _, other, other_access in info:
             if not covers_xy(other, bounds, axis):
                 continue
-            if (
-                near(bounds.upper[axis], level)
-                and near(other.lower[axis], level)
-                and f"+{letter}" in other_access
-            ):
+            if near(bounds.upper[axis], level) and near(other.lower[axis], level) and f"+{letter}" in other_access:
                 extra.add((f"+{letter}", level))
-            if (
-                near(bounds.lower[axis], level)
-                and near(other.upper[axis], level)
-                and f"-{letter}" in other_access
-            ):
+            if near(bounds.lower[axis], level) and near(other.upper[axis], level) and f"-{letter}" in other_access:
                 extra.add((f"-{letter}", level))
         result.append((piece, frozenset(extra)))
     return result
@@ -780,17 +736,12 @@ def extract_geometry(path: Path) -> StepGeometry:
     box = BRepPrimAPI_MakeBox(gp_Pnt(*part.lower), gp_Pnt(*part.upper)).Shape()
     cut = BRepAlgoAPI_Cut(box, shape)
     if not cut.IsDone():
-        raise ValueError(
-            f"A2: не удалось выделить полости STEP {path.name}: булева операция OCC не выполнена"
-        )
+        raise ValueError(f"A2: не удалось выделить полости STEP {path.name}: булева операция OCC не выполнена")
 
     voids = list(subshapes(cut.Shape(), TopAbs_SOLID))
-    if not isclose(
-        part_volume + sum(volume(void) for void in voids), prod(part.size()), rel_tol=1e-6
-    ):
+    if not isclose(part_volume + sum(volume(void) for void in voids), prod(part.size()), rel_tol=1e-6):
         notes.append(
-            f"Объёмы детали и полостей в {path.name} не сходятся с габаритом; "
-            "часть элементов может быть пропущена."
+            f"Объёмы детали и полостей в {path.name} не сходятся с габаритом; часть элементов может быть пропущена."
         )
     elements = []
     for void in voids:
@@ -801,7 +752,5 @@ def extract_geometry(path: Path) -> StepGeometry:
             bounds = Bounds.of(void).relative_to(part.lower)
             elements.append(unknown_element(bounds, [], ()))
             notes.append(f"Полость {bounds.center()} не разобрана из-за ошибки OCC: {error}")
-    elements.sort(
-        key=lambda element: (element.kind, element.bounds.lower, element.bounds.upper)
-    )
+    elements.sort(key=lambda element: (element.kind, element.bounds.lower, element.bounds.upper))
     return StepGeometry(part, part_volume, elements, notes)

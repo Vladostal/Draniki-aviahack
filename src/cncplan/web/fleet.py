@@ -19,11 +19,13 @@ import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
 from cncplan.io.kit_loader import load_kit, read_table
+from cncplan.orchestrator.runner import code_hash
 
 from .jobs import Job, JobConflict, JobManager
 from .summary import read_json, run_dirs
@@ -41,8 +43,6 @@ def latest_base(runs_root: Path, kit_path: Path) -> Path | None:
     Прогон прежней версии не подходит: пересчёт без станка идёт новым кодом, и сравнение смешало бы
     отказ станка с правками программы. Тогда базовый прогон считается заново.
     """
-    from cncplan.orchestrator.runner import code_hash
-
     target = kit_path.resolve()
     current = code_hash()
     for run_dir in run_dirs(runs_root):
@@ -104,11 +104,16 @@ def verdict(machine: str, base: Path, after: Path) -> dict:
         for op in ops
         if op["key"] in before and before[op["key"]].get("machine_id") == machine and op.get("status") != "blocked"
     ]
-    if blocked or (readiness == "blocked" and base_readiness != "blocked") or manifest.get("status") in {"failed", "invalid"}:
+    if (
+        blocked
+        or (readiness == "blocked" and base_readiness != "blocked")
+        or manifest.get("status") in {"failed", "invalid"}
+    ):
         kind = "threat"
         reason = (
             "Без станка не выполнить: " + "; ".join(label(op) for op in blocked)
-            if blocked else "Техпроцесс не выпускается: готовность blocked"
+            if blocked
+            else "Техпроцесс не выпускается: готовность blocked"
         )
     elif used:
         kind = "moved"
@@ -118,19 +123,27 @@ def verdict(machine: str, base: Path, after: Path) -> dict:
         kind = "unaffected"
         reason = "Маршрут не использовал станок"
     if blocked_before:
-        earlier = [f"{label(before[key])} ({before[key].get('reason_code') or 'причина в вопросах'})" for key in sorted(blocked_before)]
+        earlier = [
+            f"{label(before[key])} ({before[key].get('reason_code') or 'причина в вопросах'})"
+            for key in sorted(blocked_before)
+        ]
         reason += "; ещё до отказа заблокированы: " + "; ".join(earlier)
     return {
-        "verdict": kind, "reason": reason, "used_ops": [label(op) for op in used], "moved": moved,
+        "verdict": kind,
+        "reason": reason,
+        "used_ops": [label(op) for op in used],
+        "moved": moved,
         "blocked": [{"op": label(op), "why": op.get("reason_code") or ""} for op in blocked],
-        "readiness": readiness, "minutes_before": planned_minutes(base), "minutes_after": planned_minutes(after),
+        "readiness": readiness,
+        "minutes_before": planned_minutes(base),
+        "minutes_after": planned_minutes(after),
     }
 
 
 class FleetManager:
     """Запускает массовый пересчёт в фоне и хранит его состояние в runs/fleet."""
 
-    def __init__(self, jobs: JobManager, runs_root: Path, kits) -> None:
+    def __init__(self, jobs: JobManager, runs_root: Path, kits: Callable[[], list[dict]]) -> None:
         """kits — функция без аргументов, возвращающая список комплектов как GET /api/kits."""
         self.jobs = jobs
         self.runs_root = runs_root
@@ -177,12 +190,23 @@ class FleetManager:
                 raise JobConflict("Массовый пересчёт уже идёт; дождитесь его завершения")
             kits = self.kits()
             state = {
-                "id": uuid4().hex[:12], "machine": machine, "state": "running",
-                "started": datetime.now().astimezone().isoformat(timespec="seconds"), "finished": None,
+                "id": uuid4().hex[:12],
+                "machine": machine,
+                "state": "running",
+                "started": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "finished": None,
                 "items": [
-                    {"kit": kit["id"], "label": kit.get("label") or kit["id"], "part": kit.get("part"),
-                     "path": kit["path"], "state": "queued", "verdict": None, "reason": "",
-                     "base": None, "run": None}
+                    {
+                        "kit": kit["id"],
+                        "label": kit.get("label") or kit["id"],
+                        "part": kit.get("part"),
+                        "path": kit["path"],
+                        "state": "queued",
+                        "verdict": None,
+                        "reason": "",
+                        "base": None,
+                        "run": None,
+                    }
                     for kit in kits
                 ],
             }

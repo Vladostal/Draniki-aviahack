@@ -3,10 +3,11 @@
 Все входные данные берутся только из комплекта ctx.kit: A08, A09, новые показания (telemetry),
 список станков из A05_01 и момент прогноза из Задания (ctx.as_of). LLM здесь не вызывается.
 """
+
 from __future__ import annotations
 
 from csv import Error as CSVError
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -46,7 +47,7 @@ def unavailable_forecast(kit: Kit, as_of: datetime | str, reason: str) -> Envelo
     """Возвращает подтверждённые отказы и неизвестные риски без обучения модели."""
     at = parse_ts(as_of)
     moment = fmt_ts(at)
-    calc = datetime.now(timezone.utc)
+    calc = datetime.now(UTC)
     machines = forecast_machines(kit)
     events, latest, input_errors, origins = [], {}, {}, set()
     for key in FORECAST_INPUTS:
@@ -70,12 +71,16 @@ def unavailable_forecast(kit: Kit, as_of: datetime | str, reason: str) -> Envelo
             input_errors[key] = str(error)
 
     forecasts = []
-    questions = [Question(
-        qid="A6-MODEL-UNAVAILABLE", origin_agent="A6", severity="warn",
-        text=f"Прогноз риска на {moment} недоступен: {reason}.",
-        what_to_clarify="Проверить входы A08/A09 и возможность расчёта прогноза.",
-        default_assumed="A3 учитывает подтверждённые отказы, риск остальных станков считается неизвестным.",
-    )]
+    questions = [
+        Question(
+            qid="A6-MODEL-UNAVAILABLE",
+            origin_agent="A6",
+            severity="warn",
+            text=f"Прогноз риска на {moment} недоступен: {reason}.",
+            what_to_clarify="Проверить входы A08/A09 и возможность расчёта прогноза.",
+            default_assumed="A3 учитывает подтверждённые отказы, риск остальных станков считается неизвестным.",
+        )
+    ]
     for machine in machines:
         event_id = active_failure_id(events, machine, at)
         row = latest.get(machine, (None, None))[1]
@@ -85,15 +90,25 @@ def unavailable_forecast(kit: Kit, as_of: datetime | str, reason: str) -> Envelo
             questions.append(question)
         else:
             forecast = MachineForecast(
-                machine_id=machine, as_of=moment, calc_time=calc, horizon_end=fmt_ts(at + HORIZON_H * HOUR),
-                status="insufficient_data", level="unknown", data_flags=["forecast_unavailable"],
+                machine_id=machine,
+                as_of=moment,
+                calc_time=calc,
+                horizon_end=fmt_ts(at + HORIZON_H * HOUR),
+                status="insufficient_data",
+                level="unknown",
+                data_flags=["forecast_unavailable"],
                 question=f"{machine}: риск на 24 ч не рассчитан. {reason}.",
             )
         forecasts.append(forecast)
     inputs = {field: kit.files[key].sha256 for key, field in FORECAST_INPUTS.items() if key in kit.files}
     report = ForecastReport(
-        agent="A6", as_of=moment, data_type="|".join(sorted(origins)) or None, forecasts=forecasts, questions=questions,
-        metrics={"not_validated": reason}, inputs={"machines": machines, **inputs},
+        agent="A6",
+        as_of=moment,
+        data_type="|".join(sorted(origins)) or None,
+        forecasts=forecasts,
+        questions=questions,
+        metrics={"not_validated": reason},
+        inputs={"machines": machines, **inputs},
         data_quality={"forecast_unavailable": reason, "input_errors": input_errors},
     )
     return envelope(report, [kit.files[key].model_copy() for key in FORECAST_INPUTS if key in kit.files])
@@ -105,14 +120,19 @@ def forecast_kit(kit: Kit, as_of: datetime | str) -> Envelope[ForecastReport]:
         return unavailable_forecast(kit, as_of, f"в комплекте нет {', '.join(missing)}")
     from .pipeline import run_a6
 
-    rep = run_a6(kit.path("A08"), kit.path("A09"), as_of, forecast_machines(kit),
-                 new_readings=kit.path("telemetry") if "telemetry" in kit.files else None,
-                 calc_time=datetime.now(timezone.utc))
+    rep = run_a6(
+        kit.path("A08"),
+        kit.path("A09"),
+        as_of,
+        forecast_machines(kit),
+        new_readings=kit.path("telemetry") if "telemetry" in kit.files else None,
+        calc_time=datetime.now(UTC),
+    )
     keys = ["A08", "A09"] + (["telemetry"] if "telemetry" in kit.files else [])
     return envelope(rep, [kit.files[key].model_copy() for key in keys])
 
 
-def run(ctx: "RunContext") -> Envelope[ForecastReport]:
+def run(ctx: RunContext) -> Envelope[ForecastReport]:
     """Входная точка A6: прогноз на ctx.as_of; отчёт по метрикам и строки A07_02 — в run_dir/a6."""
     env = forecast_kit(ctx.kit, ctx.as_of)
     write_outputs(env, ctx.run_dir / "a6")

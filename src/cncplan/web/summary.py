@@ -6,8 +6,9 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from cncplan.io.change_applier import AppliedChange, describe
 from cncplan.io.kit_loader import COMMON_DIRECTORY, participant_path, read_table
@@ -28,7 +29,7 @@ RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 KITS_SUBDIR = Path("data") / "03_Новые_детали_и_чертежи"
 
 
-def read_json(path: Path, default=None):
+def read_json(path: Path, default: Any = None) -> Any:
     """JSON-файл или default, если файла нет или он недописан."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -91,7 +92,7 @@ def run_created(run_id: str, events: list[dict]) -> str | None:
     """Момент создания прогона: из имени папки (UTC), иначе по первому событию."""
     found = RUN_STAMP.match(run_id)
     if found:
-        stamp = datetime.strptime(found[1], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+        stamp = datetime.strptime(found[1], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
         return stamp.isoformat()
     return events[0].get("ts") if events else None
 
@@ -128,9 +129,13 @@ def run_dirs(runs_root: Path) -> list[Path]:
     if not runs_root.is_dir():
         return []
     return sorted(
-        (path for path in runs_root.iterdir()
-         if path.is_dir() and RUN_ID.match(path.name) and (path / "manifest.json").is_file()),
-        key=lambda path: path.name, reverse=True,
+        (
+            path
+            for path in runs_root.iterdir()
+            if path.is_dir() and RUN_ID.match(path.name) and (path / "manifest.json").is_file()
+        ),
+        key=lambda path: path.name,
+        reverse=True,
     )
 
 
@@ -140,12 +145,18 @@ def list_runs(runs_root: Path) -> list[dict]:
     for run_dir in run_dirs(runs_root):
         manifest = read_json(run_dir / "manifest.json", {}) or {}
         events = read_events(run_dir)
-        result.append({
-            "id": run_dir.name, "created": run_created(run_dir.name, events),
-            "part": run_part(run_dir, manifest), "status": manifest.get("status"),
-            "base": base_id(manifest), "changes": change_texts(manifest),
-            "duration_s": run_duration(events), "kit": manifest.get("kit"),
-        })
+        result.append(
+            {
+                "id": run_dir.name,
+                "created": run_created(run_dir.name, events),
+                "part": run_part(run_dir, manifest),
+                "status": manifest.get("status"),
+                "base": base_id(manifest),
+                "changes": change_texts(manifest),
+                "duration_s": run_duration(events),
+                "kit": manifest.get("kit"),
+            }
+        )
     return result
 
 
@@ -161,16 +172,25 @@ def agents_timeline(manifest: dict, events: list[dict]) -> list[dict]:
         own = [event for event in events if event.get("agent") == agent]
         started = next((event.get("ts") for event in own if event.get("kind") == "started"), None)
         finished = next(
-            (event.get("ts") for event in reversed(own) if event.get("kind") in FINISH_KINDS), None,
+            (event.get("ts") for event in reversed(own) if event.get("kind") in FINISH_KINDS),
+            None,
         )
         result = next(
-            (event for event in reversed(own) if event.get("kind") in RESULT_KINDS and event.get("file")), {},
+            (event for event in reversed(own) if event.get("kind") in RESULT_KINDS and event.get("file")),
+            {},
         )
-        timeline.append({
-            "agent": agent, "mode": modes.get(agent), "started": started, "finished": finished,
-            "seconds": seconds_between(started, finished, 3), "summary": result.get("summary"),
-            "questions": result.get("questions", 0), "file": result.get("file"),
-        })
+        timeline.append(
+            {
+                "agent": agent,
+                "mode": modes.get(agent),
+                "started": started,
+                "finished": finished,
+                "seconds": seconds_between(started, finished, 3),
+                "summary": result.get("summary"),
+                "questions": result.get("questions", 0),
+                "file": result.get("file"),
+            }
+        )
     return timeline
 
 
@@ -180,32 +200,47 @@ def route_summary(route: dict | None) -> dict | None:
         return None
     ops = []
     for op in route.get("ops") or []:
-        ops.append({
-            "seq": op.get("seq"), "op_code": op.get("op_code"), "name": op.get("name"),
-            "machine_id": op.get("machine_id"), "status": op.get("status"), "t_batch": op.get("t_batch"),
-            "risk_effect": (op.get("decision") or {}).get("risk_effect"), "reason_code": op.get("reason_code"),
-            "candidates": [
-                {key: candidate.get(key) for key in ("machine", "verdict", "reason_code", "risk", "level", "detail")}
-                for candidate in op.get("candidates") or []
-            ],
-        })
+        ops.append(
+            {
+                "seq": op.get("seq"),
+                "op_code": op.get("op_code"),
+                "name": op.get("name"),
+                "machine_id": op.get("machine_id"),
+                "status": op.get("status"),
+                "t_batch": op.get("t_batch"),
+                "risk_effect": (op.get("decision") or {}).get("risk_effect"),
+                "reason_code": op.get("reason_code"),
+                "candidates": [
+                    {
+                        key: candidate.get(key)
+                        for key in ("machine", "verdict", "reason_code", "risk", "level", "detail")
+                    }
+                    for candidate in op.get("candidates") or []
+                ],
+            }
+        )
     return {
-        "batch_size": route.get("batch_size"), "total_planned_minutes": route.get("total_planned_minutes"),
+        "batch_size": route.get("batch_size"),
+        "total_planned_minutes": route.get("total_planned_minutes"),
         "ops": ops,
     }
 
 
 def forecast_summary(forecast: dict | None) -> dict | None:
-    """Прогноз отказов M01–M03 и метрики модели A6."""
+    """Прогноз отказов по станкам и метрики модели A6."""
     if forecast is None:
         return None
     metrics = forecast.get("metrics") or {}
     return {
-        "data_type": forecast.get("data_type"), "as_of": forecast.get("as_of"),
+        "data_type": forecast.get("data_type"),
+        "as_of": forecast.get("as_of"),
         "machines": [
             {
-                "machine_id": item.get("machine_id"), "risk": item.get("risk"), "level": item.get("level"),
-                "status": item.get("status"), "in_failure_at_as_of": bool(item.get("in_failure_at_as_of")),
+                "machine_id": item.get("machine_id"),
+                "risk": item.get("risk"),
+                "level": item.get("level"),
+                "status": item.get("status"),
+                "in_failure_at_as_of": bool(item.get("in_failure_at_as_of")),
                 "horizon_end": item.get("horizon_end"),
                 "top_factors": [
                     {key: factor.get(key) for key in ("feature", "label_ru", "value", "contribution")}
@@ -246,19 +281,29 @@ def docs_summary(run_dir: Path) -> list[dict]:
     else:
         # A5 не завершился: показываем то, что уже лежит в out/.
         out = run_dir / "out"
-        files = [
-            {"kind": path.suffix.lstrip(".").upper(), "path": f"out/{path.name}", "card_id": None}
-            for path in sorted(out.iterdir()) if path.is_file()
-        ] if out.is_dir() else []
+        files = (
+            [
+                {"kind": path.suffix.lstrip(".").upper(), "path": f"out/{path.name}", "card_id": None}
+                for path in sorted(out.iterdir())
+                if path.is_file()
+            ]
+            if out.is_dir()
+            else []
+        )
     html = [item for item in files if item["path"].endswith(".html")]
     rest = [item for item in files if not item["path"].endswith(".html")]
     result = []
     for index, item in enumerate(html + rest):
         name = Path(item["path"]).name
         kind = "HTML" if index < len(html) else item["kind"]
-        result.append({
-            "kind": kind, "name": name, "card_id": item["card_id"], "url": doc_url(run_dir.name, item["path"]),
-        })
+        result.append(
+            {
+                "kind": kind,
+                "name": name,
+                "card_id": item["card_id"],
+                "url": doc_url(run_dir.name, item["path"]),
+            }
+        )
     return result
 
 
@@ -282,10 +327,13 @@ def machines_summary(run_dir: Path, manifest: dict) -> list[dict]:
         return []
     return [
         {
-            "id": row.get("machine_id"), "model": row.get("model"), "equipment_type": row.get("equipment_type"),
+            "id": row.get("machine_id"),
+            "model": row.get("model"),
+            "equipment_type": row.get("equipment_type"),
             "available": (row.get("available") or "").strip().casefold() == "yes",
         }
-        for row in rows if row.get("machine_id")
+        for row in rows
+        if row.get("machine_id")
     ]
 
 
@@ -296,19 +344,28 @@ def run_summary(run_dir: Path) -> dict:
     invariants = read_json(run_dir / "invariants.json", []) or []
     diff = read_json(run_dir / "diff.json")
     return {
-        "id": run_dir.name, "part": run_part(run_dir, manifest), "kit": manifest.get("kit"),
-        "as_of": manifest.get("as_of"), "status": manifest.get("status"), "base": base_id(manifest),
-        "changes": change_texts(manifest), "llm": (manifest.get("llm") or {}).get("provider"),
-        "duration_s": run_duration(events), "agents": agents_timeline(manifest, events),
+        "id": run_dir.name,
+        "part": run_part(run_dir, manifest),
+        "kit": manifest.get("kit"),
+        "as_of": manifest.get("as_of"),
+        "status": manifest.get("status"),
+        "base": base_id(manifest),
+        "changes": change_texts(manifest),
+        "llm": (manifest.get("llm") or {}).get("provider"),
+        "duration_s": run_duration(events),
+        "agents": agents_timeline(manifest, events),
         "route": route_summary(payload(run_dir, "03_route.json")),
         "forecast": forecast_summary(payload(run_dir, "06_forecast.json")),
         "invariants": [
             {"check_id": item.get("check_id"), "ok": item.get("ok"), "details": item.get("details") or []}
-            for item in invariants if isinstance(item, dict)
+            for item in invariants
+            if isinstance(item, dict)
         ],
-        "questions": questions_summary(run_dir), "docs": docs_summary(run_dir),
+        "questions": questions_summary(run_dir),
+        "docs": docs_summary(run_dir),
         "machines": machines_summary(run_dir, manifest),
-        "diff": diff if isinstance(diff, dict) else None, "events": events,
+        "diff": diff if isinstance(diff, dict) else None,
+        "events": events,
     }
 
 
@@ -324,9 +381,15 @@ def list_kits(data_dir: Path) -> list[dict]:
             resolved = participant_path(folder)
         except ValueError:
             continue
-        steps = sorted(path for path in resolved.iterdir() if path.is_file() and path.suffix.lower() in {".step", ".stp"})
-        kits.append({
-            "id": folder.name, "label": folder.name, "path": str(resolved),
-            "part": steps[0].stem if steps else None,
-        })
+        steps = sorted(
+            path for path in resolved.iterdir() if path.is_file() and path.suffix.lower() in {".step", ".stp"}
+        )
+        kits.append(
+            {
+                "id": folder.name,
+                "label": folder.name,
+                "path": str(resolved),
+                "part": steps[0].stem if steps else None,
+            }
+        )
     return kits

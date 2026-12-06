@@ -1,7 +1,7 @@
 // Навигатор: одно дерево на всё окно — деталь (базы, элементы STEP), техпроцесс (операции → переходы),
 // станки и документы. Щелчок выбирает объект: его показывают «Свойства», связанное подсвечивается в таблицах и на модели.
 // Переходы есть только здесь (отдельной таблицы переходов нет): инструмент, режим и источники чисел перехода — в «Свойствах».
-// Операция раскрывается сама, когда выбрана она или её переход (выбор мог прийти из таблицы, сценария или с 3D).
+// Операция раскрывается сама, когда выбрана она или её переход (выбор мог прийти из таблицы, поиска по коду или с 3D).
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { dimsText, kindRu } from '../eng';
@@ -11,6 +11,7 @@ import { sameSel, type Sel } from '../selection';
 import { useWorkspace } from './ctx';
 import { useReveal, vars } from './kit';
 
+/** Строка дерева навигатора: уровень, объект выбора, подписи и состояние. */
 interface RowProps {
   level: number;
   to: Sel | null;
@@ -30,6 +31,7 @@ interface RowProps {
   onPick?: () => void;
 }
 
+/** Дерево навигатора: деталь, техпроцесс, станки и документы открытого прогона. */
 export function Navigator() {
   const { run, eng, sel, focus, select, openView } = useWorkspace();
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(['part', 'features', 'process', 'machines']));

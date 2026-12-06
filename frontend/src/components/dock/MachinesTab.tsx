@@ -10,12 +10,13 @@ import { Level, Mark, PartSwitch, rowState, usePart, useReveal, vars } from '../
 import { useEffect } from 'react';
 import { FleetPanel } from './FleetPanel';
 
+/** Вкладка «Станки»: паспорта, матрица выполнимости и раздел «Отказ станка». */
 export function MachinesTab({ api, onOpenRun, onFleetProgress }: {
   api?: Api; onOpenRun?: (id: string) => void; onFleetProgress?: () => void;
 }) {
   const { run, eng, sel, focus, select } = useWorkspace();
   const ref = useReveal<HTMLDivElement>(JSON.stringify(sel));
-  // На экране один раздел; выбор ячейки выполнимости (из сценария, из «Свойств») открывает матрицу, выбор станка — паспорта
+  // На экране один раздел; выбор ячейки выполнимости (например, из «Свойств» операции) открывает матрицу, выбор станка — паспорта
   const [part, setPartId] = usePart<'equip' | 'matrix' | 'fleet'>('machines', 'equip');
   useEffect(() => {
     if (sel.t === 'feas') setPartId('matrix');

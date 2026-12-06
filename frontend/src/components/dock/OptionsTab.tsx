@@ -17,7 +17,7 @@ import type {
 import { Mark, PartSwitch, usePart } from '../kit';
 
 /** Как часто спрашивать сервер о ходе разбора, мс. */
-export const ANALYSIS_POLL_MS = 1000;
+const ANALYSIS_POLL_MS = 1000;
 
 /** Изменения предложения в теле POST /api/rerun; null — так не передать (добавление строки, пробел в значении). */
 export function toRerun(option: UnblockOption): RerunRequest | null {
@@ -84,10 +84,12 @@ function useAnalysis<T extends UnblockResult | AlternativesResult>(api: Api, run
 
 const minutes = (value: number | null | undefined) => (value == null ? DASH : num(value, 1));
 
+/** Строка «идёт разбор». */
 function Working({ text }: { text: string }) {
   return <p className="empty" data-testid="analysis-running"><i className="spin" /> {text}</p>;
 }
 
+/** Раздел «Как снять блокировку». */
 function Unblock({ api, run, busy, onRerun }: { api: Api; run: RunSummary; busy: boolean; onRerun: (body: RerunRequest) => void }) {
   const blocked = run.route?.ops.filter((o) => o.status === 'blocked') ?? [];
   const { state, error, start } = useAnalysis<UnblockResult>(api, run.id, 'unblock', blocked.length > 0);
@@ -161,6 +163,7 @@ function Unblock({ api, run, busy, onRerun }: { api: Api; run: RunSummary; busy:
   );
 }
 
+/** Раздел «Другие маршруты». */
 function Variants({ api, run, enabled }: { api: Api; run: RunSummary; enabled: boolean }) {
   const { state, error, start } = useAnalysis<AlternativesResult>(api, run.id, 'alternatives', enabled);
   const result = state?.state === 'done' ? state.result : undefined;
@@ -214,6 +217,7 @@ function Variants({ api, run, enabled }: { api: Api; run: RunSummary; enabled: b
   );
 }
 
+/** Вкладка «Варианты»: как снять блокировку и другие выполнимые маршруты. */
 export function OptionsTab({ api, run, busy, onRerun }: { api: Api; run: RunSummary; busy: boolean; onRerun: (body: RerunRequest) => void }) {
   const blocked = run.route?.ops.filter((o) => o.status === 'blocked').length ?? 0;
   const [part, setPart] = usePart<'unblock' | 'variants'>('options', blocked ? 'unblock' : 'variants');

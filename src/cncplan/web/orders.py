@@ -32,11 +32,11 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from .jobs import JobConflict, JobManager
-from cncplan.io.import_profile import ProfileError, is_profile
+from cncplan.io.import_profile import Profile, ProfileError, is_profile
 from cncplan.io.import_profile import apply as apply_profile
 from cncplan.io.import_profile import parse as parse_profile
 
+from .jobs import JobConflict, JobManager
 from .uploads import SAFE, SHOP_CODES, TITLES, UploadError, classify, recognized, save_kit
 
 # Пределы архива: тело запроса, число файлов внутри, размер после распаковки, число деталей.
@@ -54,8 +54,7 @@ ORDERS_SUBDIR = ".orders"
 # Папка общих справочников цеха среди сохранённых файлов неполных деталей заказа.
 SHOP_DIR = "_shop"
 ORDER_ID = re.compile(r"^[0-9a-f]{12}$")
-# Детали, которые очередь ещё должна посчитать, и детали, которые можно поставить в очередь заново.
-WAITING = frozenset({"checking", "queued", "running"})
+# Детали, которые можно поставить в очередь заново.
 RESUMABLE = frozenset({"stopped", "failed"})
 
 
@@ -132,7 +131,9 @@ def split_archive(data: bytes) -> tuple[list[PartFiles], list[tuple[str, bytes]]
         entries.append((name, path, archive.read(info)))
     # Профиль импорта — один на заказ: по нему узнаются заводские таблицы всех деталей. Сам профиль идёт
     # в общие файлы заказа, и каждая деталь собирается с ним (журнал замен — в её комплекте)
-    profiles = [(name, content) for name, path, content in entries if path.suffix.lower() == ".csv" and is_profile(content)]
+    profiles = [
+        (name, content) for name, path, content in entries if path.suffix.lower() == ".csv" and is_profile(content)
+    ]
     if len(profiles) > 1:
         raise OrderError(f"В архиве два профиля импорта: {profiles[0][0]} и {profiles[1][0]}. Профиль — один на заказ")
     profile = None
@@ -161,7 +162,8 @@ def split_archive(data: bytes) -> tuple[list[PartFiles], list[tuple[str, bytes]]
         if kind in SHOP_CODES:
             if kind in shop:
                 raise OrderError(
-                    f"В архиве два справочника «{TITLES[kind]}»: {shop[kind][0]} и {name}. Справочники цеха — одни на весь заказ"
+                    f"В архиве два справочника «{TITLES[kind]}»: {shop[kind][0]} и {name}. "
+                    "Справочники цеха — одни на весь заказ"
                 )
             shop[kind] = (name, content)
             continue
@@ -176,7 +178,9 @@ def split_archive(data: bytes) -> tuple[list[PartFiles], list[tuple[str, bytes]]
             stem = Path(step[0]).stem
             alone = len(steps) == 1
             requirements = own_file(group.get("A02", []), stem, alone)
-            order = own_file(group.get("order", []), stem, alone) or own_file(group.get("docx", []), stem, alone, "задани")
+            order = own_file(group.get("order", []), stem, alone) or own_file(
+                group.get("docx", []), stem, alone, "задани"
+            )
             part = PartFiles(label=stem)
             if requirements is None:
                 part.missing.append(TITLES["A02"])
@@ -205,13 +209,15 @@ def short_error(text: str | None) -> str:
     return (lines[-1] if lines else "Расчёт завершился с ошибкой")[:ERROR_CHARS]
 
 
-def order_profile(shared: list[tuple[str, bytes]]):
+def order_profile(shared: list[tuple[str, bytes]]) -> Profile | None:
     """Профиль импорта среди общих файлов заказа или None."""
-    found = next(((name, data) for name, data in shared if Path(name).suffix.lower() == ".csv" and is_profile(data)), None)
+    found = next(
+        ((name, data) for name, data in shared if Path(name).suffix.lower() == ".csv" and is_profile(data)), None
+    )
     return parse_profile(*found) if found else None
 
 
-def file_kind(name: str, data: bytes, profile=None) -> str:
+def file_kind(name: str, data: bytes, profile: Profile | None = None) -> str:
     """Вид файла детали (step, A02, order…) с учётом профиля импорта заказа."""
     if Path(name).suffix.lower() == ".docx":
         return "order"
@@ -220,7 +226,7 @@ def file_kind(name: str, data: bytes, profile=None) -> str:
     return classify(name, data)
 
 
-def present(files: list[tuple[str, bytes]], profile=None) -> list[dict]:
+def present(files: list[tuple[str, bytes]], profile: Profile | None = None) -> list[dict]:
     """Какие файлы детали уже есть: имя и вид (step, A02, order) для окна «дополнить деталь»."""
     result = []
     for name, data in files:
@@ -231,8 +237,16 @@ def present(files: list[tuple[str, bytes]], profile=None) -> list[dict]:
 
 def new_part(label: str, state: str, **extra) -> dict:
     """Запись детали в заказе."""
-    part = {"part": label, "state": state, "kit": None, "path": None, "job_id": None, "run_id": None,
-            "error": None, "elapsed_s": None}
+    part = {
+        "part": label,
+        "state": state,
+        "kit": None,
+        "path": None,
+        "job_id": None,
+        "run_id": None,
+        "error": None,
+        "elapsed_s": None,
+    }
     part.update(extra)
     return part
 
@@ -270,7 +284,9 @@ class OrderManager:
                 continue
             for part in order.get("parts", []):
                 if part.get("state") == "checking":
-                    part.update(state="rejected", error="Сервер перезапущен до проверки файлов: загрузите архив ещё раз")
+                    part.update(
+                        state="rejected", error="Сервер перезапущен до проверки файлов: загрузите архив ещё раз"
+                    )
                 elif part.get("state") in {"queued", "running"}:
                     part.update(state="stopped", job_id=None)
             order["state"] = "stopped" if any(p.get("state") == "stopped" for p in order.get("parts", [])) else "done"
@@ -310,8 +326,12 @@ class OrderManager:
         """Заводит заказ и запускает его очередь."""
         clean = SAFE.sub(" ", Path(name or "").stem).strip()[:60] or "Заказ"
         order = {
-            "id": uuid4().hex[:12], "name": clean, "created": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "state": "running", "parts": parts, "skipped": skipped,
+            "id": uuid4().hex[:12],
+            "name": clean,
+            "created": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "state": "running",
+            "parts": parts,
+            "skipped": skipped,
         }
         with self.lock:
             self.orders[order["id"]] = order
@@ -324,10 +344,16 @@ class OrderManager:
         profile = order_profile(shop)
         parts, pending = [], []
         kept: list[tuple[dict, list[tuple[str, bytes]]]] = []
-        for index, item in enumerate(files):
+        for item in files:
             if item.missing:
-                part = new_part(item.label, "rejected", error="Не хватает: " + ", ".join(item.missing),
-                                pid=uuid4().hex[:8], files=present(item.files, profile), missing=item.missing)
+                part = new_part(
+                    item.label,
+                    "rejected",
+                    error="Не хватает: " + ", ".join(item.missing),
+                    pid=uuid4().hex[:8],
+                    files=present(item.files, profile),
+                    missing=item.missing,
+                )
                 parts.append(part)
                 kept.append((part, item.files))
             else:
@@ -388,7 +414,12 @@ class OrderManager:
                     if removed:
                         continue
                     if self.stopped(order_id):
-                        self.update(order, part, state="rejected", error="Очередь остановлена до проверки файлов: загрузите архив ещё раз")
+                        self.update(
+                            order,
+                            part,
+                            state="rejected",
+                            error="Очередь остановлена до проверки файлов: загрузите архив ещё раз",
+                        )
                         continue
                     self.check(order, part, files)
                 # Деталь, дополненная во время очереди, тоже встаёт в эту очередь: берём следующую ждущую, пока есть
@@ -398,19 +429,24 @@ class OrderManager:
                     if part is None:
                         break
                     self.calculate(order, part)
-            except Exception as error:  # noqa: BLE001 — сбой очереди не должен оставить заказ «считающимся» навсегда
+            except Exception as error:
                 with self.lock:
                     self.stops.add(order_id)
                     for part in order["parts"]:
                         if part["state"] in {"checking", "running"}:
-                            part.update(state="failed" if part.get("path") else "rejected", error=f"Сбой очереди: {error}"[:ERROR_CHARS])
+                            part.update(
+                                state="failed" if part.get("path") else "rejected",
+                                error=f"Сбой очереди: {error}"[:ERROR_CHARS],
+                            )
             with self.lock:
                 halted = order_id in self.stops
                 self.stops.discard(order_id)
                 for part in order["parts"]:
                     if part["state"] == "queued":
                         part["state"] = "stopped"
-                order["state"] = "stopped" if halted and any(p["state"] == "stopped" for p in order["parts"]) else "done"
+                order["state"] = (
+                    "stopped" if halted and any(p["state"] == "stopped" for p in order["parts"]) else "done"
+                )
                 self.save(order)
 
     def check(self, order: dict, part: dict, files: list[tuple[str, bytes]]) -> None:
@@ -420,12 +456,18 @@ class OrderManager:
         except UploadError as error:
             self.update(order, part, state="rejected", error=str(error)[:ERROR_CHARS])
             return
-        except Exception as error:  # noqa: BLE001 — непригодный файл одной детали не должен ронять очередь заказа
+        except Exception as error:
             self.update(order, part, state="rejected", error=f"Комплект не собран: {error}"[:ERROR_CHARS])
             return
         step = next((path for path in sorted(folder.iterdir()) if path.suffix.lower() == ".step"), None)
-        self.update(order, part, state="queued", kit=folder.name, path=str(folder.resolve()),
-                    part=step.stem if step else part["part"])
+        self.update(
+            order,
+            part,
+            state="queued",
+            kit=folder.name,
+            path=str(folder.resolve()),
+            part=step.stem if step else part["part"],
+        )
 
     def calculate(self, order: dict, part: dict) -> None:
         """Считает одну деталь тем же запуском, что кнопка «Рассчитать», и ждёт его конца."""
@@ -440,7 +482,9 @@ class OrderManager:
         if job.state == "done" and job.run_id:
             self.update(order, part, state="done", run_id=job.run_id, elapsed_s=job.elapsed())
         else:
-            self.update(order, part, state="failed", run_id=job.run_id, elapsed_s=job.elapsed(), error=short_error(job.error))
+            self.update(
+                order, part, state="failed", run_id=job.run_id, elapsed_s=job.elapsed(), error=short_error(job.error)
+            )
 
     # ── управление ──
 
@@ -508,7 +552,9 @@ class OrderManager:
             except (UploadError, UnicodeDecodeError, ValueError) as error:
                 raise OrderError(str(error)) from None
             if kind not in {"step", "A02", "order"}:
-                raise OrderError(f"{name}: это {TITLES.get(kind, kind)}; справочники цеха общие для заказа, сюда — файлы детали")
+                raise OrderError(
+                    f"{name}: это {TITLES.get(kind, kind)}; справочники цеха общие для заказа, сюда — файлы детали"
+                )
             by_kind[kind] = (Path(name).name, data)
         folder = self.kept_dir(order_id, pid)
         if folder.is_dir():
@@ -549,8 +595,10 @@ class OrderManager:
         if folder == root or not folder.is_relative_to(root) or folder.is_relative_to(self.store.resolve()):
             return None
         # Тот же комплект в другом заказе (заказ из готовых комплектов) — папка ещё нужна
-        shared = any(other is not order and any(item.get("path") == part["path"] for item in other["parts"])
-                     for other in self.orders.values())
+        shared = any(
+            other is not order and any(item.get("path") == part["path"] for item in other["parts"])
+            for other in self.orders.values()
+        )
         return None if shared else folder
 
     def busy(self, folders: list[Path]) -> str | None:
@@ -601,7 +649,9 @@ class OrderManager:
                 shutil.rmtree(self.kept_dir(order_id, part["pid"]), ignore_errors=True)
             order["parts"].pop(index)
             # Очередь проверки держит записи деталей, а не номера: убираем только удалённую
-            self.pending[order_id] = [(item, files) for item, files in self.pending.get(order_id, []) if item is not part]
+            self.pending[order_id] = [
+                (item, files) for item, files in self.pending.get(order_id, []) if item is not part
+            ]
             if not order["parts"]:
                 del self.orders[order_id]
                 (self.store / f"{order_id}.json").unlink(missing_ok=True)

@@ -4,10 +4,11 @@
 
 import { useState, type ReactNode } from 'react';
 import {
-  cardSel, docTarget, modelRu, setupText, unitRu,  DIM_RU, STATE_RU, checkRu, coverageCount, devText, dimsText, kindRu, machineRisk, nominalText, paramText, xyz,
+  DIM_RU, STATE_RU, cardSel, checkRu, coverageCount, devText, dimsText, docTarget, kindRu, machineRisk, modelRu, nominalText,
+  paramText, setupText, unitRu, xyz,
 } from '../eng';
 import {
-  cap,  DASH, OP_STATUS_RU, SEVERITY_RU, VERDICT_RU, docLabel, factorValue, labeled, moment, num, questionParts, reasonRu,
+  DASH, OP_STATUS_RU, SEVERITY_RU, VERDICT_RU, cap, docLabel, factorValue, labeled, moment, num, questionParts, reasonRu,
   risk, ruText, sortCandidates, uniqueDocs,
 } from '../format';
 import { Icon, featureIcon, type IconName } from '../icons';
@@ -18,10 +19,13 @@ import type {
 import { useWorkspace } from './ctx';
 import { KitButton } from './KitDownload';
 import { Code, Level, Mark, Props, RangeBar, Ref, Refs, Section, Sources, Val, type PropRow } from './kit';
+import { toneWord } from './dock/text';
 
-const toneClass = (tone: string): string => (tone === 'ok' ? 'ok' : tone === 'bad' ? 'bad' : tone === 'warn' ? 'warn' : '');
+/** Длина с единицей «мм»; нет значения — null (строка свойств пропускается). */
 const mm = (v: number | null | undefined, digits = 3): ReactNode => (v == null ? null : <>{num(v, digits)}<span className="u">мм</span></>);
+/** Число с единицей u; нет значения — null. */
 const unit = (v: number | null | undefined, u: string, digits = 1): ReactNode => (v == null ? null : <>{num(v, digits)}<span className="u">{u}</span></>);
+/** Габарит «X × Y × Z мм»; нет габарита — null. */
 const size3 = (b: Partial<Record<'x' | 'y' | 'z', number | null>> | null | undefined): ReactNode =>
   (b ? <>{num(b.x, 3)} × {num(b.y, 3)} × {num(b.z, 3)}<span className="u">мм</span></> : null);
 
@@ -47,14 +51,17 @@ function Title({ kind, code, icon, tone = 'k-geo', children }: {
   );
 }
 
+/** Пояснение бэкенда абзацем; пустое — ничего. */
 function Note({ text }: { text: string | null | undefined }) {
   return text ? <p className="note">{ruText(text)}</p> : null;
 }
 
+/** Свойства панели «Свойства»: показания A08 и события A09 для вида станка. */
 export interface InspectorProps {
   telemetry: Telemetry | null;
 }
 
+/** Панель «Свойства» выбранного объекта окна. */
 export function Inspector({ telemetry }: InspectorProps) {
   const { run, eng, sel } = useWorkspace();
   if (!run) return <p className="empty">Нет прогона.</p>;
@@ -65,6 +72,7 @@ export function Inspector({ telemetry }: InspectorProps) {
   );
 }
 
+/** Вид свойств по типу выбранного объекта. */
 function Body({ run, eng, sel, telemetry }: { run: RunSummary; eng: Engineering | null; sel: Sel; telemetry: Telemetry | null }) {
   if (!eng) return <SummaryOnly run={run} sel={sel} />;
   switch (sel.t) {
@@ -161,6 +169,7 @@ function PartView({ run, eng }: { run: RunSummary; eng: Engineering }) {
   );
 }
 
+/** Свойства базы A/B/C: плоскость и требования, которые на неё опираются. */
 function DatumView({ eng, id }: { eng: Engineering; id: string }) {
   const plane = eng.geometry?.datum?.[id as 'A' | 'B' | 'C'] ?? null;
   const own = eng.requirements.filter((r) => r.element_id === id).map((r) => r.requirement_id);
@@ -223,6 +232,7 @@ function FeatureView({ eng, id }: { eng: Engineering; id: string }) {
   );
 }
 
+/** Таблица операций по номерам позиций. */
 function OpList({ eng, seqs }: { eng: Engineering; seqs: readonly string[] }) {
   const ops = eng.ops.filter((o) => seqs.includes(o.seq));
   if (!ops.length) return <p className="note dim">Нет.</p>;
@@ -318,7 +328,7 @@ function OpView({ run, eng, seq }: { run: RunSummary; eng: Engineering; seq: str
           {questions.map((q) => {
             const parts = questionParts(q.text);
             const [word, tone] = labeled(SEVERITY_RU, q.severity ?? parts.severity ?? 'info');
-            return <p className="note" key={q.qid}><span className={toneClass(tone)}>{word}</span>. {parts.head} {parts.rest}</p>;
+            return <p className="note" key={q.qid}><span className={toneWord(tone) ?? ''}>{word}</span>. {parts.head} {parts.rest}</p>;
           })}
         </Section>
       )}
@@ -367,10 +377,12 @@ function ModeLine({ name, q, range, limit, digits }: {
   );
 }
 
+/** Источники всех чисел режима перехода одним списком. */
 function modeSources(mode: EngMode): Quantity['sources'] {
   return [mode.n, mode.F, mode.ap, mode.derived.vc, mode.derived.f_rev].flatMap((q) => q?.sources ?? []);
 }
 
+/** Свойства перехода: инструмент, оснастка, режим и источники чисел. */
 function TransitionView({ eng, seq, no }: { eng: Engineering; seq: string; no: string }) {
   const op: EngOp | undefined = eng.ops.find((o) => o.seq === seq);
   const tr: EngTransition | undefined = op?.transitions.find((x) => x.tr_no === no);
@@ -461,6 +473,7 @@ function Spark({ name, points, field, unitText, events }: {
   );
 }
 
+/** Лента состояний станка A08 по времени. */
 function StateStrip({ points }: { points: TelemetryPoint[] }) {
   if (points.length < 2) return null;
   const counts = new Map<string, number>();
@@ -488,6 +501,7 @@ function period(start: string, end: string | null | undefined): string {
   return d1 === d2 ? `${d1.slice(0, 5)} ${t1}–${t2}` : `${d1.slice(0, 5)} ${t1} – ${d2.slice(0, 5)} ${t2}`;
 }
 
+/** Признаки прогноза и их вклад в риск отказа. */
 function Factors({ factors }: { factors: ForecastFactor[] }) {
   const top = Math.max(...factors.map((f) => Math.abs(f.contribution ?? 0)), 1e-9);
   return (
@@ -518,6 +532,7 @@ const METRIC_ROWS: readonly (readonly [key: string, label: string, digits: numbe
   ['lead_time_h_median_high', 'Упреждение, медиана, ч', 1], ['false_high_per_machine_week', 'Ложных тревог на станок в неделю', 2],
 ];
 
+/** Свойства станка: паспорт A05_01, риск отказа, показания A08 и события A09. */
 function MachineView({ run, eng, id, telemetry }: { run: RunSummary; eng: Engineering; id: string; telemetry: Telemetry | null }) {
   const [all, setAll] = useState(false);
   const m = eng.machines.find((x) => x.id === id);
@@ -740,6 +755,7 @@ function ToolView({ eng, id }: { eng: Engineering; id: string }) {
   );
 }
 
+/** Свойства правила A04. */
 function RuleView({ eng, id }: { eng: Engineering; id: string }) {
   const r = eng.rules.find((x) => x.rule_id === id);
   if (!r) return <p className="empty">Правило {id} не найдено в A04.</p>;
@@ -762,6 +778,7 @@ function RuleView({ eng, id }: { eng: Engineering; id: string }) {
   );
 }
 
+/** Свойства документа прогона. */
 function DocView({ run, url }: { run: RunSummary; url: string }) {
   const d = uniqueDocs(run).find((x) => x.url === url);
   if (!d) return <p className="empty">Документ не найден в прогоне.</p>;

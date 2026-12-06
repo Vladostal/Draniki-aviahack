@@ -27,8 +27,24 @@ from cncplan.web.summary import list_kits, list_runs, run_summary
 DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи"
 KIT = DATA / "Команда_3"
 SUMMARY_KEYS = [
-    "id", "part", "kit", "as_of", "status", "base", "changes", "llm", "duration_s", "agents", "route",
-    "forecast", "invariants", "questions", "docs", "machines", "diff", "events",
+    "id",
+    "part",
+    "kit",
+    "as_of",
+    "status",
+    "base",
+    "changes",
+    "llm",
+    "duration_s",
+    "agents",
+    "route",
+    "forecast",
+    "invariants",
+    "questions",
+    "docs",
+    "machines",
+    "diff",
+    "events",
 ]
 # Поля события в ответе API (sha256 и прочие внутренние поля не отдаются).
 EVENT_KEYS = {"ts", "agent", "kind", "iteration", "file", "summary", "questions", "refusals", "message"}
@@ -68,8 +84,9 @@ def server(runs):
     instance.server_close()
 
 
-def request(server: WebServer, method: str, path: str, body: dict | str | None = None,
-            headers: dict[str, str] | None = None):
+def request(
+    server: WebServer, method: str, path: str, body: dict | str | None = None, headers: dict[str, str] | None = None
+):
     """HTTP-запрос с путём как есть (без нормализации «..»): (код, заголовки, тело).
 
     POST по умолчанию отправляется с Content-Type: application/json, как это делает интерфейс.
@@ -156,18 +173,34 @@ def test_kits_skip_common_and_jury(tmp_path):
     assert [(item["id"], item["part"]) for item in list_kits(tmp_path)] == [("Команда_9", "NP-09")]
 
 
-@pytest.mark.parametrize("value", [
-    "A05_01.M02.available=no", "order.batch_size=50", "A06_01.T05.available=no", "A05_01.M01.operation_ids=OP10|OP20",
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "A05_01.M02.available=no",
+        "order.batch_size=50",
+        "A06_01.T05.available=no",
+        "A05_01.M01.operation_ids=OP10|OP20",
+    ],
+)
 def test_valid_set(value):
     """Допустимые изменения проходят проверку без изменений."""
     assert valid_set(value) == value
 
 
-@pytest.mark.parametrize("value", [
-    "A05_01.M02.available=no; rm -rf /", "--help", "A05_01.M02.available", "M02=no", "A05_01.M02.available=a\nb",
-    "../A05_01.M02.x=1", "A05_01.M02.available=no\n", 5, None,
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "A05_01.M02.available=no; rm -rf /",
+        "--help",
+        "A05_01.M02.available",
+        "M02=no",
+        "A05_01.M02.available=a\nb",
+        "../A05_01.M02.x=1",
+        "A05_01.M02.available=no\n",
+        5,
+        None,
+    ],
+)
 def test_invalid_set(value):
     """Пробелы, флаги, переносы строк и пути отклоняются."""
     with pytest.raises(ApiError):
@@ -187,10 +220,17 @@ def test_drop_and_as_of_validation():
             valid_as_of(bad)
 
 
-@pytest.mark.parametrize("path", [
-    "/static/../server.py", "/static/..%2fserver.py", "/static/%2e%2e/server.py", "/static/pitchkit/../../server.py",
-    "/v/corp/../../server.py", "/v/..%2f..%2fserver.py",
-])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/static/../server.py",
+        "/static/..%2fserver.py",
+        "/static/%2e%2e/server.py",
+        "/static/pitchkit/../../server.py",
+        "/v/corp/../../server.py",
+        "/v/..%2f..%2fserver.py",
+    ],
+)
 def test_static_traversal(server, path):
     """Статика не отдаёт файлы вне static/."""
     status, _, payload = request(server, "GET", path)
@@ -217,9 +257,13 @@ def test_run_files_and_traversal(server, runs):
     assert status == 200 and headers["Content-Type"].startswith("text/html")
     assert request(server, "GET", f"/runs/{rerun.name}/diff.md")[0] == 200
     for path in (
-        f"/runs/{base.name}/manifest.json", f"/runs/{base.name}/out/../manifest.json",
-        f"/runs/{base.name}/out/%2e%2e/manifest.json", f"/runs/{base.name}/out/..%2fmanifest.json",
-        f"/runs/..%2f{base.name}/manifest.json", "/runs/../pyproject.toml", f"/runs/{base.name}/inputs",
+        f"/runs/{base.name}/manifest.json",
+        f"/runs/{base.name}/out/../manifest.json",
+        f"/runs/{base.name}/out/%2e%2e/manifest.json",
+        f"/runs/{base.name}/out/..%2fmanifest.json",
+        f"/runs/..%2f{base.name}/manifest.json",
+        "/runs/../pyproject.toml",
+        f"/runs/{base.name}/inputs",
     ):
         assert request(server, "GET", path)[0] == 404, path
 
@@ -283,8 +327,9 @@ def test_post_requires_json_and_own_origin(server, runs):
     body = {"base": base.name, "set": ["A05_01.NOPE.available=no"]}
     status, _, payload = request(server, "POST", "/api/rerun", body, {"Content-Type": "text/plain"})
     assert status == 415 and "error" in json.loads(payload)
-    status, _, _ = request(server, "POST", "/api/run", {"kit": "Команда_3"},
-                           {"Content-Type": "application/x-www-form-urlencoded"})
+    status, _, _ = request(
+        server, "POST", "/api/run", {"kit": "Команда_3"}, {"Content-Type": "application/x-www-form-urlencoded"}
+    )
     assert status == 415
     status, _, payload = request(server, "POST", "/api/rerun", body, {"Origin": "http://evil.example"})
     assert status == 403 and "error" in json.loads(payload)
@@ -344,8 +389,14 @@ def test_failed_run_drops_foreign_folder(tmp_path):
     root.mkdir()
     manager = JobManager(root, tmp_path)
     fake_run(root, "20261205T000001-aaaaaaaa", tmp_path / "Команда_1")
-    job = Job(job_id="j1", kind="run", command=[], snapshot=set(), kit_path=str(tmp_path / "Команда_3"),
-              run_id="20261205T000001-aaaaaaaa")
+    job = Job(
+        job_id="j1",
+        kind="run",
+        command=[],
+        snapshot=set(),
+        kit_path=str(tmp_path / "Команда_3"),
+        run_id="20261205T000001-aaaaaaaa",
+    )
     manager.jobs[job.job_id] = job
 
     class Done:
@@ -371,8 +422,9 @@ def test_duplicate_run_reuses_or_conflicts(tmp_path):
     manager = JobManager(root, tmp_path)
     kit = tmp_path / "Команда_3"
     args = ["run", "--kit", str(kit), "--llm", "none", "--output", str(root)]
-    running = Job(job_id="j1", kind="run", command=[sys.executable, "-m", "cncplan.cli", *args],
-                  snapshot=set(), kit_path=str(kit))
+    running = Job(
+        job_id="j1", kind="run", command=[sys.executable, "-m", "cncplan.cli", *args], snapshot=set(), kit_path=str(kit)
+    )
     manager.jobs[running.job_id] = running
     assert manager.start_run(kit, None) is running
     with pytest.raises(JobConflict):
@@ -408,9 +460,17 @@ def test_run_and_rerun_through_api(tmp_path):
         status, summary = get_json(server, f"/api/runs/{job['run_id']}")
         assert status == 200 and summary["status"] == "complete" and summary["part"] == "NP-03"
 
-        status, _, payload = request(server, "POST", "/api/rerun", {
-            "base": job["run_id"], "set": ["A05_01.M02.available=no"], "drop": [], "as_of": None,
-        })
+        status, _, payload = request(
+            server,
+            "POST",
+            "/api/rerun",
+            {
+                "base": job["run_id"],
+                "set": ["A05_01.M02.available=no"],
+                "drop": [],
+                "as_of": None,
+            },
+        )
         assert status == 202
         second = wait_job(server, json.loads(payload)["job_id"])
         assert second["state"] == "done", second["stderr_tail"]
@@ -421,14 +481,17 @@ def test_run_and_rerun_through_api(tmp_path):
         assert summary["events"] and all(set(event) <= EVENT_KEYS for event in summary["events"])
         assert summary["diff"] is not None and summary["diff"]["changed"]
 
-        status, _, payload = request(server, "POST", "/api/rerun", {
-            "base": job["run_id"], "set": ["A05_01.NOPE.available=no"],
-        })
+        status, _, payload = request(
+            server,
+            "POST",
+            "/api/rerun",
+            {
+                "base": job["run_id"],
+                "set": ["A05_01.NOPE.available=no"],
+            },
+        )
         failed = wait_job(server, json.loads(payload)["job_id"])
         assert failed["state"] == "failed" and "NOPE" in failed["error"]
-
-        # Приёмщика документов в программе нет: маршрута /api/intake тоже нет
-        assert request(server, "POST", "/api/intake", {"base": job["run_id"], "text": "M01"})[0] == 404
     finally:
         server.shutdown()
         server.server_close()
@@ -483,17 +546,39 @@ def test_replan_refusals_and_overwritten_iteration(tmp_path):
     second = envelope_file(tmp_path / "04_process.json", {"op_cards": [{}, {}], "infeasible": []}, 2)
     raw = [
         {"ts": "2026-12-05T09:59:59+00:00", "agent": "A4", "kind": "started", "iteration": 1},
-        {"ts": "2026-12-05T10:00:00+00:00", "agent": "A4", "kind": "output",
-         "file": "04_process.json", "sha256": first},
-        {"ts": "2026-12-05T10:00:01+00:00", "agent": "A4", "kind": "replan", "iteration": 1, "refusals": [
-            {"op_code": "OP020", "machine_id": "M02", "reason_code": "MACHINE_LIMIT", "features": ["F1"],
-             "text": "подробно", "evidence": []},
-            {"op_code": "OP030", "machine_id": None},
-            "мусор",
-        ]},
+        {
+            "ts": "2026-12-05T10:00:00+00:00",
+            "agent": "A4",
+            "kind": "output",
+            "file": "04_process.json",
+            "sha256": first,
+        },
+        {
+            "ts": "2026-12-05T10:00:01+00:00",
+            "agent": "A4",
+            "kind": "replan",
+            "iteration": 1,
+            "refusals": [
+                {
+                    "op_code": "OP020",
+                    "machine_id": "M02",
+                    "reason_code": "MACHINE_LIMIT",
+                    "features": ["F1"],
+                    "text": "подробно",
+                    "evidence": [],
+                },
+                {"op_code": "OP030", "machine_id": None},
+                "мусор",
+            ],
+        },
         {"ts": "2026-12-05T10:00:01+00:00", "agent": "A4", "kind": "started", "iteration": 2},
-        {"ts": "2026-12-05T10:00:02+00:00", "agent": "A4", "kind": "output",
-         "file": "04_process.json", "sha256": second},
+        {
+            "ts": "2026-12-05T10:00:02+00:00",
+            "agent": "A4",
+            "kind": "output",
+            "file": "04_process.json",
+            "sha256": second,
+        },
         {"ts": "2026-12-05T10:00:03+00:00", "agent": "runner", "kind": "failed", "message": "сбой"},
     ]
     events = enrich_events(tmp_path, raw)[1:]

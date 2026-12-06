@@ -8,6 +8,8 @@ T = TypeVar("T")
 
 
 class SourceRef(BaseModel):
+    """Источник числа: файл комплекта с его SHA-256 и, при необходимости, строка и столбец."""
+
     file: str
     sha256: str
     row_key: str | None = None
@@ -19,6 +21,8 @@ class SourceRef(BaseModel):
 
 
 class Question(BaseModel):
+    """Вопрос технологу: что неясно, какие операции затронуты и какое допущение принято до ответа."""
+
     qid: str
     origin_agent: str
     severity: Literal["blocker", "warn", "info"]
@@ -29,6 +33,8 @@ class Question(BaseModel):
 
 
 class Envelope(BaseModel, Generic[T]):
+    """Единая обёртка результата агента: полезная нагрузка, замечания, вопросы и источники."""
+
     agent: str
     version: str
     payload: T

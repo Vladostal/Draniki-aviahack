@@ -22,13 +22,11 @@ const PATHS = {
       <path d="M12 9v4" /><path d="M12 17h.01" />
     </>
   ),
-  /** chevron-down: стрелка списка комплектов. */
+  /** chevron-down: раскрытие узла дерева и заказа. */
   chevron: <path d="m6 9 6 6 6-6" />,
-  // Lucide sun и moon — переключатель темы
+  /** sun и moon: переключатель темы. */
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2m-7.07-14.93 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></>,
   moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />,
-  /** check. */
-  check: <path d="M20 6 9 17l-5-5" />,
   /** play: «Рассчитать» (треугольник заливается цветом текста). */
   play: <polygon points="6 3 20 12 6 21 6 3" />,
   /** refresh-cw: «Пересчитать». */
@@ -38,8 +36,6 @@ const PATHS = {
       <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />
     </>
   ),
-  /** rotate-ccw: «Показать ещё раз» (повтор хода агентов). */
-  replay: <><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></>,
   /** git-compare: «Сравнить два». */
   compare: (
     <>
@@ -47,8 +43,6 @@ const PATHS = {
       <path d="M13 6h3a2 2 0 0 1 2 2v7" /><path d="M11 18H8a2 2 0 0 1-2-2V9" />
     </>
   ),
-  /** plus: «Загрузить свой комплект» рядом со списком комплектов. */
-  plus: <><path d="M5 12h14" /><path d="M12 5v14" /></>,
   /** arrow-up: отправить вопрос помощнику. */
   send: <><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></>,
   /** x: закрыть панель. */
@@ -95,14 +89,12 @@ const PATHS = {
   help: <><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></>,
   /** info: свойства выбранного объекта. */
   info: <><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></>,
-  /** list-checks: сценарии проверки. */
+  /** list-checks: варианты маршрута, проверенные пересчётом. */
   checks: <><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" /><path d="M13 6h8" /><path d="M13 12h8" /><path d="M13 18h8" /></>,
   /** list-tree: навигатор. */
   tree: <><path d="M21 12h-8" /><path d="M21 6H8" /><path d="M21 18h-8" /><path d="M3 6v4c0 1.1.9 2 2 2h3" /><path d="M3 10v6c0 1.1.9 2 2 2h3" /></>,
   /** route: маршрут обработки. */
   route: <><circle cx="6" cy="19" r="3" /><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" /><circle cx="18" cy="5" r="3" /></>,
-  /** table: переходы и режимы. */
-  table: <><path d="M12 3v18" /><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M3 9h18" /><path d="M3 15h18" /></>,
   /** ruler: требования чертежа. */
   ruler: (
     <>
@@ -142,13 +134,6 @@ const PATHS = {
       <path d="m9 12 2 2 4-4" />
     </>
   ),
-  /** flask-conical: учебные данные. */
-  flask: (
-    <>
-      <path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" />
-      <path d="M6.453 15h11.094" /><path d="M8.5 2h7" />
-    </>
-  ),
   /** activity: риск отказа. */
   activity: <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />,
   /** wrench: оснастка. */
@@ -173,8 +158,10 @@ const PATHS = {
   machine: <><rect x="3" y="3" width="18" height="15" rx="2" /><path d="M12 3v5" /><path d="M10 8h4v3h-4z" /><path d="M7 14h10" /><path d="M7 21h10" /></>,
 } satisfies Record<string, ReactNode>;
 
+/** Имя значка из набора PATHS. */
 export type IconName = keyof typeof PATHS;
 
+/** Свойства значка. */
 export interface IconProps {
   name: IconName;
   /** Дополнительный класс: цвет вида объекта (k-geo, k-proc, k-mach, k-doc) или состояния (ok, warn, bad). */

@@ -5,6 +5,7 @@
 import type { IconName } from './icons';
 import { DOCK_TABS } from './tabs';
 
+/** Место окна, которое помощник может назвать: надпись, значок и что подсветить. */
 export interface UiPlace {
   /** Надпись как в окне. */
   name: string;
@@ -15,11 +16,13 @@ export interface UiPlace {
   open?: boolean;
 }
 
+/** Селектор элемента по data-testid. */
 const at = (testId: string) => `[data-testid="${testId}"]`;
 /** Сколько горит подсветка, мс. */
-export const SPOT_MS = 2600;
+const SPOT_MS = 2600;
 
-export const UI_PLACES: readonly UiPlace[] = [
+/** Все места окна, известные помощнику; вкладки дока добавляются из DOCK_TABS. */
+const UI_PLACES: readonly UiPlace[] = [
   { name: 'Загрузить', icon: 'upload', target: at('upload-open') },
   { name: 'Рассчитать', icon: 'play', target: at('run-button') },
   { name: 'Пересчитать', icon: 'rerun', target: at('rerun-button') },

@@ -1,9 +1,8 @@
-// Форматтеры и вспомогательные функции интерфейса: десятичная запятая, русские формы,
-// состояния агентов, дорожки маршрута, черновик изменений. Только чистые функции, без DOM.
-// Перенесено из варианта clay (static/v/clay/app.js).
+// Форматтеры и вспомогательные функции интерфейса: десятичная запятая, подписи по-русски, текст бэкенда,
+// документы прогона, переносы операций, черновик изменений условий. Только чистые функции, без DOM.
 
 import type {
-  AgentId, Candidate, Diff, DocItem, Kit, OpStatus, RiskLevel, RouteOp, RouteSummary, RunListItem, RunStatus,
+  AgentId, Candidate, Diff, DocItem, Kit, OpStatus, RiskLevel, RunListItem, RunStatus,
   RunSummary, Severity, Verdict,
 } from './types';
 
@@ -12,33 +11,37 @@ export const DASH = '–';
 
 /* ---------- Справочники интерфейса ---------- */
 
-/** Оттенок пилюли .pill-s: '' — обычная, иначе класс p-<оттенок>. */
-export type PillTone = '' | 'sage' | 'clay' | 'ok' | 'bad' | 'warn' | 'synth' | 'plain' | 'mono';
+/** Оттенок слова-статуса: ok, warn и bad красят его (dock/text.toneWord), sage и '' — нейтральные. */
+export type StatusTone = '' | 'sage' | 'ok' | 'bad' | 'warn';
 
-/** Подпись и оттенок пилюли. */
-export type Labeled = readonly [text: string, tone: PillTone];
+/** Подпись и оттенок слова-статуса. */
+export type Labeled = readonly [text: string, tone: StatusTone];
 
 /** Имена шести агентов по коду. */
 const AGENT_NAMES: Readonly<Record<AgentId, string>> = {
   A1: 'Нормативы', A2: 'Геометрия', A6: 'Риск ML', A3: 'Маршрут', A4: 'Переходы', A5: 'Документы',
 };
 
-export const LEVEL_RU: Record<RiskLevel, string> = {
+/** Уровень риска отказа станка (A6) по-русски. */
+const LEVEL_RU: Record<RiskLevel, string> = {
   low: 'низкий', medium: 'средний', high: 'высокий', unknown: 'нет оценки',
 };
 
+/** Статус прогона: подпись и оттенок. */
 export const STATUS_RU: Record<RunStatus, Labeled> = {
   complete: ['готово', 'ok'], partial: ['частично', 'warn'], blocked: ['есть блокировки', 'bad'],
   failed: ['ошибка', 'bad'], running: ['идёт расчёт', 'sage'],
 };
 
+/** Статус операции маршрута: подпись и оттенок. */
 export const OP_STATUS_RU: Record<OpStatus, Labeled> = {
   planned: ['назначена', 'ok'], conditional: ['условно', 'warn'], blocked: ['заблокирована', 'bad'],
 };
 
+/** Решение по станку-кандидату для операции. */
 export const VERDICT_RU: Record<Verdict, string> = { chosen: 'выбран', feasible: 'допустим', rejected: 'исключён' };
 
-/** Важность вопроса технологу; кроме значений контракта — старые варианты из clay. */
+/** Важность вопроса технологу; кроме значений контракта — warning, error и critical из прежних версий данных. */
 export const SEVERITY_RU: Record<Severity | 'warning' | 'error' | 'critical', Labeled> = {
   info: ['справка', 'sage'], warning: ['внимание', 'warn'], warn: ['внимание', 'warn'],
   error: ['важно', 'bad'], critical: ['важно', 'bad'], blocker: ['блокирует', 'bad'],
@@ -53,7 +56,7 @@ export const FIELD_RU: Record<string, string> = {
  * Причины блокировки и исключения станка (reason_code A3/A4) коротко для оператора.
  * Формулировки — по словарю A5 (agents/a5_docs/content.py), без кодов и имён полей.
  */
-export const REASON_RU: Record<string, string> = {
+const REASON_RU: Record<string, string> = {
   NOT_AVAILABLE: 'станок выключен',
   MACHINE_UNAVAILABLE: 'все подходящие станки выключены',
   ACTIVE_FAILURE: 'станок в отказе',
@@ -117,7 +120,7 @@ export function agentName(id: string | null | undefined): string {
 
 /** Подпись и оттенок по словарю; неизвестное значение — как есть с оттенком fallback. */
 export function labeled<K extends string>(
-  dict: Partial<Record<K, Labeled>>, key: string | null | undefined, fallback: PillTone = 'warn',
+  dict: Partial<Record<K, Labeled>>, key: string | null | undefined, fallback: StatusTone = 'warn',
 ): Labeled {
   return dict[key as K] ?? [key ?? DASH, fallback];
 }
@@ -131,23 +134,14 @@ export function levelRu(level: string | null | undefined): string {
 
 /**
  * Число по-русски через toLocaleString('ru-RU') с одинаковыми знаками во всём интерфейсе:
- * разделитель тысяч — обычный неразрывный пробел U+00A0 (в Onest он шириной с пробел; узкого U+202F
- * в шрифте нет, браузер подставил бы его из другого шрифта), минус — «−» (U+2212), а не дефис.
+ * разделитель тысяч — обычный неразрывный пробел U+00A0 (он шириной с пробел; узкого U+202F в шрифте
+ * интерфейса может не быть, браузер подставил бы его из другого шрифта), минус — «−» (U+2212), а не дефис.
  */
 function ruNumber(value: number, options: Intl.NumberFormatOptions): string {
   return value.toLocaleString('ru-RU', options).replace(/[\u202f\u2009\u2007\u0020]/g, '\u00a0').replace(/^-/, '−');
 }
 
-/** Число по-русски с не более чем digits знаками после запятой; пустое — «—». */
-/**
- * Время на готовую партию, мин, или null: при заблокированной операции партия не будет изготовлена,
- * и сумма назначенных операций — не время партии (как RoutePlan.full_batch_minutes на сервере).
- */
-export function batchMinutes(route: Pick<RouteSummary, 'ops' | 'total_planned_minutes'> | null | undefined): number | null {
-  if (!route || route.ops.some((o) => o.status === 'blocked')) return null;
-  return route.total_planned_minutes ?? null;
-}
-
+/** Число по-русски с не более чем digits знаками после запятой; пустое — «–» (DASH). */
 export function num(value: number | string | null | undefined, digits = 1): string {
   if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return DASH;
   return ruNumber(Number(value), { maximumFractionDigits: digits });
@@ -241,11 +235,6 @@ export function ruText(text: string | null | undefined): string {
     .replace(/—/g, DASH);
 }
 
-/** Подпись «было → стало», разбитая по стрелкам: между частями рисуется иконка arrow. */
-export function arrowParts(text: string | null | undefined): string[] {
-  return ruText(text).split(/\s*→\s*/);
-}
-
 /** Значение поля из diff: число с запятой, список через пробел, статус по-русски. */
 export function fieldValue(field: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return DASH;
@@ -334,15 +323,6 @@ export function textLines(text: string | null | undefined): string[] {
     .filter(Boolean);
 }
 
-/** Русская форма слова по числу: forms — [1, 2–4, 5+] («операция», «операции», «операций»). */
-export function plural(n: number, forms: readonly [string, string, string]): string {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return forms[0];
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return forms[1];
-  return forms[2];
-}
-
 /** Момент «2026-11-28T09:00:00+03:00» → «28.11.2026 09:00» (время как записано, мск). */
 export function moment(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(iso || '');
@@ -374,18 +354,6 @@ export function shortType(type: string | null | undefined): string {
 
 /* ---------- Операции, кандидаты, документы ---------- */
 
-type OpRef = Pick<RouteOp, 'op_code' | 'seq'>;
-
-/** Ключ операции: код OP или номер позиции (у заблокированной операции кода может не быть). */
-export const opKey = (o: OpRef): string => o.op_code || `seq-${o.seq}`;
-/** Подпись операции: «OP10» или «поз. 060». */
-export const opLabel = (o: OpRef): string => o.op_code || `поз. ${o.seq}`;
-/** Короткая подпись в узле маршрута: «10» или номер позиции. */
-export const opShort = (o: OpRef): string => (o.op_code ? o.op_code.replace(/^OP/, '') : String(o.seq ?? DASH));
-
-/** Кандидат, которого справочник A05 вообще не допускает к операции. */
-export const notAllowed = (c: Candidate): boolean => c.verdict === 'rejected' && /^NOT_ALLOWED/.test(c.reason_code || '');
-
 const VERDICT_ORDER: Record<Verdict, number> = { chosen: 0, feasible: 1, rejected: 2 };
 
 /** Кандидаты по порядку: выбран, допустимы, исключены (выключенные станки — первыми среди исключённых). */
@@ -401,13 +369,13 @@ export function uniqueDocs(run: Pick<RunSummary, 'docs'>): DocItem[] {
 }
 
 /** HTML-копия комплекта: из неё окно берёт содержание карт (браузер не показывает .docx). */
-export const isHtmlDoc = (d: Pick<DocItem, 'name'>): boolean => /\.html?$/i.test(d.name);
+const isHtmlDoc = (d: Pick<DocItem, 'name'>): boolean => /\.html?$/i.test(d.name);
 
 /** Документы для списков окна: файлы карт и сводок без служебной HTML-копии комплекта. */
 export const cardDocs = (run: Pick<RunSummary, 'docs'>): DocItem[] => uniqueDocs(run).filter((d) => !isHtmlDoc(d));
 
 /** Карта-заглушка заблокированной операции (docs_summary: kind «ОК-заглушка», файл «…_ЗАБЛОКИРОВАНО»). */
-export const isBlockedDoc = (d: Pick<DocItem, 'kind' | 'name'>): boolean =>
+const isBlockedDoc = (d: Pick<DocItem, 'kind' | 'name'>): boolean =>
   d.kind === 'ОК-заглушка' || /ЗАБЛОКИРОВАН/i.test(d.name || '');
 
 /** Подпись документа: номер карты («ОК-060 заблокирована» у заглушки), «Прогноз A07_02» или вид. */
@@ -415,16 +383,10 @@ export function docLabel(d: DocItem): string {
   // Карта эскизов (КЭ) ссылается на свою ОК через card_id: подписываем её как «КЭ к ОК-070», а не дублем ОК
   if (d.kind === 'КЭ') return d.card_id ? `КЭ к ${d.card_id}` : 'Карта эскизов';
   // Один HTML-файл со всеми картами — комплект ТД (вкладка и строка навигатора)
-  if (/\.html?$/i.test(d.name)) return 'Комплект ТД';
+  if (isHtmlDoc(d)) return 'Комплект ТД';
   if (d.card_id) return isBlockedDoc(d) ? `${d.card_id} заблокирована` : d.card_id;
   if (d.kind === 'A07_02') return 'Прогноз A07_02';
   return d.kind || d.name;
-}
-
-/** Класс оттенка документа: ОК ТК выделена, заглушка блокировки — k-blocked, остальные без выделения. */
-export function docKindClass(d: DocItem): '' | 'k-ok-tk' | 'k-blocked' {
-  if (isBlockedDoc(d)) return 'k-blocked';
-  return d.kind === 'ОК ТК' ? 'k-ok-tk' : '';
 }
 
 /** Имя файла документа для текста: без расширения, «_» → пробел (кроме кодов форм «A07_02»), «ЗАБЛОКИРОВАНО» строчными. */
@@ -454,7 +416,7 @@ export function kitOfRun(run: Pick<RunSummary, 'kit'> | null | undefined, kits: 
   return kits.find((k) => k.path === kit || k.id === kit || kit.endsWith(`/${k.id}`)) || null;
 }
 
-/* ---------- Маршрут: дорожки станков ---------- */
+/* ---------- Маршрут: переносы операций ---------- */
 
 /** Перенос операции между станками из собственного diff перезапуска. */
 export interface GhostMove {
@@ -473,32 +435,7 @@ export function ghostMoves(run: { diff: Diff | null }): GhostMove[] {
     .map((c) => ({ key: c.op_code || c.key, before: c.changes.machine_id!.before, after: c.changes.machine_id!.after }));
 }
 
-/**
- * Дорожки маршрута: станки, на которых стоят операции, допустимые кандидаты, выключенные станки
- * и прежние станки перенесённых операций — в порядке A05_01; null в конце — дорожка «нет станка».
- */
-export function routeLanes(run: Pick<RunSummary, 'route' | 'machines' | 'diff'>): (string | null)[] {
-  const ops = run.route?.ops || [];
-  const machines = run.machines || [];
-  const used = new Set<string>();
-  for (const op of ops) {
-    if (op.machine_id) used.add(op.machine_id);
-    for (const c of op.candidates || []) {
-      if (c.verdict !== 'rejected' || c.reason_code === 'NOT_AVAILABLE') used.add(c.machine);
-    }
-  }
-  for (const ch of ghostMoves(run)) if (ch.before) used.add(ch.before);
-  const order = machines.map((m) => m.id);
-  const lanes: (string | null)[] = [...used].sort((a, b) => {
-    const ia = order.indexOf(a);
-    const ib = order.indexOf(b);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
-  });
-  if (ops.some((op) => !op.machine_id)) lanes.push(null);
-  return lanes;
-}
-
-/** Состояние расчёта для сводки прогона (атрибут data-state секции #hero). */
+/** Стадия окна: загрузка, прогонов нет, идёт расчёт, готово, ошибка (атрибут data-stage окна). */
 export type StageState = 'loading' | 'empty' | 'running' | 'done' | 'failed';
 
 /* ---------- Условия перезапуска: черновик изменений ---------- */
@@ -542,7 +479,7 @@ export function toggleMachine(
 }
 
 /** Строка справочника к удалению: ТАБЛИЦА.КЛЮЧ. */
-export const DROP_RE = /^[\p{L}\p{N}_]+\.[\p{L}\p{N}_.-]+$/u;
+const DROP_RE = /^[\p{L}\p{N}_]+\.[\p{L}\p{N}_.-]+$/u;
 
 /** Изменения из черновика: тело перезапуска, подписи пилюль, ошибки и неверные поля. */
 export interface CollectedChanges {
@@ -602,23 +539,4 @@ function realMoment([, dd, mm, yyyy, hh, mi]: RegExpExecArray): boolean {
   const y = Number(yyyy);
   if (m < 1 || m > 12 || d < 1 || Number(hh) > 23 || Number(mi) > 59) return false;
   return new Date(Date.UTC(y, m - 1, d)).getUTCDate() === d;
-}
-
-/* ---------- Номер показа ---------- */
-
-const shownIds = new WeakMap<object, number>();
-let shownSeq = 0;
-
-/**
- * Номер показа объекта данных: новый объект (новый прогноз, diff) — новый номер.
- * Им ключуется разметка, чтобы анимация появления проигрывалась заново, как после innerHTML в clay.
- */
-export function showKey(obj: object): number {
-  let id = shownIds.get(obj);
-  if (id === undefined) {
-    shownSeq += 1;
-    id = shownSeq;
-    shownIds.set(obj, id);
-  }
-  return id;
 }

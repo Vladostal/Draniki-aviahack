@@ -100,8 +100,9 @@ def _type(row: dict[str, str]) -> str:
     return row.get("feature_type", "").casefold()
 
 
-def op_depth(shop: Shop, geometry: GeometryReport, rows: list[tuple[str, dict[str, str]]],
-             features: list[Feature]) -> Depth:
+def op_depth(
+    shop: Shop, geometry: GeometryReport, rows: list[tuple[str, dict[str, str]]], features: list[Feature]
+) -> Depth:
     """Глубина резания операции (или одного элемента) по строкам A02 (U02) и габариту STEP."""
     thickness = geometry.bbox.z
     step_ref = shop.ref("step")
@@ -109,30 +110,44 @@ def op_depth(shop: Shop, geometry: GeometryReport, rows: list[tuple[str, dict[st
     if depth_rows:
         rq, row = max(depth_rows, key=lambda item: limits(item[1]).nominal or 0)
         value = limits(row).nominal
-        return Depth(value, "blind", [shop.ref("A02", rq, "nominal_or_limit")],
-                     f"глубина {row['parameter']} = {value} мм ({rq})")
+        return Depth(
+            value, "blind", [shop.ref("A02", rq, "nominal_or_limit")], f"глубина {row['parameter']} = {value} мм ({rq})"
+        )
     if any(HOLE_ROOT in _type(row) and "сквозн" in _type(row) for _, row in rows) or any(
         f.kind == "through_hole" for f in features
     ):
-        return Depth(thickness, "through", [step_ref.at("bbox", "z")],
-                     f"сквозная обработка на толщину {thickness} мм (габарит Z из STEP)")
+        return Depth(
+            thickness,
+            "through",
+            [step_ref.at("bbox", "z")],
+            f"сквозная обработка на толщину {thickness} мм (габарит Z из STEP)",
+        )
     thickness_rows = [(rq, row) for rq, row in rows if _param(row) == "толщина_z"]
     if thickness_rows:
         rq, row = thickness_rows[0]
         part_z = limits(row).nominal or thickness
         blank_z = shop.kit.order.blank.z
         stock = round((blank_z - part_z) / 2, 6)
-        return Depth(stock, "face",
-                     [shop.ref("order", "Заготовка"), shop.ref("A02", rq, "nominal_or_limit")],
-                     f"припуск на сторону ({blank_z} − {part_z}) / 2 = {stock} мм")
+        return Depth(
+            stock,
+            "face",
+            [shop.ref("order", "Заготовка"), shop.ref("A02", rq, "nominal_or_limit")],
+            f"припуск на сторону ({blank_z} − {part_z}) / 2 = {stock} мм",
+        )
     if any(_param(row).startswith("габарит") for _, row in rows):
-        return Depth(thickness, "through", [step_ref.at("bbox", "z")],
-                     f"контур на всю высоту {thickness} мм (габарит Z из STEP)")
+        return Depth(
+            thickness, "through", [step_ref.at("bbox", "z")], f"контур на всю высоту {thickness} мм (габарит Z из STEP)"
+        )
     return Depth(None, "none", [], "глубина резания не определяется по A02")
 
 
-def element_facts(shop: Shop, geometry: GeometryReport, element_id: str, rows: list[tuple[str, dict[str, str]]],
-                  features: list[Feature]) -> ElementFacts:
+def element_facts(
+    shop: Shop,
+    geometry: GeometryReport,
+    element_id: str,
+    rows: list[tuple[str, dict[str, str]]],
+    features: list[Feature],
+) -> ElementFacts:
     """Ширина и радиус кармана, диаметры, позиционный допуск и глубина одного элемента.
 
     Сначала строки A02 этого элемента; размеры STEP — только его собственных элементов STEP
@@ -145,9 +160,12 @@ def element_facts(shop: Shop, geometry: GeometryReport, element_id: str, rows: l
         for rq, row in rows:
             lim = limits(row)
             param = _param(row)
-            if (param.startswith("ширина") or param.startswith("длина")) and lim.lower is not None:
-                if width is None or lim.lower < width.value:
-                    width = Bound(lim.lower, [shop.ref("A02", rq)], f"{row['parameter']} не менее {lim.lower} мм ({rq})")
+            if (
+                param.startswith(("ширина", "длина"))
+                and lim.lower is not None
+                and (width is None or lim.lower < width.value)
+            ):
+                width = Bound(lim.lower, [shop.ref("A02", rq)], f"{row['parameter']} не менее {lim.lower} мм ({rq})")
             if "радиус" in param and (lim.lower if lim.lower is not None else lim.nominal) is not None:
                 value = lim.lower if lim.lower is not None else lim.nominal
                 radius = Bound(value, [shop.ref("A02", rq)], f"{row['parameter']} не менее {value} мм ({rq})")
@@ -159,16 +177,19 @@ def element_facts(shop: Shop, geometry: GeometryReport, element_id: str, rows: l
             continue
         sizes = [feature.dims[k] for k in ("width_x", "length_y", "width", "length") if k in feature.dims]
         if width is None and sizes:
-            width = Bound(min(sizes), [step_ref.at(feature.fid, "dims")],
-                          f"ширина кармана {min(sizes)} мм (STEP, {feature.fid})")
+            width = Bound(
+                min(sizes), [step_ref.at(feature.fid, "dims")], f"ширина кармана {min(sizes)} мм (STEP, {feature.fid})"
+            )
         if radius is None and "corner_radius" in feature.dims:
             value = feature.dims["corner_radius"]
-            radius = Bound(value, [step_ref.at(feature.fid, "corner_radius")],
-                           f"радиус угла {value} мм (STEP, {feature.fid})")
+            radius = Bound(
+                value, [step_ref.at(feature.fid, "corner_radius")], f"радиус угла {value} мм (STEP, {feature.fid})"
+            )
 
     holes = [
         HoleLimit(row["element_id"], rq, limits(row), row.get("feature_type", ""))
-        for rq, row in rows if _param(row) == "диаметр" and limits(row).lower is not None
+        for rq, row in rows
+        if _param(row) == "диаметр" and limits(row).lower is not None
     ]
     position = None
     for rq, row in rows:
@@ -178,14 +199,21 @@ def element_facts(shop: Shop, geometry: GeometryReport, element_id: str, rows: l
             if position is None or half < position.value:
                 position = Bound(half, [shop.ref("A02", rq)], f"±{half:g} мм по {row['parameter']} ({rq})")
     return ElementFacts(
-        element_id=element_id, fids=[f.fid for f in features], rows=rows,
-        depth=op_depth(shop, geometry, rows, features), closed_width=width, corner_radius=radius,
-        holes=holes, position_tol=position, pocket_without_radius=is_pocket and radius is None,
+        element_id=element_id,
+        fids=[f.fid for f in features],
+        rows=rows,
+        depth=op_depth(shop, geometry, rows, features),
+        closed_width=width,
+        corner_radius=radius,
+        holes=holes,
+        position_tol=position,
+        pocket_without_radius=is_pocket and radius is None,
     )
 
 
-def op_facts(shop: Shop, geometry: GeometryReport, requirement_ids: list[str], fids: list[str],
-             actions: list[str]) -> OpFacts:
+def op_facts(
+    shop: Shop, geometry: GeometryReport, requirement_ids: list[str], fids: list[str], actions: list[str]
+) -> OpFacts:
     """Собирает факты операции из её строк A02, элементов STEP и текста переходов A05_03.
 
     Элементы группируются по `element_id` A02; элементы STEP привязываются к ним по связям A2.
@@ -210,9 +238,8 @@ def op_facts(shop: Shop, geometry: GeometryReport, requirement_ids: list[str], f
             items.append(element_facts(shop, geometry, feature.fid, [], [feature]))
 
     side = "+Z"
-    if any(f.access_dirs and "+Z" not in f.access_dirs and "-Z" in f.access_dirs for f in features):
+    if any(f.access_dirs and "+Z" not in f.access_dirs and "-Z" in f.access_dirs for f in features) or any(
+        re.search(r"доступ\w* к поверхност\w* [A-ZА-Я]\b", a, re.IGNORECASE) for a in actions
+    ):
         side = "-Z"
-    elif any(re.search(r"доступ\w* к поверхност\w* [A-ZА-Я]\b", a, re.IGNORECASE) for a in actions):
-        side = "-Z"
-    return OpFacts(rows=rows, features=features, depth=op_depth(shop, geometry, rows, features),
-                   items=items, side=side)
+    return OpFacts(rows=rows, features=features, depth=op_depth(shop, geometry, rows, features), items=items, side=side)

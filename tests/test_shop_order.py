@@ -61,7 +61,9 @@ def test_archive_is_an_order(order):
     """Архив разбирается как заказ: пять деталей с тремя файлами и пять справочников цеха на весь заказ."""
     _, archive, _ = order
     parts, shop, skipped = split_archive(archive.read_bytes())
-    assert [part.label for part in parts] == list(PARTS) and all(len(part.files) == 3 and not part.missing for part in parts)
+    assert [part.label for part in parts] == list(PARTS) and all(
+        len(part.files) == 3 and not part.missing for part in parts
+    )
     assert len(shop) == len(SHOP) and skipped == []
 
 

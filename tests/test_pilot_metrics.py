@@ -1,39 +1,54 @@
+"""Показатели заводского пилота (scripts/pilot_metrics.py) на SYNTHETIC-журналах."""
+
 from scripts.pilot_metrics import Pilot, measure
 
 
 def test_pilot_counts_spent_time_on_fallback_and_rejected_attempt():
-    pilot = Pilot.model_validate({
-        "data_type": "SYNTHETIC",
-        "economics": {
-            "labor_rub_per_hour": 120,
-            "monthly_accepted": {"rerun": 10},
-            "monthly_fixed_rub": 100,
-            "setup_rub": 200,
-        },
-        "cases": [
-            {
-                "id": "accepted",
-                "phase": "rerun",
-                "eligible": True,
-                "manual": {"accepted": True, "active_minutes": 60, "elapsed_minutes": 90, "variable_cost_rub": 0},
-                "cncplan": {
-                    "accepted": True, "active_minutes": 20, "elapsed_minutes": 45, "variable_cost_rub": 2,
-                    "manual_fallback": True, "readiness": "ready", "draft_review": "critical_changes",
-                },
+    """Время ручной доработки и отклонённой попытки входит в затраты на принятый комплект."""
+    pilot = Pilot.model_validate(
+        {
+            "data_type": "SYNTHETIC",
+            "economics": {
+                "labor_rub_per_hour": 120,
+                "monthly_accepted": {"rerun": 10},
+                "monthly_fixed_rub": 100,
+                "setup_rub": 200,
             },
-            {
-                "id": "rejected",
-                "phase": "rerun",
-                "eligible": True,
-                "manual": {"accepted": False, "active_minutes": 30, "elapsed_minutes": 45, "variable_cost_rub": 0},
-                "cncplan": {
-                    "accepted": False, "active_minutes": 10, "elapsed_minutes": 20, "variable_cost_rub": 3,
-                    "manual_fallback": False, "readiness": "blocked", "draft_review": "no_draft",
+            "cases": [
+                {
+                    "id": "accepted",
+                    "phase": "rerun",
+                    "eligible": True,
+                    "manual": {"accepted": True, "active_minutes": 60, "elapsed_minutes": 90, "variable_cost_rub": 0},
+                    "cncplan": {
+                        "accepted": True,
+                        "active_minutes": 20,
+                        "elapsed_minutes": 45,
+                        "variable_cost_rub": 2,
+                        "manual_fallback": True,
+                        "readiness": "ready",
+                        "draft_review": "critical_changes",
+                    },
                 },
-            },
-            {"id": "unsupported", "phase": "rerun", "eligible": False},
-        ],
-    })
+                {
+                    "id": "rejected",
+                    "phase": "rerun",
+                    "eligible": True,
+                    "manual": {"accepted": False, "active_minutes": 30, "elapsed_minutes": 45, "variable_cost_rub": 0},
+                    "cncplan": {
+                        "accepted": False,
+                        "active_minutes": 10,
+                        "elapsed_minutes": 20,
+                        "variable_cost_rub": 3,
+                        "manual_fallback": False,
+                        "readiness": "blocked",
+                        "draft_review": "no_draft",
+                    },
+                },
+                {"id": "unsupported", "phase": "rerun", "eligible": False},
+            ],
+        }
+    )
 
     report = measure(pilot)
     rerun = report["phases"]["rerun"]
@@ -49,16 +64,28 @@ def test_pilot_counts_spent_time_on_fallback_and_rejected_attempt():
 
 
 def test_missing_cost_and_pairs_are_not_zero():
-    report = measure(Pilot.model_validate({
-        "data_type": "SYNTHETIC",
-        "economics": {"labor_rub_per_hour": 120, "monthly_accepted": {"run": 2}},
-        "cases": [{
-            "id": "unpaired",
-            "phase": "run",
-            "eligible": True,
-            "cncplan": {"accepted": True, "active_minutes": 20, "elapsed_minutes": 45, "manual_fallback": False},
-        }],
-    }))
+    """Нет стоимости или парных замеров — показатель None, а не ноль."""
+    report = measure(
+        Pilot.model_validate(
+            {
+                "data_type": "SYNTHETIC",
+                "economics": {"labor_rub_per_hour": 120, "monthly_accepted": {"run": 2}},
+                "cases": [
+                    {
+                        "id": "unpaired",
+                        "phase": "run",
+                        "eligible": True,
+                        "cncplan": {
+                            "accepted": True,
+                            "active_minutes": 20,
+                            "elapsed_minutes": 45,
+                            "manual_fallback": False,
+                        },
+                    }
+                ],
+            }
+        )
+    )
 
     assert report["phases"]["run"]["cncplan"]["cost_rub_per_accepted_before_fixed"] is None
     assert report["phases"]["run"]["critical_false_ready"]["rate"] is None

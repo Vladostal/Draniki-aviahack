@@ -26,14 +26,20 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Pnt
 from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Shape
-from OCP.gp import gp_Pnt
 
 from cncplan.agents.a2_geometry.brep import AXES, Bounds, extract_geometry, read_solid, subshapes
 from cncplan.io.kit_loader import (
-    COMMON_DIRECTORY, files_under, participant_path, read_order, read_table, single_file, source_ref,
+    COMMON_DIRECTORY,
+    files_under,
+    participant_path,
+    read_order,
+    read_table,
+    single_file,
+    source_ref,
 )
 
 from .summary import payload, read_json
@@ -76,7 +82,8 @@ def triangles(shape: TopoDS_Shape, origin: tuple[float, float, float], deflectio
         for index in range(1, poly.NbNodes() + 1):
             point = poly.Node(index).Transformed(transform)
             positions.extend(
-                round(value - shift, DIGITS) for value, shift in zip((point.X(), point.Y(), point.Z()), origin)
+                round(value - shift, DIGITS)
+                for value, shift in zip((point.X(), point.Y(), point.Z()), origin, strict=True)
             )
         flip = face.Orientation() == TopAbs_REVERSED
         for index in range(1, poly.NbTriangles() + 1):
@@ -101,10 +108,10 @@ def blank_box(bbox: tuple[float, float, float], blank: dict | None) -> dict | No
     """
     if not blank:
         return None
-    size = [max(float(blank[axis]), extent) for axis, extent in zip(AXES, bbox)]
+    size = [max(float(blank[axis]), extent) for axis, extent in zip(AXES, bbox, strict=True)]
     return {
-        "size": dict(zip(AXES, size)),
-        "origin": [round(-(full - extent) / 2, DIGITS) for full, extent in zip(size, bbox)],
+        "size": dict(zip(AXES, size, strict=True)),
+        "origin": [round(-(full - extent) / 2, DIGITS) for full, extent in zip(size, bbox, strict=True)],
     }
 
 
@@ -124,30 +131,33 @@ def build_model(step: Path, blank: dict | None) -> dict:
         voids = cut.Shape() if cut.IsDone() else None
         features = []
         for index, element in enumerate(geometry.elements, 1):
-            lower = tuple(low + shift for low, shift in zip(element.bounds.lower, part.lower))
-            upper = tuple(high + shift for high, shift in zip(element.bounds.upper, part.lower))
+            lower = tuple(low + shift for low, shift in zip(element.bounds.lower, part.lower, strict=True))
+            upper = tuple(high + shift for high, shift in zip(element.bounds.upper, part.lower, strict=True))
             if element.kind == "boss":
                 # Бобышка — оставленный материал: снимается слой вокруг неё во весь план детали
                 # на высоте бобышки, а не объём внутри её габарита
                 lower = (part.lower[0], part.lower[1], lower[2])
                 upper = (part.upper[0], part.upper[1], upper[2])
             mesh = None
-            if voids is not None and all(high - low > 1e-6 for low, high in zip(lower, upper)):
+            if voids is not None and all(high - low > 1e-6 for low, high in zip(lower, upper, strict=True)):
                 common = BRepAlgoAPI_Common(voids, box(lower, upper))
                 if common.IsDone():
                     mesh = triangles(common.Shape(), part.lower, deflection)
-            features.append({
-                "fid": f"F{index:03d}", "kind": element.kind,
-                "mesh": mesh if mesh and mesh["indices"] else None,
-                "bounds": {
-                    "lower": [round(value, DIGITS) for value in element.bounds.lower],
-                    "upper": [round(value, DIGITS) for value in element.bounds.upper],
-                },
-                "access_dirs": list(element.access_dirs),
-            })
+            features.append(
+                {
+                    "fid": f"F{index:03d}",
+                    "kind": element.kind,
+                    "mesh": mesh if mesh and mesh["indices"] else None,
+                    "bounds": {
+                        "lower": [round(value, DIGITS) for value in element.bounds.lower],
+                        "upper": [round(value, DIGITS) for value in element.bounds.upper],
+                    },
+                    "access_dirs": list(element.access_dirs),
+                }
+            )
         model = {
             "sha256": digest,
-            "bbox": {axis: round(extent, DIGITS) for axis, extent in zip(AXES, size)},
+            "bbox": {axis: round(extent, DIGITS) for axis, extent in zip(AXES, size, strict=True)},
             "blank": blank_box(size, blank),
             "part": triangles(solid, part.lower, deflection),
             "features": features,
@@ -228,12 +238,19 @@ def route_steps(run_dir: Path, requirements: dict[str, dict[str, str]]) -> list[
                     axes.append(axis)
         removed.update(cut)
         faced.update(axes)
-        steps.append({
-            "seq": op.get("seq"), "op_code": op.get("op_code"), "name": op.get("name"),
-            "machine_id": op.get("machine_id"), "status": op.get("status"),
-            "features": features, "cut": cut, "axes": sorted(axes),
-            "kind": step_kind(op, machine, cut, axes),
-        })
+        steps.append(
+            {
+                "seq": op.get("seq"),
+                "op_code": op.get("op_code"),
+                "name": op.get("name"),
+                "machine_id": op.get("machine_id"),
+                "status": op.get("status"),
+                "features": features,
+                "cut": cut,
+                "axes": sorted(axes),
+                "kind": step_kind(op, machine, cut, axes),
+            }
+        )
     return steps
 
 

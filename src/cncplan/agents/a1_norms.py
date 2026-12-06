@@ -10,12 +10,23 @@ from cncplan.contracts.norms import NormsReport, Rule
 from cncplan.io.kit_loader import Kit
 
 RULE_AREAS = {
-    "N01": ("cards",), "N02": ("route_card",), "N03": ("process_card",),
-    "N04": ("inspection_card",), "N05": ("sketch",), "N06": ("setup",),
-    "N07": ("forecast",), "U01": ("geometry",), "U02": ("inspection_card",),
-    "U03": ("machine_choice",), "U04": ("route",), "U05": ("process_card",),
-    "U06": ("input",), "U07": ("forecast",), "U08": ("forecast",),
-    "U09": ("forecast",), "U10": ("forecast",),
+    "N01": ("cards",),
+    "N02": ("route_card",),
+    "N03": ("process_card",),
+    "N04": ("inspection_card",),
+    "N05": ("sketch",),
+    "N06": ("setup",),
+    "N07": ("forecast",),
+    "U01": ("geometry",),
+    "U02": ("inspection_card",),
+    "U03": ("machine_choice",),
+    "U04": ("route",),
+    "U05": ("process_card",),
+    "U06": ("input",),
+    "U07": ("forecast",),
+    "U08": ("forecast",),
+    "U09": ("forecast",),
+    "U10": ("forecast",),
 }
 RULE_CHECKS = {"U03": "machine_eligible", "U04": "sequence_and_control"}
 FORECAST_RULES = {"N07", "U07", "U08", "U09", "U10"}
@@ -51,7 +62,10 @@ def applicability(rule_id: str, kit: Kit, sketch: bool) -> tuple[bool, str]:
         if rule_id == "U02":
             if not (limits or maxima):
                 return False, "в A02 нет отклонений и предельных значений «_макс»"
-            return True, f"в A02 строк с отклонениями: {len(limits)}, с «_макс»: {len(maxima)} — предельные размеры по U02"
+            return (
+                True,
+                f"в A02 строк с отклонениями: {len(limits)}, с «_макс»: {len(maxima)} — предельные размеры по U02",
+            )
         if not measured:
             return False, "в A02 не назначены средства контроля (measurement_id)"
         return True, f"в A02 строк со средством контроля (measurement_id): {len(measured)} — нужна ОК ТК"
@@ -62,7 +76,10 @@ def applicability(rule_id: str, kit: Kit, sketch: bool) -> tuple[bool, str]:
         return True, f"в A05_02 несколько допустимых станков у {', '.join(several)}: выбор по доступности и риску"
     if rule_id == "N06":
         bases = sorted({row["nominal_or_limit"] for row in rows if row["parameter"].casefold() == "обозначение базы"})
-        return True, f"в A02 заданы базы {', '.join(bases)}" if bases else "в A02 базы не обозначены: базирование по установу"
+        return (
+            True,
+            f"в A02 заданы базы {', '.join(bases)}" if bases else "в A02 базы не обозначены: базирование по установу",
+        )
     if rule_id in {"N01", "N02", "U04"}:
         return True, f"маршрут строится по операциям A05_02 с нормами времени (операций: {len(kit.operations)})"
     if rule_id in {"N03", "U05"}:
@@ -94,28 +111,39 @@ def run(kit: Kit, *, sketch: bool = False) -> Envelope[NormsReport]:
         if rule_id in seen:
             raise ValueError(f"A04: повторяется пункт {rule_id}")
         seen.add(rule_id)
-        fields = dict(
-            rule_id=rule_id, source=source.at(rule_id), text_excerpt=text,
-            applies_to=list(RULE_AREAS.get(rule_id, ())), check_id=RULE_CHECKS.get(rule_id),
-        )
+        fields = {
+            "rule_id": rule_id,
+            "source": source.at(rule_id),
+            "text_excerpt": text,
+            "applies_to": list(RULE_AREAS.get(rule_id, ())),
+            "check_id": RULE_CHECKS.get(rule_id),
+        }
         if rule_id not in RULE_AREAS:
             unencoded.append(Rule(**fields, status="unencoded", reason="Требуется проверка технологом"))
-            questions.append(Question(
-                qid=f"A1-{rule_id}", origin_agent="A1", severity="warn",
-                text=f"В A04 новый пункт {rule_id}: «{text[:120]}». Программа его не учитывает.",
-                what_to_clarify=f"Как пункт {rule_id} влияет на маршрут, ОК или контроль.",
-                default_assumed=f"Пункт {rule_id} не применяется к расчёту.",
-            ))
+            questions.append(
+                Question(
+                    qid=f"A1-{rule_id}",
+                    origin_agent="A1",
+                    severity="warn",
+                    text=f"В A04 новый пункт {rule_id}: «{text[:120]}». Программа его не учитывает.",
+                    what_to_clarify=f"Как пункт {rule_id} влияет на маршрут, ОК или контроль.",
+                    default_assumed=f"Пункт {rule_id} не применяется к расчёту.",
+                )
+            )
             continue
         expected = IMPLEMENTED_RULES.get(rule_id)
         if expected and sha256(" ".join(text.casefold().split()).encode()).hexdigest() != expected:
             unencoded.append(Rule(**fields, status="unencoded", reason="Изменился текст реализованного правила"))
-            questions.append(Question(
-                qid=f"A1-changed-{rule_id}", origin_agent="A1", severity="warn",
-                text=f"Текст {rule_id} отличается от версии A04, по которой реализован расчёт.",
-                what_to_clarify=f"Подтвердить применимость текущего алгоритма к новой редакции {rule_id}.",
-                default_assumed="Документы выпущены по прежней политике и требуют проверки.",
-            ))
+            questions.append(
+                Question(
+                    qid=f"A1-changed-{rule_id}",
+                    origin_agent="A1",
+                    severity="warn",
+                    text=f"Текст {rule_id} отличается от версии A04, по которой реализован расчёт.",
+                    what_to_clarify=f"Подтвердить применимость текущего алгоритма к новой редакции {rule_id}.",
+                    default_assumed="Документы выпущены по прежней политике и требуют проверки.",
+                )
+            )
             continue
         applicable, reason = applicability(rule_id, kit, sketch)
         if applicable:
@@ -123,13 +151,20 @@ def run(kit: Kit, *, sketch: bool = False) -> Envelope[NormsReport]:
         else:
             not_applicable.append(Rule(**fields, status="not_applicable", reason=reason))
     for rule_id in sorted(IMPLEMENTED_RULES.keys() - seen):
-        questions.append(Question(
-            qid=f"A1-missing-{rule_id}", origin_agent="A1", severity="blocker",
-            text=f"В A04 отсутствует необходимый пункт {rule_id}.",
-            what_to_clarify=f"Предоставить A04 с пунктом {rule_id}.",
-            default_assumed="Прогон останавливается до исправления A04.",
-        ))
+        questions.append(
+            Question(
+                qid=f"A1-missing-{rule_id}",
+                origin_agent="A1",
+                severity="blocker",
+                text=f"В A04 отсутствует необходимый пункт {rule_id}.",
+                what_to_clarify=f"Предоставить A04 с пунктом {rule_id}.",
+                default_assumed="Прогон останавливается до исправления A04.",
+            )
+        )
     return Envelope[NormsReport](
-        agent="A1", version="0.3", sources=[source], questions=questions,
+        agent="A1",
+        version="0.3",
+        sources=[source],
+        questions=questions,
         payload=NormsReport(rules=rules, not_applicable=not_applicable, unencoded=unencoded),
     )

@@ -18,11 +18,11 @@ from pathlib import Path
 
 from cncplan.agents.a2_geometry.brep import AXES, Element, extract_geometry
 from cncplan.agents.a2_geometry.matching import (
+    EITHER_END_Z,
     MATCH_TOLERANCE_MM,
     dimension,
     element_kinds,
     end_axis,
-    EITHER_END_Z,
     match,
     required_side,
     subgroups,
@@ -33,19 +33,40 @@ from cncplan.orchestrator.checks import check_kit as shop_issues
 # Версия правил проверки: меняется — кэш прежних проверок не используется.
 CHECK_VERSION = "2"
 # Столбцы A02, без которых требование не прочитать (как при загрузке комплекта, web/uploads.py).
-A02_COLUMNS = ("requirement_id", "part_id", "element_id", "feature_type", "parameter", "nominal_or_limit",
-               "lower_deviation", "upper_deviation")
+A02_COLUMNS = (
+    "requirement_id",
+    "part_id",
+    "element_id",
+    "feature_type",
+    "parameter",
+    "nominal_or_limit",
+    "lower_deviation",
+    "upper_deviation",
+)
 # Столбцы A02, которые по U06 должны быть числами с точкой.
 NUMERIC_COLUMNS = ("x_mm", "y_mm", "z_mm", "lower_deviation", "upper_deviation")
 # Имена размеров элемента STEP для текста находки.
 DIM_TITLES = {
-    "dia": "диаметр", "depth": "глубина", "width": "ширина от торца", "size": "размер фаски",
-    "height": "высота", "width_x": "ширина X", "length_y": "длина Y", "corner_radius": "радиус скруглений",
+    "dia": "диаметр",
+    "depth": "глубина",
+    "width": "ширина от торца",
+    "size": "размер фаски",
+    "height": "высота",
+    "width_x": "ширина X",
+    "length_y": "длина Y",
+    "corner_radius": "радиус скруглений",
 }
 KIND_TITLES = {
-    "through_hole": "сквозное отверстие", "blind_hole": "глухое отверстие", "counterbore": "цековка",
-    "chamfer": "фаска", "pocket": "карман", "slot": "паз", "step": "уступ", "bottom_step": "уступ дна",
-    "boss": "бобышка", "unknown": "нераспознанный элемент",
+    "through_hole": "сквозное отверстие",
+    "blind_hole": "глухое отверстие",
+    "counterbore": "цековка",
+    "chamfer": "фаска",
+    "pocket": "карман",
+    "slot": "паз",
+    "step": "уступ",
+    "bottom_step": "уступ дна",
+    "boss": "бобышка",
+    "unknown": "нераспознанный элемент",
 }
 
 
@@ -54,8 +75,15 @@ def fmt(value: float) -> str:
     return f"{round(value, 3):g}"
 
 
-def finding(level: str, text: str, file: str = "", row: str = "", column: str = "",
-            csv: str | None = None, step: str | None = None) -> dict:
+def finding(
+    level: str,
+    text: str,
+    file: str = "",
+    row: str = "",
+    column: str = "",
+    csv: str | None = None,
+    step: str | None = None,
+) -> dict:
     """Одна находка проверки."""
     return {"level": level, "text": text, "file": file, "row": row, "column": column, "csv": csv, "step": step}
 
@@ -84,8 +112,15 @@ def check_rows(name: str, rows: list[dict[str, str]]) -> list[dict]:
         if not rid:
             found.append(finding("error", "Строка без requirement_id", name, column="requirement_id"))
         elif count > 1:
-            found.append(finding("error", f"{rid} встречается {count} раза: обозначение требования должно быть единственным",
-                                 name, rid, "requirement_id"))
+            found.append(
+                finding(
+                    "error",
+                    f"{rid} встречается {count} раза: обозначение требования должно быть единственным",
+                    name,
+                    rid,
+                    "requirement_id",
+                )
+            )
     for row in rows:
         rid = row.get("requirement_id", "")
         if not (row.get("element_id") or "").strip():
@@ -94,24 +129,45 @@ def check_rows(name: str, rows: list[dict[str, str]]) -> list[dict]:
         for column in NUMERIC_COLUMNS:
             value, problem = parse_number(row.get(column))
             if problem:
-                found.append(finding("error", f"{rid}: {column} = «{row.get(column)}»: {problem}", name, rid, column,
-                                     csv=row.get(column)))
+                found.append(
+                    finding(
+                        "error",
+                        f"{rid}: {column} = «{row.get(column)}»: {problem}",
+                        name,
+                        rid,
+                        column,
+                        csv=row.get(column),
+                    )
+                )
             values[column] = value
         parameter = (row.get("parameter") or "").casefold()
         numeric_parameter = dimension(parameter) or parameter.startswith(("x_", "y_", "z_", "габарит", "толщина"))
         if numeric_parameter:
             _, problem = parse_number(row.get("nominal_or_limit"))
             if problem or not (row.get("nominal_or_limit") or "").strip():
-                found.append(finding(
-                    "error", f"{rid}: {row.get('parameter')} = «{row.get('nominal_or_limit', '')}»: "
-                    f"{problem or 'номинал не указан'}", name, rid, "nominal_or_limit", csv=row.get("nominal_or_limit"),
-                ))
+                found.append(
+                    finding(
+                        "error",
+                        f"{rid}: {row.get('parameter')} = «{row.get('nominal_or_limit', '')}»: "
+                        f"{problem or 'номинал не указан'}",
+                        name,
+                        rid,
+                        "nominal_or_limit",
+                        csv=row.get("nominal_or_limit"),
+                    )
+                )
         low, high = values["lower_deviation"], values["upper_deviation"]
         if low is not None and high is not None and low > high:
-            found.append(finding(
-                "error", f"{rid}: нижнее отклонение {fmt(low)} больше верхнего {fmt(high)}", name, rid,
-                "lower_deviation", csv=f"{fmt(low)} / {fmt(high)}",
-            ))
+            found.append(
+                finding(
+                    "error",
+                    f"{rid}: нижнее отклонение {fmt(low)} больше верхнего {fmt(high)}",
+                    name,
+                    rid,
+                    "lower_deviation",
+                    csv=f"{fmt(low)} / {fmt(high)}",
+                )
+            )
     return found
 
 
@@ -165,8 +221,11 @@ def numeric_only(requirements: dict[str, dict[str, str]]) -> dict[str, dict[str,
         row = dict(row)
         for column in (*NUMERIC_COLUMNS, "nominal_or_limit"):
             _, problem = parse_number(row.get(column))
-            if problem and (column != "nominal_or_limit" or dimension((row.get("parameter") or "").casefold())
-                            or (row.get("parameter") or "").casefold().startswith(("x_", "y_", "z_", "габарит", "толщина"))):
+            if problem and (
+                column != "nominal_or_limit"
+                or dimension((row.get("parameter") or "").casefold())
+                or (row.get("parameter") or "").casefold().startswith(("x_", "y_", "z_", "габарит", "толщина"))
+            ):
                 row[column] = ""
         clean[rid] = row
     return clean
@@ -184,7 +243,8 @@ def near_features(features: dict[str, Element], rows: list[dict[str, str]]) -> s
     if point is None:
         return set()
     return {
-        fid for fid, element in features.items()
+        fid
+        for fid, element in features.items()
         if element.bounds.lower[0] - MATCH_TOLERANCE_MM <= point[0] <= element.bounds.upper[0] + MATCH_TOLERANCE_MM
         and element.bounds.lower[1] - MATCH_TOLERANCE_MM <= point[1] <= element.bounds.upper[1] + MATCH_TOLERANCE_MM
     }
@@ -220,27 +280,47 @@ def check_geometry(kit: Kit) -> tuple[list[dict], tuple[float, float, float]]:
             continue
         types = {row["feature_type"].casefold() for row in rows}
         if "габарит" in types:
-            size = dict(zip(("габарит_x", "габарит_y", "толщина_z"), geometry.part.size()))
+            size = dict(zip(("габарит_x", "габарит_y", "толщина_z"), geometry.part.size(), strict=True))
             for row in rows:
                 measured = size.get(row["parameter"].casefold())
                 nominal, _ = parse_number(row.get("nominal_or_limit"))
                 if measured is None and row["requirement_id"] in unmatched:
-                    found.append(finding(
-                        "error", f"{row['requirement_id']}: параметр габарита «{row['parameter']}» не распознан "
-                        "(ожидается Габарит_X, Габарит_Y или Толщина_Z)", a02, row["requirement_id"], "parameter",
-                        csv=row["parameter"],
-                    ))
+                    found.append(
+                        finding(
+                            "error",
+                            f"{row['requirement_id']}: параметр габарита «{row['parameter']}» не распознан "
+                            "(ожидается Габарит_X, Габарит_Y или Толщина_Z)",
+                            a02,
+                            row["requirement_id"],
+                            "parameter",
+                            csv=row["parameter"],
+                        )
+                    )
                     continue
                 if measured is not None and nominal is not None and abs(measured - nominal) > MATCH_TOLERANCE_MM:
-                    found.append(finding(
-                        "error", f"{row['requirement_id']} {row['parameter']}: в CSV {fmt(nominal)} мм, "
-                        f"в STEP {fmt(measured)} мм", a02, row["requirement_id"], "nominal_or_limit",
-                        csv=fmt(nominal), step=fmt(measured),
-                    ))
+                    found.append(
+                        finding(
+                            "error",
+                            f"{row['requirement_id']} {row['parameter']}: в CSV {fmt(nominal)} мм, "
+                            f"в STEP {fmt(measured)} мм",
+                            a02,
+                            row["requirement_id"],
+                            "nominal_or_limit",
+                            csv=fmt(nominal),
+                            step=fmt(measured),
+                        )
+                    )
             continue
         if "базовая поверхность" in types:
-            found.append(finding("warn", f"{element_id}: {result.reasons.get(element_id, 'база не распознана')}",
-                                 a02, ", ".join(sorted(row["requirement_id"] for row in rows)), "element_id"))
+            found.append(
+                finding(
+                    "warn",
+                    f"{element_id}: {result.reasons.get(element_id, 'база не распознана')}",
+                    a02,
+                    ", ".join(sorted(row["requirement_id"] for row in rows)),
+                    "element_id",
+                )
+            )
             continue
         for subgroup in subgroups(rows):
             if not any(row["requirement_id"] in unmatched for row in subgroup):
@@ -252,46 +332,82 @@ def check_geometry(kit: Kit) -> tuple[list[dict], tuple[float, float, float]]:
                 # Вид не из словаря A2 («Расточка»): A2 эти строки не свяжет — ошибка в столбце feature_type.
                 # Строки без вида в группе с распознаваемым видом (шероховатость, допуск формы) сюда не попадают
                 if all(row["requirement_id"] in unmatched for row in subgroup):
-                    found.append(finding(
-                        "error", f"{element_id} «{title}» ({ids}): {result.reasons.get(element_id) or 'вид элемента не распознаётся A2'}",
-                        a02, ids, "feature_type", csv=title,
-                    ))
+                    reason = result.reasons.get(element_id) or "вид элемента не распознаётся A2"
+                    found.append(
+                        finding(
+                            "error",
+                            f"{element_id} «{title}» ({ids}): {reason}",
+                            a02,
+                            ids,
+                            "feature_type",
+                            csv=title,
+                        )
+                    )
                     # Элемент STEP в этом месте, скорее всего, и есть этот элемент: «лишним» его не называем
                     claimed.update(near_features(features, subgroup))
                 continue
             side = required_side(subgroup)
             options = [
-                (compare(feature, subgroup), fid, feature) for fid, feature in features.items()
+                (compare(feature, subgroup), fid, feature)
+                for fid, feature in features.items()
                 if feature.kind in kinds and (not side or side in feature.access_dirs)
             ]
             if not options:
-                found.append(finding(
-                    "error", f"{element_id} «{title}» ({ids}): в STEP нет элемента такого вида"
-                    + (f" с доступом {side}" if side else ""), a02, ids, "feature_type", csv=title, step="нет",
-                ))
+                found.append(
+                    finding(
+                        "error",
+                        f"{element_id} «{title}» ({ids}): в STEP нет элемента такого вида"
+                        + (f" с доступом {side}" if side else ""),
+                        a02,
+                        ids,
+                        "feature_type",
+                        csv=title,
+                        step="нет",
+                    )
+                )
                 continue
-            (location, differences), fid, feature = min(options, key=lambda item: (item[0][0], len(item[0][1])))
+            (_, differences), fid, feature = min(options, key=lambda item: (item[0][0], len(item[0][1])))
             claimed.add(fid)
             if not differences:
-                found.append(finding("warn", f"{element_id} «{title}» ({ids}): {result.reasons.get(element_id, 'связь не однозначна')}",
-                                     a02, ids, "element_id"))
+                found.append(
+                    finding(
+                        "warn",
+                        f"{element_id} «{title}» ({ids}): {result.reasons.get(element_id, 'связь не однозначна')}",
+                        a02,
+                        ids,
+                        "element_id",
+                    )
+                )
                 continue
             for row, column, expected, measured in differences:
                 what = row["parameter"] if column == "nominal_or_limit" else column
-                found.append(finding(
-                    "error", f"{row['requirement_id']} {element_id} «{title}», {what}: в CSV {fmt(expected)} мм, "
-                    f"в STEP {fmt(measured)} мм ({describe(fid, feature)})",
-                    a02, row["requirement_id"], column, csv=fmt(expected), step=fmt(measured),
-                ))
+                found.append(
+                    finding(
+                        "error",
+                        f"{row['requirement_id']} {element_id} «{title}», {what}: в CSV {fmt(expected)} мм, "
+                        f"в STEP {fmt(measured)} мм ({describe(fid, feature)})",
+                        a02,
+                        row["requirement_id"],
+                        column,
+                        csv=fmt(expected),
+                        step=fmt(measured),
+                    )
+                )
     for fid in result.unmatched_features:
         if fid in claimed:
             continue
         element = features[fid]
         dims = ", ".join(f"{DIM_TITLES.get(name, name)} {fmt(value)}" for name, value in element.dims.items())
-        found.append(finding(
-            "warn", f"В STEP есть {describe(fid, element)}" + (f" ({dims} мм)" if dims else "")
-            + ", а в CSV требований строк для него нет", step_name, step=fid,
-        ))
+        found.append(
+            finding(
+                "warn",
+                f"В STEP есть {describe(fid, element)}"
+                + (f" ({dims} мм)" if dims else "")
+                + ", а в CSV требований строк для него нет",
+                step_name,
+                step=fid,
+            )
+        )
     return found, tuple(geometry.part.size())
 
 
@@ -302,22 +418,34 @@ def check_order(kit: Kit, part_size: tuple[float, float, float] | None) -> list[
     blank = kit.order.blank
     if part_size is not None:
         blank_sizes, part_sizes = sorted((blank.x, blank.y, blank.z)), sorted(part_size)
-        if any(b < p - MATCH_TOLERANCE_MM for b, p in zip(blank_sizes, part_sizes)):
-            found.append(finding(
-                "error", f"Заготовка {fmt(blank.x)}×{fmt(blank.y)}×{fmt(blank.z)} мм меньше детали "
-                f"{'×'.join(fmt(size) for size in part_size)} мм", order_name, "заготовка",
-                csv=f"{fmt(blank.x)}×{fmt(blank.y)}×{fmt(blank.z)}", step="×".join(fmt(size) for size in part_size),
-            ))
+        if any(b < p - MATCH_TOLERANCE_MM for b, p in zip(blank_sizes, part_sizes, strict=True)):
+            found.append(
+                finding(
+                    "error",
+                    f"Заготовка {fmt(blank.x)}×{fmt(blank.y)}×{fmt(blank.z)} мм меньше детали "
+                    f"{'×'.join(fmt(size) for size in part_size)} мм",
+                    order_name,
+                    "заготовка",
+                    csv=f"{fmt(blank.x)}×{fmt(blank.y)}×{fmt(blank.z)}",
+                    step="×".join(fmt(size) for size in part_size),
+                )
+            )
     # Режим подходит, только если материал в A06_02 совпадает с заданием дословно (без учёта регистра) —
     # так сравнивает A4 (feasibility: NO_MODE_FOR_MATERIAL)
     material = kit.order.material.strip().casefold()
     materials = {row.get("material", "").strip().casefold() for row in kit.modes.values()}
     if material and material not in materials:
-        found.append(finding(
-            "error", f"Материала «{kit.order.material}» нет в справочнике режимов A06_02 (есть: "
-            f"{', '.join(sorted(row.get('material', '') for row in kit.modes.values() if row.get('material'))) or 'пусто'}): "
-            "A4 не подберёт режимы, операции резания заблокируются", order_name, "материал", csv=kit.order.material,
-        ))
+        known = ", ".join(sorted(row.get("material", "") for row in kit.modes.values() if row.get("material")))
+        found.append(
+            finding(
+                "error",
+                f"Материала «{kit.order.material}» нет в справочнике режимов A06_02 (есть: {known or 'пусто'}): "
+                "A4 не подберёт режимы, операции резания заблокируются",
+                order_name,
+                "материал",
+                csv=kit.order.material,
+            )
+        )
     return found
 
 
@@ -331,8 +459,16 @@ def check_kit(folder: Path) -> dict:
     header, rows = read_table(kit.path("A02"))
     absent = [column for column in A02_COLUMNS if column not in header]
     if absent:
-        return summary([finding("error", f"В требованиях A02 нет столбцов {', '.join(absent)}", kit.path("A02").name,
-                                column=", ".join(absent))])
+        return summary(
+            [
+                finding(
+                    "error",
+                    f"В требованиях A02 нет столбцов {', '.join(absent)}",
+                    kit.path("A02").name,
+                    column=", ".join(absent),
+                )
+            ]
+        )
     findings = check_rows(kit.path("A02").name, rows)
     part_size = None
     try:
@@ -351,8 +487,13 @@ def summary(findings: list[dict]) -> dict:
     """Итог проверки: счётчики и находки, ошибки первыми."""
     findings = sorted(findings, key=lambda item: item["level"] != "error")
     errors = sum(item["level"] == "error" for item in findings)
-    return {"ok": errors == 0, "errors": errors, "warnings": len(findings) - errors, "findings": findings,
-            "version": CHECK_VERSION}
+    return {
+        "ok": errors == 0,
+        "errors": errors,
+        "warnings": len(findings) - errors,
+        "findings": findings,
+        "version": CHECK_VERSION,
+    }
 
 
 def kit_digest(folder: Path) -> str:

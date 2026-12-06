@@ -9,6 +9,8 @@ from .forecast import RiskLevel
 
 
 class Candidate(BaseModel):
+    """Станок-кандидат для операции: вердикт, причина отказа и риск A6, на которых он основан."""
+
     machine: str
     verdict: Literal["feasible", "chosen", "rejected"]
     reason_code: str | None = None
@@ -20,11 +22,15 @@ class Candidate(BaseModel):
 
 
 class RouteDecision(BaseModel):
+    """Пункты A04, по которым выбран станок, и то, как на выбор повлиял риск A6."""
+
     rule_ids: list[str]
     risk_effect: str | None = None
 
 
 class RouteOperation(BaseModel):
+    """Операция маршрута: элементы и строки A02, станок, статус, нормы времени и кандидаты."""
+
     key: str
     seq: str
     op_code: str | None
@@ -45,6 +51,8 @@ class RouteOperation(BaseModel):
 
 
 class RoutePlan(BaseModel):
+    """Отчёт A3: маршрут, номер итерации согласования с A4, партия и норма времени."""
+
     ops: list[RouteOperation]
     iteration: int
     batch_size: int
@@ -75,6 +83,8 @@ class Infeasibility(BaseModel):
 
 
 class ProcessPlan(BaseModel):
+    """Отчёт A4: операционные карты, карта технического контроля и отказы для A3."""
+
     model_config = ConfigDict(extra="allow")
 
     op_cards: list[dict]
@@ -83,6 +93,8 @@ class ProcessPlan(BaseModel):
 
 
 class DocsReport(BaseModel):
+    """Отчёт A5: выпущенные файлы документов и проверка ссылок МК на операционные карты."""
+
     model_config = ConfigDict(extra="allow")
 
     files: list[dict] = Field(min_length=1)

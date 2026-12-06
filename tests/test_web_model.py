@@ -38,9 +38,10 @@ def mesh_volume(mesh: dict) -> float:
     p, idx = mesh["positions"], mesh["indices"]
     total = 0.0
     for i in range(0, len(idx), 3):
-        a, b, c = (p[3 * k: 3 * k + 3] for k in idx[i: i + 3])
-        total += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-                  + a[2] * (b[0] * c[1] - b[1] * c[0]))
+        a, b, c = (p[3 * k : 3 * k + 3] for k in idx[i : i + 3])
+        total += (
+            a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+        )
     return total / 6
 
 
@@ -70,10 +71,19 @@ def runs(tmp_path_factory):
     """NP-03: базовый прогон и перезапуск без M01 и M02 (часть операций блокируется)."""
     root = tmp_path_factory.mktemp("model_runs")
     base = Path(cli("run", "--kit", DATA / "Команда_3", "--llm", "none", "--output", root)["run_dir"])
-    blocked = Path(cli(
-        "rerun", "--base", base, "--set", "A05_01.M01.available=no", "--set", "A05_01.M02.available=no",
-        "--llm", "none",
-    )["run_dir"])
+    blocked = Path(
+        cli(
+            "rerun",
+            "--base",
+            base,
+            "--set",
+            "A05_01.M01.available=no",
+            "--set",
+            "A05_01.M02.available=no",
+            "--llm",
+            "none",
+        )["run_dir"]
+    )
     return root, base, blocked
 
 
@@ -112,6 +122,7 @@ def test_model_api(runs):
     server = WebServer(("127.0.0.1", 0), root, DATA)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
+
         def get(path: str):
             conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=60)
             conn.request("GET", path)

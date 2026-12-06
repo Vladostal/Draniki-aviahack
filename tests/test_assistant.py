@@ -13,15 +13,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import test_web as tw
 
 from cncplan.assistant import agent, interface, offline
 from cncplan.assistant.db import INPUT_FILES, SCHEMA, build, snapshot
 from cncplan.assistant.export import ExportError, export, template
+from cncplan.assistant.sql import QueryError, query
 from cncplan.io.kit_loader import read_table
 from cncplan.web.uploads import classify
-from cncplan.assistant.sql import QueryError, query
-
-import test_web as tw
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "03_Новые_детали_и_чертежи"
 
@@ -35,6 +34,7 @@ def run(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def db(run) -> Path:
+    """База ассистента, собранная из прогона NP-03."""
     return build(run)
 
 
@@ -51,11 +51,21 @@ def test_db_has_run_data(run, db):
     assert build(run) == db  # повторно — та же база без пересборки
 
 
-@pytest.mark.parametrize("sql", [
-    "DELETE FROM run", "UPDATE operations SET machine_id = 'M01'", "DROP TABLE run", "SELECT 1; DROP TABLE run",
-    "ATTACH DATABASE 'x.db' AS x", "PRAGMA table_info(run)", "CREATE TABLE t (a)",
-    "WITH x AS (SELECT 1) INSERT INTO run SELECT * FROM run", "SELECT load_extension('evil')", "",
-])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM run",
+        "UPDATE operations SET machine_id = 'M01'",
+        "DROP TABLE run",
+        "SELECT 1; DROP TABLE run",
+        "ATTACH DATABASE 'x.db' AS x",
+        "PRAGMA table_info(run)",
+        "CREATE TABLE t (a)",
+        "WITH x AS (SELECT 1) INSERT INTO run SELECT * FROM run",
+        "SELECT load_extension('evil')",
+        "",
+    ],
+)
 def test_sql_is_read_only(db, sql):
     """Всё, кроме одного SELECT на чтение, отклоняется; база не меняется."""
     with pytest.raises(QueryError):
@@ -98,21 +108,24 @@ def test_export_whole_kit_and_errors(run):
         export(run, "МК.docx", "exe")
 
 
-@pytest.mark.parametrize("question, expect", [
-    ("Почему OP60 на этом станке?", "Почему:"),
-    ("Какие режимы на ОК-070?", "об/мин"),
-    ("Чем контролировать RQ-25?", "INS-04"),
-    ("Какой риск отказа у станков?", "уровень"),
-    ("Что заблокировано?", "Готовность"),
-    ("Сколько времени на партию?", "мин"),
-    ("Какие вопросы к технологу?", "A4-"),
-    ("Что значит правило U03?", "U03:"),
-    ("Какой сегодня курс доллара?", "Я отвечаю только по данным этого прогона"),
-    ("как примерно должен выглядить файл с Переходы", "transition_id, operation_id"),
-    ("Какие столбцы в CSV требований?", "requirement_id"),
-    ("Какие файлы нужны для своего комплекта?", "3D-модель STEP"),
-    ("Как должен выглядеть файл модели?", "STEP (.step или .stp)"),
-])
+@pytest.mark.parametrize(
+    "question, expect",
+    [
+        ("Почему OP60 на этом станке?", "Почему:"),
+        ("Какие режимы на ОК-070?", "об/мин"),
+        ("Чем контролировать RQ-25?", "INS-04"),
+        ("Какой риск отказа у станков?", "уровень"),
+        ("Что заблокировано?", "Готовность"),
+        ("Сколько времени на партию?", "мин"),
+        ("Какие вопросы к технологу?", "A4-"),
+        ("Что значит правило U03?", "U03:"),
+        ("Какой сегодня курс доллара?", "Я отвечаю только по данным этого прогона"),
+        ("как примерно должен выглядить файл с Переходы", "transition_id, operation_id"),
+        ("Какие столбцы в CSV требований?", "requirement_id"),
+        ("Какие файлы нужны для своего комплекта?", "3D-модель STEP"),
+        ("Как должен выглядеть файл модели?", "STEP (.step или .stp)"),
+    ],
+)
 def test_offline_answers_from_data(run, db, question, expect):
     """Офлайн-ответ по шаблону: текст из строк запросов, запросы показаны."""
     reply = offline.answer(run, db, question)
@@ -153,7 +166,10 @@ def test_input_template_is_accepted_by_upload(run, code):
 
 
 def test_offline_format_answer_gives_template(run, db):
-    """«Как выглядит файл переходов» — столбцы, строки прогона, правило U06 и шаблон; МК в PDF — по-прежнему документ."""
+    """«Как выглядит файл переходов» — столбцы, строки прогона, правило U06 и шаблон.
+
+    МК в PDF — по-прежнему документ.
+    """
     reply = offline.answer(run, db, "как примерно должен выглядить файл с Переходы")
     assert "по желанию" in reply.text and "U06" in reply.text
     assert reply.files and reply.files[0]["url"].endswith(".csv") and "/out/export/templates/" in reply.files[0]["url"]
@@ -177,6 +193,7 @@ def test_unverified_finds_invented_values():
 
 
 def block(kind: str, **fields):
+    """Блок ответа Anthropic: текст или вызов инструмента."""
     return SimpleNamespace(type=kind, **fields)
 
 
@@ -184,11 +201,13 @@ class FakeClient:
     """Подмена Anthropic: отдаёт заготовленные ответы по очереди и запоминает запросы."""
 
     def __init__(self, replies):
+        """Очередь заготовленных ответов и журнал запросов."""
         self.replies = list(replies)
         self.calls = []
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
 
     def create(self, **request):
+        """Подмена messages.create: запоминает запрос, отдаёт следующий ответ."""
         self.calls.append(request)
         return self.replies.pop(0)
 
@@ -200,6 +219,7 @@ class FakeClient:
 
 
 def scripted(monkeypatch, replies) -> FakeClient:
+    """Подставляет FakeClient и тестовый ключ вместо настоящего Anthropic."""
     client = FakeClient(replies)
     monkeypatch.setattr(agent, "Anthropic", lambda **kwargs: client)
     monkeypatch.setattr(agent, "settings", lambda: ("test-key", "claude-opus-5-5"))
@@ -207,10 +227,14 @@ def scripted(monkeypatch, replies) -> FakeClient:
 
 
 def sql_call(sql: str):
-    return SimpleNamespace(stop_reason="tool_use", content=[block("tool_use", id="t1", name="sql", input={"query": sql})])
+    """Ответ модели с вызовом инструмента sql."""
+    return SimpleNamespace(
+        stop_reason="tool_use", content=[block("tool_use", id="t1", name="sql", input={"query": sql})]
+    )
 
 
 def final(text: str):
+    """Итоговый текстовый ответ модели."""
     return SimpleNamespace(stop_reason="end_turn", content=[block("text", text=text)])
 
 
@@ -228,25 +252,32 @@ def test_grounded_answer_passes(monkeypatch, run):
 def test_invented_value_is_blocked(monkeypatch, run):
     """Выдуманное число: одна попытка переписать, затем ответ блокируется и не показывается."""
     sql = "SELECT machine_id FROM operations WHERE op_code = 'OP60'"
-    client = scripted(monkeypatch, [sql_call(sql), final("Стойкость T05 — 480 мин."), final("Стойкость T05 — 480 мин.")])
+    client = scripted(
+        monkeypatch, [sql_call(sql), final("Стойкость T05 — 480 мин."), final("Стойкость T05 — 480 мин.")]
+    )
     reply = agent.answer(run, [{"role": "user", "content": "Какая стойкость T05?"}])
     assert reply["blocked"] and "480" in reply["unverified"] and "480" not in reply["answer"]
-    notes = [m["content"] for m in client.calls[-1]["messages"] if m["role"] == "user" and isinstance(m["content"], str)]
+    notes = [
+        m["content"] for m in client.calls[-1]["messages"] if m["role"] == "user" and isinstance(m["content"], str)
+    ]
     assert any("значения, которых нет" in note for note in notes)
 
 
 def test_rewrite_after_check_passes(monkeypatch, run):
     """После замечания проверки модель убрала выдуманное — ответ показывается."""
     sql = "SELECT machine_id FROM operations WHERE op_code = 'OP60'"
-    scripted(monkeypatch, [sql_call(sql), final("Стойкость T05 — 480 мин."), final("В данных прогона стойкости T05 нет.")])
+    scripted(
+        monkeypatch, [sql_call(sql), final("Стойкость T05 — 480 мин."), final("В данных прогона стойкости T05 нет.")]
+    )
     reply = agent.answer(run, [{"role": "user", "content": "Какая стойкость T05?"}])
     assert not reply["blocked"] and "нет" in reply["answer"]
 
 
 def test_template_tool_gives_file(monkeypatch, run):
     """Инструмент input_template: шаблон приходит ссылкой, коды файлов не считаются выдуманными."""
-    call = SimpleNamespace(stop_reason="tool_use", content=[
-        block("tool_use", id="t1", name="input_template", input={"code": "A05_03"})])
+    call = SimpleNamespace(
+        stop_reason="tool_use", content=[block("tool_use", id="t1", name="input_template", input={"code": "A05_03"})]
+    )
     scripted(monkeypatch, [call, final("Шаблон A05_03 — файл ниже: поправьте и загрузите кнопкой «+».")])
     reply = agent.answer(run, [{"role": "user", "content": "Дай шаблон переходов"}])
     assert not reply["blocked"] and reply["files"][0]["name"] == "A05_03_Переходы.csv"
@@ -273,9 +304,15 @@ def test_assistant_api(monkeypatch, run):
     monkeypatch.setenv("CNCPLAN_ASSISTANT", "offline")
     server = tw.serve(run.parent, DATA)
     try:
-        status, _, body = tw.request(server, "POST", "/api/assistant", {
-            "run": run.name, "messages": [{"role": "user", "content": "Дай МК в Markdown"}],
-        })
+        status, _, body = tw.request(
+            server,
+            "POST",
+            "/api/assistant",
+            {
+                "run": run.name,
+                "messages": [{"role": "user", "content": "Дай МК в Markdown"}],
+            },
+        )
         reply = json.loads(body)
         assert status == 200 and reply["files"][0]["name"] == "МК.md"
         status, headers, _ = tw.request(server, "GET", reply["files"][0]["url"])
@@ -289,9 +326,19 @@ def test_assistant_api(monkeypatch, run):
 
 def test_blocked_run_has_no_batch_time(run):
     """SYNTHETIC: без M01 и M02 часть операций заблокирована — время партии не определено, а не сумма назначенных."""
-    blocked = Path(tw.cli(
-        "rerun", "--base", run, "--set", "A05_01.M01.available=no", "--set", "A05_01.M02.available=no", "--llm", "none",
-    )["run_dir"])
+    blocked = Path(
+        tw.cli(
+            "rerun",
+            "--base",
+            run,
+            "--set",
+            "A05_01.M01.available=no",
+            "--set",
+            "A05_01.M02.available=no",
+            "--llm",
+            "none",
+        )["run_dir"]
+    )
     db = build(blocked)
     total, assigned = query(db, "SELECT total_minutes, assigned_minutes FROM run")["rows"][0]
     assert total is None and assigned > 0
@@ -320,16 +367,19 @@ def test_kit_in_other_formats(run):
         server.server_close()
 
 
-@pytest.mark.parametrize("question, expect", [
-    ("Куда нажать, чтобы загрузить несколько деталей сразу?", "архив .zip"),
-    ("Как переключиться на другую деталь?", "вкладка «Детали»"),
-    ("Где убрать станок и пересчитать?", "«Условия пересчёта»"),
-    ("Где посмотреть, что изменилось после пересчёта?", "«Что изменилось»"),
-    ("Как открыть карты?", "ветка «Документы»"),
-    ("Где видно, откуда взято число?", "«Источники»"),
-    ("С чего начать?", "«Рассчитать»"),
-    ("Что тут вообще в окне?", "Окно из четырёх частей"),
-])
+@pytest.mark.parametrize(
+    "question, expect",
+    [
+        ("Куда нажать, чтобы загрузить несколько деталей сразу?", "архив .zip"),
+        ("Как переключиться на другую деталь?", "вкладка «Детали»"),
+        ("Где убрать станок и пересчитать?", "«Условия пересчёта»"),
+        ("Где посмотреть, что изменилось после пересчёта?", "«Что изменилось»"),
+        ("Как открыть карты?", "ветка «Документы»"),
+        ("Где видно, откуда взято число?", "«Источники»"),
+        ("С чего начать?", "«Рассчитать»"),
+        ("Что тут вообще в окне?", "Окно из четырёх частей"),
+    ],
+)
 def test_offline_explains_window(run, db, question, expect):
     """Вопрос об окне: готовый текст справки с надписями в «ёлочках», без запросов к данным."""
     reply = offline.answer(run, db, question)
@@ -338,13 +388,28 @@ def test_offline_explains_window(run, db, question, expect):
 
 def test_window_guide_does_not_take_data_questions():
     """Вопросы о результате расчёта и о файлах справкой по окну не перехватываются."""
-    for question in ("Почему OP60 на этом станке?", "Какие режимы на ОК-070?", "Что заблокировано и что уточнить?",
-                     "Какой риск отказа у станков?", "Сколько времени на партию?", "Дай МК в PDF"):
+    for question in (
+        "Почему OP60 на этом станке?",
+        "Какие режимы на ОК-070?",
+        "Что заблокировано и что уточнить?",
+        "Какой риск отказа у станков?",
+        "Сколько времени на партию?",
+        "Дай МК в PDF",
+    ):
         assert interface.guide(question) is None
     # Каждая надпись из ответов есть в перечне мест окна: интерфейс ставит значки по этому перечню
     names = {name for name, _ in interface.PLACES}
-    inner = {"Условия пересчёта", "Что изменилось", "История прогонов", "Пересчитать", "Источники",
-             "Документы", "Вибрации шпинделя", "Открыть карту", "Дай МК в PDF"}
+    inner = {
+        "Условия пересчёта",
+        "Что изменилось",
+        "История прогонов",
+        "Пересчитать",
+        "Источники",
+        "Документы",
+        "Вибрации шпинделя",
+        "Открыть карту",
+        "Дай МК в PDF",
+    }
     quoted = set(re.findall(r"«([^»]+)»", interface.OVERVIEW + " ".join(text for _, text in interface.HOWTO)))
     assert quoted <= names | inner
     assert all(f"«{name}»" in agent.SYSTEM for name in names)
@@ -353,9 +418,16 @@ def test_window_guide_does_not_take_data_questions():
 def test_assistant_without_run_explains_window(run):
     """POST /api/assistant с пустым run: расчёта нет — подсказка по окну; о данных — что сначала нужен расчёт."""
     server = tw.serve(run.parent, DATA)
+
+    def ask(text: str) -> dict:
+        """Один вопрос ассистенту без выбранного расчёта."""
+        return json.loads(
+            tw.request(server, "POST", "/api/assistant", {"run": "", "messages": [{"role": "user", "content": text}]})[
+                2
+            ]
+        )
+
     try:
-        ask = lambda text: json.loads(tw.request(server, "POST", "/api/assistant", {  # noqa: E731
-            "run": "", "messages": [{"role": "user", "content": text}]})[2])
         assert "архив .zip" in ask("Как загрузить заказ из нескольких деталей?")["answer"]
         reply = ask("Какие режимы на ОК-070?")
         assert "«Рассчитать»" in reply["answer"] and reply["queries"] == []

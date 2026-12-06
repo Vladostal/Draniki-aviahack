@@ -73,8 +73,10 @@ const VIEWS: Record<ViewName, { dir: [number, number, number]; up: [number, numb
 /** Запас при выборе элемента щелчком, мм: точка на стенке или дне полости лежит на границе её габарита. */
 const PICK_EPS = 0.15;
 
+/** Порог EdgesGeometry, °: ребро рисуется, где нормали соседних граней расходятся больше чем на него. */
 const EDGE_ANGLE = 28;
 
+/** Геометрия three.js из сетки сервера: вершины, треугольники и нормали. */
 function geometryOf(mesh: Mesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
@@ -83,6 +85,7 @@ function geometryOf(mesh: Mesh): THREE.BufferGeometry {
   return g;
 }
 
+/** Матовый материал тела детали заданного цвета. */
 function solidMaterial(color: string): THREE.MeshStandardMaterial {
   // Сдвиг глубины: линии рёбер рисуются поверх граней без мерцания
   return new THREE.MeshStandardMaterial({
@@ -97,6 +100,7 @@ function solid(geometry: THREE.BufferGeometry, material: THREE.Material, edges: 
   return body;
 }
 
+/** Снимаемый объём элемента на сцене: сетка, материал и ось, к дну которой он сжимается. */
 interface FeatureBody {
   mesh: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
@@ -105,8 +109,10 @@ interface FeatureBody {
   anchor: number;
 }
 
+/** Оси модели по порядку координат. */
 const AXIS_KEYS: readonly Axis[] = ['x', 'y', 'z'];
 
+/** Сцена three.js одной детали: строится по PartModel, показывает позу хода обработки и выбор элемента. */
 export class PartScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();

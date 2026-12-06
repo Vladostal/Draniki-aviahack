@@ -25,7 +25,12 @@ from .inspection import build_lines
 from .models import CheckResult, FeasibilityRow, InspectionCard, InspectionLine, OpCard, Transition, Value
 from .modes import cut_plan, policy_of, select_mode
 from .tables import (
-    BLIND_ALLOWANCE_MM, EXIT_ALLOWANCE_MM, INSTRUMENT_RATIO_MIN, Shop, fmt, split_list,
+    BLIND_ALLOWANCE_MM,
+    EXIT_ALLOWANCE_MM,
+    INSTRUMENT_RATIO_MIN,
+    Shop,
+    fmt,
+    split_list,
 )
 
 if TYPE_CHECKING:
@@ -55,8 +60,16 @@ CLARIFY = {
 }
 # Уровень риска A6 по-русски для графы риска в ОК.
 LEVEL_RU = {"low": "низкий", "medium": "средний", "high": "высокий", "unknown": "не определён"}
-REASON_CODES = (*CLARIFY, "ENVELOPE", "METHOD_LIMIT", "TOOL_NOT_FOR_MACHINE", "HOLDER_NOT_FOR_MACHINE",
-                "FIXTURE_NOT_FOR_MACHINE", "NO_MODE_FOR_MATERIAL", "NO_MODE_ROW")
+REASON_CODES = (
+    *CLARIFY,
+    "ENVELOPE",
+    "METHOD_LIMIT",
+    "TOOL_NOT_FOR_MACHINE",
+    "HOLDER_NOT_FOR_MACHINE",
+    "FIXTURE_NOT_FOR_MACHINE",
+    "NO_MODE_FOR_MATERIAL",
+    "NO_MODE_ROW",
+)
 
 
 def card_id(op: RouteOperation) -> str:
@@ -82,8 +95,14 @@ def formed_bases(shop: Shop, rows) -> list[str]:
     return [name for name in names if name in elements]
 
 
-def setup_text(shop: Shop, machine_id: str, facts: OpFacts, transition_ids: list[str],
-               rebase_qid: str | None = None, ready: set[str] | None = None) -> str:
+def setup_text(
+    shop: Shop,
+    machine_id: str,
+    facts: OpFacts,
+    transition_ids: list[str],
+    rebase_qid: str | None = None,
+    ready: set[str] | None = None,
+) -> str:
     """Установ и базы (N06): приспособление, опоры и упоры по схеме 3-2-1.
 
     `ready` — базы, сформированные предшествующими операциями маршрута (None — считать готовыми
@@ -99,26 +118,38 @@ def setup_text(shop: Shop, machine_id: str, facts: OpFacts, transition_ids: list
         for fx in split_list(shop.transition(tid).get("fixture_ids")):
             if machine_id in shop.resource_machines(fx) and fx not in fixtures:
                 fixtures.append(fx)
-    fixture_text = "; ".join(f"{fx} — {kit.resources[fx].get('description', '')}" for fx in fixtures) or "приспособление не задано"
+    fixture_text = (
+        "; ".join(f"{fx} — {kit.resources[fx].get('description', '')}" for fx in fixtures) or "приспособление не задано"
+    )
     actions = [shop.transition(t).get("action", "") for t in transition_ids]
     stops = " и ".join(rest)
     if facts.side == "-Z":
-        return (f"{fixture_text}. Переустанов: сторона {primary} вверх, опора на обработанную противоположную "
-                f"плоскость вне зон обработки, упоры {stops}; привязка по оси соосного элемента. "
-                f"Погрешность переноса баз — см. вопрос {rebase_qid}.")
+        return (
+            f"{fixture_text}. Переустанов: сторона {primary} вверх, опора на обработанную противоположную "
+            f"плоскость вне зон обработки, упоры {stops}; привязка по оси соосного элемента. "
+            f"Погрешность переноса баз — см. вопрос {rebase_qid}."
+        )
     if any("переустанов" in a.casefold() for a in actions[1:]):
-        return (f"{fixture_text}. Установ 1: опора на параллельные подкладки, зажим по боковым граням, "
-                f"обработка плоскости {primary}. Установ 2: переустанов на {primary} как технологическую базу, "
-                f"обработка противоположной плоскости в размер.")
+        return (
+            f"{fixture_text}. Установ 1: опора на параллельные подкладки, зажим по боковым граням, "
+            f"обработка плоскости {primary}. Установ 2: переустанов на {primary} как технологическую базу, "
+            f"обработка противоположной плоскости в размер."
+        )
     points = ["3 точки", "2 точки", "1 точка"]
     here = formed_bases(shop, facts.rows)
     pending = [name for name in bases if name in here or (ready is not None and name not in ready)]
     if pending:
         # Операция до формирования баз или сама их формирует: схема 3-2-1 только на готовые базы.
-        support = (f"опора на параллельные подкладки по необработанной плоскости заготовки вместо {primary} "
-                   f"(черновая база)" if primary in pending else f"опора на {primary} (3 точки, база готова)")
-        stops = [f"упор {name} ({points[i] if i < 3 else 'упор'})"
-                 for i, name in enumerate(bases) if i and name not in pending]
+        support = (
+            f"опора на параллельные подкладки по необработанной плоскости заготовки вместо {primary} (черновая база)"
+            if primary in pending
+            else f"опора на {primary} (3 точки, база готова)"
+        )
+        stops = [
+            f"упор {name} ({points[i] if i < 3 else 'упор'})"
+            for i, name in enumerate(bases)
+            if i and name not in pending
+        ]
         rough = [name for name in rest if name in pending]
         if rough:
             stops.append(f"упоры по необработанным боковым граням заготовки вместо {' и '.join(rough)} (черновые базы)")
@@ -128,8 +159,10 @@ def setup_text(shop: Shop, machine_id: str, facts: OpFacts, transition_ids: list
         later = [name for name in pending if name not in here]
         if later:
             notes.append(f"базы {', '.join(later)} ещё не сформированы")
-        return (f"{fixture_text}. Базирование на готовые и черновые базы: {'; '.join([support, *stops])}; "
-                f"{'; '.join(notes)}; прижимы сверху вне контура обработки.")
+        return (
+            f"{fixture_text}. Базирование на готовые и черновые базы: {'; '.join([support, *stops])}; "
+            f"{'; '.join(notes)}; прижимы сверху вне контура обработки."
+        )
     scheme = ", ".join(f"{name} ({points[i] if i < 3 else 'упор'})" for i, name in enumerate(bases))
     return f"{fixture_text}. Схема 3-2-1: опора на {scheme}; прижимы сверху вне зоны обработки."
 
@@ -153,9 +186,16 @@ def assign_requirements(shop: Shop, transition_ids: list[str], rows) -> dict[str
     return result
 
 
-def transition_control(lines: dict[str, InspectionLine], tk_id: str, rqs: list[str], cutting: bool,
-                       cut: float | None, finish_next: bool, later_cards: list[str] | None = None,
-                       tk_blocked: str | None = None) -> str:
+def transition_control(
+    lines: dict[str, InspectionLine],
+    tk_id: str,
+    rqs: list[str],
+    cutting: bool,
+    cut: float | None,
+    finish_next: bool,
+    later_cards: list[str] | None = None,
+    tk_blocked: str | None = None,
+) -> str:
     """Графа «Требование и контроль»: требование A02 с пределами и ссылка на строку ОК ТК.
 
     Если ОК ТК заблокирована (`tk_blocked` — причина), ссылка заменяется пометкой, что контроль не назначен.
@@ -169,11 +209,15 @@ def transition_control(lines: dict[str, InspectionLine], tk_id: str, rqs: list[s
             if line is None:
                 continue
             if tk_blocked:
-                parts.append(f"{rq} {line.element_id} {line.parameter}: {line.criterion_text} → контроль не назначен: "
-                             f"{tk_id} заблокирована ({tk_blocked})")
+                parts.append(
+                    f"{rq} {line.element_id} {line.parameter}: {line.criterion_text} → контроль не назначен: "
+                    f"{tk_id} заблокирована ({tk_blocked})"
+                )
                 continue
             si = f", {line.instrument_id}" if line.instrument_id else ""
-            parts.append(f"{rq} {line.element_id} {line.parameter}: {line.criterion_text} → {tk_id} п.{line.line_no}{si}")
+            parts.append(
+                f"{rq} {line.element_id} {line.parameter}: {line.criterion_text} → {tk_id} п.{line.line_no}{si}"
+            )
         return "\n".join(parts)
     if cutting and finish_next:
         return f"Черновой переход, съём {fmt(cut)} мм; размер обеспечивает чистовой переход"
@@ -194,9 +238,17 @@ def other_depths(shop: Shop, facts: OpFacts, tids: list[str]) -> list[tuple[str,
     return result
 
 
-def build_card(shop: Shop, op: RouteOperation, facts: OpFacts, lines: dict[str, InspectionLine], tk_id: str,
-               applicable: set[str], last_op: dict[str, str], tk_blocked: str | None = None,
-               ready: set[str] | None = None) -> tuple[OpCard, list[str]]:
+def build_card(
+    shop: Shop,
+    op: RouteOperation,
+    facts: OpFacts,
+    lines: dict[str, InspectionLine],
+    tk_id: str,
+    applicable: set[str],
+    last_op: dict[str, str],
+    tk_blocked: str | None = None,
+    ready: set[str] | None = None,
+) -> tuple[OpCard, list[str]]:
     """Операционная карта обработки на станке, выбранном A3.
 
     `ready` — базы, сформированные предшествующими операциями (для схемы базирования).
@@ -221,30 +273,55 @@ def build_card(shop: Shop, op: RouteOperation, facts: OpFacts, lines: dict[str, 
         fixtures = [fx for fx in split_list(tr.get("fixture_ids")) if machine_id in shop.resource_machines(fx)]
         tooling = " + ".join(x for x in (tool_id, holder_id) if x)
         tooling_text = ", ".join(x for x in (tooling, ", ".join(fixtures)) if x) or "—"
-        mode, note = select_mode(shop, tid, machine_id, cuts.get(tid), facts.depth,
-                                 [(label, plan.get(tid), depth) for label, plan, depth in others])
+        mode, note = select_mode(
+            shop,
+            tid,
+            machine_id,
+            cuts.get(tid),
+            facts.depth,
+            [(label, plan.get(tid), depth) for label, plan, depth in others],
+        )
         if note and mode is not None:
             notes.append(f"{tid}: {note}")
         compat = ""
         if mode is not None and tool_id:
             row = kit.modes[mode.cutting_resource_id]
-            compat = (f"{tool_id} (A06_01: {kit.resources.get(tool_id, {}).get('machine_ids')}) · "
-                      f"{mode.cutting_resource_id} ({row.get('material')}; {row.get('machine_ids')}) · "
-                      f"{mode.n.derivation}")
+            compat = (
+                f"{tool_id} (A06_01: {kit.resources.get(tool_id, {}).get('machine_ids')}) · "
+                f"{mode.cutting_resource_id} ({row.get('material')}; {row.get('machine_ids')}) · "
+                f"{mode.n.derivation}"
+            )
         cutting = bool(tr.get("cutting_resource_id"))
         later_finish = any(policy_of(shop.transition(t).get("action", "")) == "finish" for t in tids[index:])
         sources = [shop.ref("A05_03", tid)]
         if tool_id:
             sources.append(shop.ref("A06_01", tool_id))
-        transitions.append(Transition(
-            tr_no=f"{index:02d}", tid=tid, text=tr.get("action", ""), tool_id=tool_id, holder_id=holder_id,
-            fixture_ids=fixtures, tooling_text=tooling_text, mode=mode,
-            mode_note=None if mode else note, compat_line=compat,
-            requirement_refs=per_transition[tid],
-            control_text=transition_control(lines, tk_id, per_transition[tid], cutting, cuts.get(tid), later_finish,
-                                            [f"ОК-{seq}" for seq in later] if tid == tids[-1] else [], tk_blocked),
-            sources=sources,
-        ))
+        transitions.append(
+            Transition(
+                tr_no=f"{index:02d}",
+                tid=tid,
+                text=tr.get("action", ""),
+                tool_id=tool_id,
+                holder_id=holder_id,
+                fixture_ids=fixtures,
+                tooling_text=tooling_text,
+                mode=mode,
+                mode_note=None if mode else note,
+                compat_line=compat,
+                requirement_refs=per_transition[tid],
+                control_text=transition_control(
+                    lines,
+                    tk_id,
+                    per_transition[tid],
+                    cutting,
+                    cuts.get(tid),
+                    later_finish,
+                    [f"ОК-{seq}" for seq in later] if tid == tids[-1] else [],
+                    tk_blocked,
+                ),
+                sources=sources,
+            )
+        )
     op_row = shop.operations_raw.get(op.op_code, {})
     control = op_row.get("control", "")
     ids = op_row.get("measurement_ids", "")
@@ -259,23 +336,48 @@ def build_card(shop: Shop, op: RouteOperation, facts: OpFacts, lines: dict[str, 
         risk = (risk + f" Назначение условное: {op.reason_code}, см. вопросы.").strip()
     tools = sorted({t.tool_id for t in transitions if t.tool_id})
     modes = sorted({t.mode.cutting_resource_id for t in transitions if t.mode})
-    sources_line = "Источники: " + "; ".join(filter(None, [
-        f"A05_02 {op.op_code}", f"A05_03 {', '.join(tids)}",
-        f"A06_01 {', '.join(tools)}" if tools else "", f"A06_02 {', '.join(modes)}" if modes else "",
-        f"A05_01 {machine_id}", f"A02 {', '.join(op.requirement_ids)}" if op.requirement_ids else "",
-    ]))
+    sources_line = "Источники: " + "; ".join(
+        filter(
+            None,
+            [
+                f"A05_02 {op.op_code}",
+                f"A05_03 {', '.join(tids)}",
+                f"A06_01 {', '.join(tools)}" if tools else "",
+                f"A06_02 {', '.join(modes)}" if modes else "",
+                f"A05_01 {machine_id}",
+                f"A02 {', '.join(op.requirement_ids)}" if op.requirement_ids else "",
+            ],
+        )
+    )
     card = OpCard(
-        card_id=card_id(op), seq=op.seq, op_code=op.op_code, op_name=op.name, machine=machine_id,
-        workplace=op.workplace, status=op.status,
+        card_id=card_id(op),
+        seq=op.seq,
+        op_code=op.op_code,
+        op_name=op.name,
+        machine=machine_id,
+        workplace=op.workplace,
+        status=op.status,
         setup_text=setup_text(shop, machine_id, facts, tids, rebase_qid(op), ready),
         transitions=transitions,
-        op_control=f"Операционный контроль: {control} ({ids or 'СИ не указаны'}; A05_02 {op.op_code})" if control else "",
+        op_control=f"Операционный контроль: {control} ({ids or 'СИ не указаны'}; A05_02 {op.op_code})"
+        if control
+        else "",
         requirement_ids=op.requirement_ids,
-        t_pz=Value(value=op.t_pz, unit="мин", sources=[shop.ref("A05_02", op.op_code, "setup_min_per_batch")],
-                   derivation="Тпз на партию по A05_02"),
-        t_sht=Value(value=op.t_sht, unit="мин", sources=[shop.ref("A05_02", op.op_code, "piece_min")],
-                    derivation="Тшт по A05_02"),
-        risk_note=risk, sources_line=sources_line, rules_line=rules_line(applicable, CARD_RULES),
+        t_pz=Value(
+            value=op.t_pz,
+            unit="мин",
+            sources=[shop.ref("A05_02", op.op_code, "setup_min_per_batch")],
+            derivation="Тпз на партию по A05_02",
+        ),
+        t_sht=Value(
+            value=op.t_sht,
+            unit="мин",
+            sources=[shop.ref("A05_02", op.op_code, "piece_min")],
+            derivation="Тшт по A05_02",
+        ),
+        risk_note=risk,
+        sources_line=sources_line,
+        rules_line=rules_line(applicable, CARD_RULES),
     )
     return card, notes
 
@@ -290,8 +392,9 @@ def codes_in(text: str) -> list[str]:
     return [code for code in REASON_CODES if re.search(rf"\b{code}\b", text)]
 
 
-def blocked_card(op: RouteOperation, applicable: set[str], reasons: dict[str, str], a4: dict[str, str],
-                 a3_text: str = "") -> OpCard:
+def blocked_card(
+    op: RouteOperation, applicable: set[str], reasons: dict[str, str], a4: dict[str, str], a3_text: str = ""
+) -> OpCard:
     """Лист-заглушка для операции без станка: причина по каждому станку и затронутые требования.
 
     `reasons` — причина по каждому кандидату A3, `a4` — исходные причины отказов A4 по станкам
@@ -300,20 +403,29 @@ def blocked_card(op: RouteOperation, applicable: set[str], reasons: dict[str, st
     """
     codes = codes_in(" ".join(a4.values()))
     block_reason = (op.reason_code or "BLOCKED") + (f" ({', '.join(codes)})" if codes else "")
-    parts = [f"{c.machine}: {c.reason_code}" + (f" — {reasons[c.machine]}" if c.machine in reasons else "")
-             for c in op.candidates if c.reason_code]
+    parts = [
+        f"{c.machine}: {c.reason_code}" + (f" — {reasons[c.machine]}" if c.machine in reasons else "")
+        for c in op.candidates
+        if c.reason_code
+    ]
     known = {c.machine for c in op.candidates}
     parts += [f"{machine}: отказ A4 — {text}" for machine, text in a4.items() if machine not in known]
     return OpCard(
-        card_id=card_id(op), seq=op.seq, op_code=op.op_code, op_name=op.name, machine=None, workplace=None,
-        status="blocked", block_reason=block_reason,
+        card_id=card_id(op),
+        seq=op.seq,
+        op_code=op.op_code,
+        op_name=op.name,
+        machine=None,
+        workplace=None,
+        status="blocked",
+        block_reason=block_reason,
         requirement_ids=op.requirement_ids,
         feasibility_text="; ".join(parts) or a3_text or f"заблокирована A3: {op.reason_code or 'причина не указана'}",
         rules_line=rules_line(applicable, ("U03", "U04")),
     )
 
 
-def previous_refusals(ctx: "RunContext") -> list[Infeasibility]:
+def previous_refusals(ctx: RunContext) -> list[Infeasibility]:
     """Отказы A4 прошлых итераций этого прогона.
 
     Раннер передаёт A4 результат его прошлой итерации (`ctx.results["A4"]`), а в нём — журнал
@@ -339,8 +451,13 @@ def candidate_reason(op: RouteOperation, candidate: Candidate, log: list[Infeasi
         return "; ".join(str(item) for item in candidate.evidence)
     if candidate.reason_code not in A4_REJECTIONS:
         return None
-    matches = [item for item in log if item.op_code == op.op_code and item.machine_id == candidate.machine
-               and (not item.features or not op.features or set(item.features) & set(op.features))]
+    matches = [
+        item
+        for item in log
+        if item.op_code == op.op_code
+        and item.machine_id == candidate.machine
+        and (not item.features or not op.features or set(item.features) & set(op.features))
+    ]
     return "; ".join(dict.fromkeys(log_text(item) for item in matches)) or None
 
 
@@ -371,33 +488,44 @@ def refusal(op: RouteOperation, machine_id: str, failed: list[CheckResult], fact
     whole = [c for c in failed if not c.elements]
     bad = list(dict.fromkeys(e for c in failed for e in c.elements))
     bad_items = [item for item in facts.items if item.element_id in bad]
-    partial = (not whole and bad_items and len(bad_items) < len(facts.items)
-               and all(item.fids for item in bad_items))
+    partial = not whole and bad_items and len(bad_items) < len(facts.items) and all(item.fids for item in bad_items)
     evidence = list(dict.fromkeys(c.text for c in failed))
     if partial:
         rest = ", ".join(item.label for item in facts.items if item.element_id not in bad)
-        text = (f"{op.op_code} ({op.name}) на {machine_id}: невыполнимо для части элементов — "
-                f"{'; '.join(evidence)}. "
-                f"Остальные элементы операции ({rest}) выполнимы.")
+        text = (
+            f"{op.op_code} ({op.name}) на {machine_id}: невыполнимо для части элементов — "
+            f"{'; '.join(evidence)}. "
+            f"Остальные элементы операции ({rest}) выполнимы."
+        )
     else:
         text = f"{op.op_code} ({op.name}) на {machine_id} невыполнима: {'; '.join(evidence)}."
     return Infeasibility(
-        op_code=op.op_code, machine_id=machine_id, reason_code=failed[0].reason_code or "A4",
+        op_code=op.op_code,
+        machine_id=machine_id,
+        reason_code=failed[0].reason_code or "A4",
         operation_key=op.key,
-        features=([fid for item in bad_items for fid in item.fids] if partial
-                  else op.features if op.key != op.op_code else []),
-        text=text, evidence=evidence,
+        features=(
+            [fid for item in bad_items for fid in item.fids] if partial else op.features if op.key != op.op_code else []
+        ),
+        text=text,
+        evidence=evidence,
     )
 
 
 def element_text(shop: Shop, op: RouteOperation) -> str:
     """«элементы <id A02> (<fid>); строки A02 <id строк>» для вопросов технологу."""
-    elements = list(dict.fromkeys(shop.kit.requirements[rq]["element_id"]
-                                  for rq in op.requirement_ids if rq in shop.kit.requirements))
+    elements = list(
+        dict.fromkeys(
+            shop.kit.requirements[rq]["element_id"] for rq in op.requirement_ids if rq in shop.kit.requirements
+        )
+    )
     parts = []
     if elements or op.features:
-        parts.append("элементы " + ", ".join(elements or op.features)
-                     + (f" ({', '.join(op.features)})" if elements and op.features else ""))
+        parts.append(
+            "элементы "
+            + ", ".join(elements or op.features)
+            + (f" ({', '.join(op.features)})" if elements and op.features else "")
+        )
     if op.requirement_ids:
         parts.append("строки A02 " + ", ".join(op.requirement_ids))
     return "; ".join(parts) or "элементы не указаны"
@@ -406,16 +534,21 @@ def element_text(shop: Shop, op: RouteOperation) -> str:
 def blocked_question(shop: Shop, op: RouteOperation, reasons: dict[str, str]) -> Question:
     """Вопрос технологу по позиции, заблокированной из-за отказа A4: элемент, станки и настоящая причина."""
     codes = codes_in(" ".join(reasons.values()))
-    clarify = next((CLARIFY[code] for code in codes if code in CLARIFY),
-                   "Как выполнить операцию: станок, инструмент или изменение требования")
+    clarify = next(
+        (CLARIFY[code] for code in codes if code in CLARIFY),
+        "Как выполнить операцию: станок, инструмент или изменение требования",
+    )
     detail = "; ".join(f"на {machine}: {text}" for machine, text in reasons.items())
     return Question(
-        qid=f"A4-BLOCK-{op.seq}", origin_agent="A4", severity="blocker",
+        qid=f"A4-BLOCK-{op.seq}",
+        origin_agent="A4",
+        severity="blocker",
         text=f"{card_id(op)} {op.op_code or ''} «{op.name}», {element_text(shop, op)}: не выполняется "
-             f"ни на одном станке. {detail}",
-        affected_ops=[op.seq], what_to_clarify=clarify,
+        f"ни на одном станке. {detail}",
+        affected_ops=[op.seq],
+        what_to_clarify=clarify,
         default_assumed="Позиция исключена из маршрута до решения технолога; строки A02 элемента "
-                        "оставлены в ОК ТК для контроля после доработки.",
+        "оставлены в ОК ТК для контроля после доработки.",
     )
 
 
@@ -424,23 +557,27 @@ def rebase_question(shop: Shop, op: RouteOperation, facts: OpFacts, lines: dict[
     actions = " ".join(shop.transition(t).get("action", "") for t in shop.transition_ids(op.op_code))
     axis_match = re.search(r"\bоси\s+([A-ZА-Я]+\d+)\b", actions)
     axis = axis_match.group(1) if axis_match else None
-    axis_rows = [rq for rq, row in shop.kit.requirements.items()
-                 if axis and row["element_id"] == axis and re.match(r"[xy]_", row.get("parameter", "").casefold())]
-    sizes = "; ".join(f"{rq} {lines[rq].parameter}: {lines[rq].criterion_text}"
-                      for rq, _ in facts.rows if rq in lines)
+    axis_rows = [
+        rq
+        for rq, row in shop.kit.requirements.items()
+        if axis and row["element_id"] == axis and re.match(r"[xy]_", row.get("parameter", "").casefold())
+    ]
+    sizes = "; ".join(f"{rq} {lines[rq].parameter}: {lines[rq].criterion_text}" for rq, _ in facts.rows if rq in lines)
     instruments = sorted({row.get("measurement_id") for _, row in facts.rows if row.get("measurement_id")})
     axis_text = f"оси {axis}" + (f" ({', '.join(axis_rows)})" if axis_rows else "") if axis else "оси соосного элемента"
     labels = ", ".join(item.label for item in facts.items)
     return Question(
-        qid=rebase_qid(op), origin_agent="A4", severity="warn",
+        qid=rebase_qid(op),
+        origin_agent="A4",
+        severity="warn",
         text=f"{card_id(op)} {op.op_code} на {op.machine_id}: элемент {labels} обрабатывается после переустанова "
-             f"на сторону A. База — обработанная противоположная плоскость, привязка по {axis_text}. "
-             f"Погрешность переноса баз входит в совмещение осей и в размеры: {sizes or 'строк A02 нет'}.",
+        f"на сторону A. База — обработанная противоположная плоскость, привязка по {axis_text}. "
+        f"Погрешность переноса баз входит в совмещение осей и в размеры: {sizes or 'строк A02 нет'}.",
         affected_ops=[op.seq],
         what_to_clarify=f"Способ привязки после переустанова (по {axis_text} щупом или по упорам B/C) и "
-                        f"допустимая погрешность совмещения осей {labels} и {axis or 'соосного элемента'}",
+        f"допустимая погрешность совмещения осей {labels} и {axis or 'соосного элемента'}",
         default_assumed=f"Привязка нуля по {axis_text} щупом, упоры B и C; совмещение осей проверяется "
-                        f"в ОК ТК ({', '.join(instruments) or 'СИ по A02'})",
+        f"в ОК ТК ({', '.join(instruments) or 'СИ по A02'})",
     )
 
 
@@ -460,7 +597,7 @@ def last_forming_ops(route: RoutePlan) -> dict[str, str]:
     return last
 
 
-def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
+def run(ctx: RunContext) -> Envelope[ProcessPlan]:
     """Входная точка A4 для раннера."""
     kit = ctx.kit
     shop = Shop(kit)
@@ -474,9 +611,17 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
     tk_id = inspection_id(inspection_op) if inspection_op else "ОК-ТК"
     tk_blocked = None
     if inspection_op and (inspection_op.status == "blocked" or inspection_op.machine_id is None):
-        tk_blocked = ", ".join(filter(None, [inspection_op.reason_code] + [
-            f"{c.machine}: {c.reason_code}" for c in inspection_op.candidates
-            if c.reason_code and c.reason_code != "NOT_ALLOWED_A05"]))
+        tk_blocked = ", ".join(
+            filter(
+                None,
+                [inspection_op.reason_code]
+                + [
+                    f"{c.machine}: {c.reason_code}"
+                    for c in inspection_op.candidates
+                    if c.reason_code and c.reason_code != "NOT_ALLOWED_A05"
+                ],
+            )
+        )
     lines, questions = build_lines(shop, inspection_op.seq if inspection_op else None)
     by_rq = {line.requirement_id: line for line in lines}
     last_op = last_forming_ops(route)
@@ -512,8 +657,11 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
             continue
         ready_before = set(ready) if ready is not None else None
         if ready is not None:
-            ready.update(kit.requirements[rq]["element_id"] for rq in op.requirement_ids
-                         if kit.requirements.get(rq, {}).get("element_id") in base_names)
+            ready.update(
+                kit.requirements[rq]["element_id"]
+                for rq in op.requirement_ids
+                if kit.requirements.get(rq, {}).get("element_id") in base_names
+            )
         if op.status == "blocked" or op.machine_id is None or op.op_code is None:
             reasons = {c.machine: text for c in op.candidates if (text := candidate_reason(op, c, log))}
             a4 = a4_reasons(op, log)
@@ -530,34 +678,46 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
         actions = [shop.transition(t).get("action", "") for t in tids]
         facts = op_facts(shop, geometry, op.requirement_ids, op.features, actions)
         final_holes = {rq for rq, seq in last_op.items() if seq == op.seq}
-        if facts.depth.value is None and any(kit.modes.get(shop.transition(t).get("cutting_resource_id", ""), {})
-                                             .get("ap_max_mm") for t in tids):
+        if facts.depth.value is None and any(
+            kit.modes.get(shop.transition(t).get("cutting_resource_id", ""), {}).get("ap_max_mm") for t in tids
+        ):
             depth_unknown.append(op.seq)
         for candidate in op.candidates:
             if candidate.verdict == "rejected":
                 machine = kit.machines.get(candidate.machine)
                 if machine is None or machine.max_spindle_rpm is None:
                     continue  # контроль и перемещение — не станки резания, строка ничего не объясняет
-                feasibility.append(FeasibilityRow(
-                    seq=op.seq, op_code=op.op_code, machine_id=candidate.machine, chosen=False,
-                    verdict="отклонён A3", reason_codes=[candidate.reason_code or "REJECTED_BY_A3"],
-                    checks=[a3_rejection(candidate, candidate_reason(op, candidate, log))],
-                ))
+                feasibility.append(
+                    FeasibilityRow(
+                        seq=op.seq,
+                        op_code=op.op_code,
+                        machine_id=candidate.machine,
+                        chosen=False,
+                        verdict="отклонён A3",
+                        reason_codes=[candidate.reason_code or "REJECTED_BY_A3"],
+                        checks=[a3_rejection(candidate, candidate_reason(op, candidate, log))],
+                    )
+                )
                 continue
             checks = check_pair(shop, op.op_code, candidate.machine, tids, facts, final_holes, geometry.bbox)
             failed = [c for c in checks if not c.ok]
             chosen = candidate.machine == op.machine_id
-            feasibility.append(FeasibilityRow(
-                seq=op.seq, op_code=op.op_code, machine_id=candidate.machine, chosen=chosen,
-                verdict="невыполнима" if failed else "выполнима",
-                reason_codes=[c.reason_code for c in failed if c.reason_code], checks=checks,
-            ))
+            feasibility.append(
+                FeasibilityRow(
+                    seq=op.seq,
+                    op_code=op.op_code,
+                    machine_id=candidate.machine,
+                    chosen=chosen,
+                    verdict="невыполнима" if failed else "выполнима",
+                    reason_codes=[c.reason_code for c in failed if c.reason_code],
+                    checks=checks,
+                )
+            )
             if chosen and failed:
                 item = refusal(op, candidate.machine, failed, facts)
                 infeasible.append(item)
                 issues.append(f"A4 → A3: {item.text}")
-        card, notes = build_card(shop, op, facts, by_rq, tk_id, applicable, last_op, tk_blocked,
-                                 ready_before)
+        card, notes = build_card(shop, op, facts, by_rq, tk_id, applicable, last_op, tk_blocked, ready_before)
         chosen_row = next((r for r in feasibility if r.seq == op.seq and r.chosen), None)
         if chosen_row:
             passed = sum(c.ok for c in chosen_row.checks)
@@ -569,76 +729,104 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
             questions.append(rebase_question(shop, op, facts, by_rq))
         for item in facts.items:
             if item.pocket_without_radius and item.fids:
-                questions.append(Question(
-                    qid=f"A4-CORNER-{op.seq}-{item.element_id}", origin_agent="A4", severity="warn",
-                    text=f"{card_id(op)} {op.op_code}: у кармана {item.label} радиус угла не задан ни в A02, "
-                         f"ни в STEP; концевая фреза оставляет в углах радиус не меньше своего радиуса.",
-                    affected_ops=[op.seq], what_to_clarify=f"Допустимый радиус углов кармана {item.element_id}",
-                    default_assumed="Радиус углов равен радиусу инструмента операции (A06_01.diameter_mm / 2)",
-                ))
+                questions.append(
+                    Question(
+                        qid=f"A4-CORNER-{op.seq}-{item.element_id}",
+                        origin_agent="A4",
+                        severity="warn",
+                        text=f"{card_id(op)} {op.op_code}: у кармана {item.label} радиус угла не задан ни в A02, "
+                        f"ни в STEP; концевая фреза оставляет в углах радиус не меньше своего радиуса.",
+                        affected_ops=[op.seq],
+                        what_to_clarify=f"Допустимый радиус углов кармана {item.element_id}",
+                        default_assumed="Радиус углов равен радиусу инструмента операции (A06_01.diameter_mm / 2)",
+                    )
+                )
         if first_blocked_base is not None and index > first_blocked_base:
             bases = ", ".join(blocked_bases)
             forming = ", ".join(dict.fromkeys(c for ids in blocked_bases.values() for c in ids))
             # Если A3 уже задал вопрос о заблокированной предшествующей операции — ссылаемся на него.
-            asked = next((q for q in route.questions if op.seq in q.affected_ops
-                          and op.reason_code == "PREDECESSOR_BLOCKED"), None)
+            asked = next(
+                (q for q in route.questions if op.seq in q.affected_ops and op.reason_code == "PREDECESSOR_BLOCKED"),
+                None,
+            )
             if asked is None:
                 qid, gist = "A4-BASES", bases_clarify(forming)
                 conditional_by_bases.append(op.seq)
             else:
                 qid, gist = asked.qid, asked.what_to_clarify or asked.text
             gist = gist.rstrip(". ")
-            card.setup_text += (f" Условно: базы {bases} формируются в заблокированных {forming}; "
-                                f"до решения технолога карта не исполняется "
-                                f"(см. вопрос {qid} — {gist[:1].lower()}{gist[1:]}).")
+            card.setup_text += (
+                f" Условно: базы {bases} формируются в заблокированных {forming}; "
+                f"до решения технолога карта не исполняется "
+                f"(см. вопрос {qid} — {gist[:1].lower()}{gist[1:]})."
+            )
             if card.status == "planned":
                 card.status = "conditional"
         issues.extend(notes)
         cards.append(card)
 
     inspection = InspectionCard(
-        card_id=tk_id, seq=inspection_op.seq if inspection_op else "",
+        card_id=tk_id,
+        seq=inspection_op.seq if inspection_op else "",
         op_code=inspection_op.op_code if inspection_op else "OP80",
         workplace=inspection_op.workplace if inspection_op else None,
-        machine=inspection_op.machine_id if inspection_op else None, lines=lines,
+        machine=inspection_op.machine_id if inspection_op else None,
+        lines=lines,
         rules_line=rules_line(applicable, INSPECTION_RULES),
     )
     if tk_blocked:
         inspection.status = "blocked"
         inspection.block_reason = tk_blocked
-        questions.append(Question(
-            qid="A4-TK-BLOCKED", origin_agent="A4", severity="blocker",
-            text=f"{tk_id} {inspection_op.op_code} «{inspection_op.name}» не назначена ({tk_blocked}): "
-                 f"{len(lines)} строк A02 остаются без контроля годности.",
-            affected_ops=[inspection_op.seq],
-            what_to_clarify=f"Рабочее место технического контроля для {inspection_op.op_code} (A05_01, A05_02)",
-            default_assumed="Строки ОК ТК подготовлены со средствами измерений из A02; контроль не выполняется "
-                            "до назначения рабочего места.",
-        ))
+        questions.append(
+            Question(
+                qid="A4-TK-BLOCKED",
+                origin_agent="A4",
+                severity="blocker",
+                text=f"{tk_id} {inspection_op.op_code} «{inspection_op.name}» не назначена ({tk_blocked}): "
+                f"{len(lines)} строк A02 остаются без контроля годности.",
+                affected_ops=[inspection_op.seq],
+                what_to_clarify=f"Рабочее место технического контроля для {inspection_op.op_code} (A05_01, A05_02)",
+                default_assumed="Строки ОК ТК подготовлены со средствами измерений из A02; контроль не выполняется "
+                "до назначения рабочего места.",
+            )
+        )
     elif inspection_op and inspection_op.machine_id:
-        fixtures = [fx for t in shop.transition_ids(inspection_op.op_code)
-                    for fx in split_list(shop.transition(t).get("fixture_ids"))]
+        fixtures = [
+            fx
+            for t in shop.transition_ids(inspection_op.op_code)
+            for fx in split_list(shop.transition(t).get("fixture_ids"))
+        ]
         bases = ", ".join(name for name, _ in shop.base_elements()) or "A, B, C"
         inspection.setup_text = (
             "; ".join(f"{fx} — {kit.resources.get(fx, {}).get('description', '')}" for fx in dict.fromkeys(fixtures))
             + f". Измерения от баз {bases} (U01)."
         )
-        inspection.t_pz = Value(value=inspection_op.t_pz, unit="мин",
-                                sources=[shop.ref("A05_02", inspection_op.op_code, "setup_min_per_batch")])
-        inspection.t_sht = Value(value=inspection_op.t_sht, unit="мин",
-                                 sources=[shop.ref("A05_02", inspection_op.op_code, "piece_min")])
+        inspection.t_pz = Value(
+            value=inspection_op.t_pz,
+            unit="мин",
+            sources=[shop.ref("A05_02", inspection_op.op_code, "setup_min_per_batch")],
+        )
+        inspection.t_sht = Value(
+            value=inspection_op.t_sht, unit="мин", sources=[shop.ref("A05_02", inspection_op.op_code, "piece_min")]
+        )
 
     if conditional_by_bases:
         rqs = [rq for rq, row in kit.requirements.items() if row["element_id"] in blocked_bases]
         forming = ", ".join(dict.fromkeys(c for ids in blocked_bases.values() for c in ids))
-        questions.append(Question(
-            qid="A4-BASES", origin_agent="A4", severity="warn",
-            text=f"Базы {', '.join(blocked_bases)} (строки A02 {', '.join(rqs)}) формируются в заблокированных "
-                 f"{forming}, а карты {', '.join(f'ОК-{seq}' for seq in conditional_by_bases)} базируются на них.",
-            affected_ops=conditional_by_bases,
-            what_to_clarify=bases_clarify(forming),
-            default_assumed="Карты выпущены условно со схемой 3-2-1 на базы из A02 и до решения технолога не исполняются",
-        ))
+        questions.append(
+            Question(
+                qid="A4-BASES",
+                origin_agent="A4",
+                severity="warn",
+                text=f"Базы {', '.join(blocked_bases)} (строки A02 {', '.join(rqs)}) формируются в заблокированных "
+                f"{forming}, а карты {', '.join(f'ОК-{seq}' for seq in conditional_by_bases)} базируются на них.",
+                affected_ops=conditional_by_bases,
+                what_to_clarify=bases_clarify(forming),
+                default_assumed=(
+                    "Карты выпущены условно со схемой 3-2-1 на базы из A02 и до решения технолога не исполняются"
+                ),
+            )
+        )
 
     coverage: dict[str, list[str]] = {rq: [] for rq in kit.requirements}
     for card in cards:
@@ -656,24 +844,38 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
         f"толщина + {fmt(EXIT_ALLOWANCE_MM)} мм на выход для сквозной обработки.",
         f"Средство измерений пригодно, если допуск не меньше {fmt(INSTRUMENT_RATIO_MIN)} шагов (погрешностей) СИ.",
     ]
-    questions.append(Question(
-        qid="A4-POLICY", origin_agent="A4", severity="info",
-        text="Режимы выбраны внутри диапазонов A06_02 по учебной политике (чистовые — n выше, F ниже середины).",
-        what_to_clarify="Подтвердить политику выбора значения внутри диапазона",
-        default_assumed=assumptions[0],
-    ))
-    questions.append(Question(
-        qid="A4-SI-RATIO", origin_agent="A4", severity="info",
-        text=f"Пригодность СИ проверена по отношению допуск / шаг ≥ {fmt(INSTRUMENT_RATIO_MIN)}.",
-        what_to_clarify="Подтвердить порог или задать свой", default_assumed=assumptions[3],
-    ))
+    questions.append(
+        Question(
+            qid="A4-POLICY",
+            origin_agent="A4",
+            severity="info",
+            text="Режимы выбраны внутри диапазонов A06_02 по учебной политике (чистовые — n выше, F ниже середины).",
+            what_to_clarify="Подтвердить политику выбора значения внутри диапазона",
+            default_assumed=assumptions[0],
+        )
+    )
+    questions.append(
+        Question(
+            qid="A4-SI-RATIO",
+            origin_agent="A4",
+            severity="info",
+            text=f"Пригодность СИ проверена по отношению допуск / шаг ≥ {fmt(INSTRUMENT_RATIO_MIN)}.",
+            what_to_clarify="Подтвердить порог или задать свой",
+            default_assumed=assumptions[3],
+        )
+    )
     if depth_unknown:
-        questions.append(Question(
-            qid="A4-DEPTH", origin_agent="A4", severity="warn",
-            text="Глубина резания не определяется по A02 для операций " + ", ".join(depth_unknown) + ".",
-            affected_ops=depth_unknown, what_to_clarify="Глубина и число проходов",
-            default_assumed="ap = ap_max строки A06_02, 1 проход",
-        ))
+        questions.append(
+            Question(
+                qid="A4-DEPTH",
+                origin_agent="A4",
+                severity="warn",
+                text="Глубина резания не определяется по A02 для операций " + ", ".join(depth_unknown) + ".",
+                affected_ops=depth_unknown,
+                what_to_clarify="Глубина и число проходов",
+                default_assumed="ap = ap_max строки A06_02, 1 проход",
+            )
+        )
 
     payload = ProcessPlan(
         op_cards=[c.model_dump(mode="json") for c in cards],
@@ -689,6 +891,10 @@ def run(ctx: "RunContext") -> Envelope[ProcessPlan]:
     )
     used = ("A02", "A05_01", "A05_02", "A05_03", "A06_01", "A06_02", "step", "order")
     return Envelope[ProcessPlan](
-        agent="A4", version=VERSION, payload=payload, issues=issues, questions=questions,
+        agent="A4",
+        version=VERSION,
+        payload=payload,
+        issues=issues,
+        questions=questions,
         sources=[kit.files[key] for key in used if key in kit.files],
     )

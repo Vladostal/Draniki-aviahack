@@ -34,6 +34,7 @@ export interface ShownDiff {
   runId?: string | null;
 }
 
+/** Свойства вкладки «Изменения»: прогон, история, черновик условий и показанный diff. */
 export interface ChangesTabProps {
   /** Открытый прогон: его станки, партия и момент прогноза — база для пересчёта. */
   run: RunSummary | null;
@@ -59,6 +60,7 @@ const ARROW = ' → ';
 /** aria-invalid только у неверного поля. */
 const invalidAttr = (bad: boolean): 'true' | undefined => (bad ? 'true' : undefined);
 
+/** Раздел «Условия пересчёта»: станки, партия, момент прогноза, удаление строк и «Пересчитать». */
 function Conditions({ run, pending, onPendingChange, busy, onRerun }: {
   run: RunSummary; pending: PendingChanges; onPendingChange: (next: PendingChanges) => void; busy: boolean;
   onRerun: (body: RerunRequest) => void;
@@ -182,6 +184,7 @@ interface OtherField {
   after: string;
 }
 
+/** Изменения полей операций, кроме станка и времени партии, построчно. */
 function otherFields(changed: readonly DiffChangedOp[]): OtherField[] {
   const out: OtherField[] = [];
   for (const c of changed) {
@@ -216,6 +219,7 @@ function Block({ title, testId, children }: { title: string; testId?: string; ch
 /** Станок-ссылка или тире. */
 const MachineRef = ({ id }: { id: string | null }) => (id ? <Ref to={{ t: 'machine', id }}>{id}</Ref> : <span className="dim">{DASH}</span>);
 
+/** Строки добавленных (+) или снятых (−) вопросов технологу. */
 function QuestionRows({ list, sign }: { list: readonly DiffQuestion[]; sign: '+' | '−' }) {
   return (
     <>
@@ -234,6 +238,7 @@ function QuestionRows({ list, sign }: { list: readonly DiffQuestion[]; sign: '+'
   );
 }
 
+/** Таблицы diff двух прогонов. */
 function DiffBody({ shown }: { shown: ShownDiff }) {
   const { diff, before, after, runId } = shown;
   const changed = diff.changed || [];
@@ -453,6 +458,7 @@ function baseTime(run: RunListItem, runs: readonly RunListItem[]): string | null
   return baseClock && baseDay === day ? baseClock : runTime(base);
 }
 
+/** Раздел «История прогонов»: открыть прогон или сравнить два. */
 function History({ runs, current, busy, onOpenRun, onCompare }: {
   runs: RunListItem[]; current: RunListItem | null; busy: boolean; onOpenRun: (id: string) => void;
   onCompare: (before: string, after: string) => void;
@@ -512,6 +518,7 @@ function History({ runs, current, busy, onOpenRun, onCompare }: {
   );
 }
 
+/** Вкладка «Изменения»: условия пересчёта, что изменилось, история прогонов. */
 export function ChangesTab({
   run, runs, pending, onPendingChange, busy, onRerun, shown, onOpenRun, onCompare,
 }: ChangesTabProps) {

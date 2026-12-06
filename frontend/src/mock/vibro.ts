@@ -3,6 +3,7 @@
 
 import type { VibroRecord, VibroResult } from '../types';
 
+/** SYNTHETIC: запись в списке вкладки «Вибрации». */
 export const MOCK_VIBRO_RECORD: VibroRecord = {
   id: 'mock00000001',
   name: 'SYNTHETIC_фреза_40мм_4_зуба_обороты_800.dat',
@@ -15,6 +16,7 @@ export const MOCK_VIBRO_RECORD: VibroRecord = {
   duration_s: 7.74,
 };
 
+/** SYNTHETIC: расчёт записи MOCK_VIBRO_RECORD — сигналы по окнам и итог канала. */
 export function mockVibro(): VibroResult {
   const t: number[] = [];
   const rms: number[] = [];

@@ -82,6 +82,7 @@ export interface KitCheck {
 /** Итог детали в массовом пересчёте без станка (fleet.py). */
 export type FleetVerdict = 'unaffected' | 'moved' | 'threat' | 'no_machine' | 'error';
 
+/** Деталь в массовом пересчёте без станка: состояние, итог и что изменилось в маршруте. */
 export interface FleetItem {
   kit: string;
   label: string;
@@ -341,9 +342,6 @@ export interface BeforeAfter<T> {
   before: T;
   after: T;
 }
-
-/** Значение изменившегося поля операции (diff.FIELDS: machine_id, status, reason_code, requirement_ids, t_batch). */
-export type DiffFieldValue = string | number | string[] | null;
 
 /** Поля операции, которые сравнивает diff.route_diff. */
 export interface DiffOpFields {
@@ -966,6 +964,7 @@ export interface VibroSeries {
   crest: number[];
 }
 
+/** Итог канала записи: СКЗ ускорения и виброскорости, пик, пик-фактор, зона и сигналы по окнам. */
 export interface VibroChannel {
   name: string;
   /** «вдоль оси шпинделя» или «радиально». */
@@ -982,6 +981,7 @@ export interface VibroChannel {
   series: VibroSeries;
 }
 
+/** Расчёт записи вибраций (GET /api/vibro/<id>): режим резания, метод и каналы. */
 export interface VibroResult {
   name: string;
   fs_hz: number;
@@ -1042,6 +1042,7 @@ export interface UnblockOption {
   minutes_after: number | null;
 }
 
+/** Итог разбора «Как снять блокировку»: проверенные пересчётом варианты и действия в цехе. */
 export interface UnblockResult {
   run: string;
   blocked: string[];
@@ -1062,6 +1063,7 @@ export interface RouteVariant {
   first_difference: { op: string; current: string | null; variant: string | null; why_current: string } | null;
 }
 
+/** Итог разбора «Другие маршруты»: выбранный маршрут, выполнимые варианты и что пробовали. */
 export interface AlternativesResult {
   run: string;
   current: { ops: TrialOp[]; minutes: number | null; machines: string[]; transfers: number; readiness: string | null };
@@ -1070,6 +1072,7 @@ export interface AlternativesResult {
   note?: string;
 }
 
+/** Вид разбора прогона пробными пересчётами. */
 export type AnalysisKind = 'unblock' | 'alternatives';
 
 /** Состояние фонового разбора прогона. */

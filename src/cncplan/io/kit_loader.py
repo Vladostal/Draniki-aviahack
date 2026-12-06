@@ -15,9 +15,16 @@ from cncplan.contracts.geometry import Dimensions
 
 COMMON_DIRECTORY = "00_Общие_материалы"
 COMMON_FILES = {
-    "A04": ".docx", "A05_01": ".csv", "A05_02": ".csv", "A05_03": ".csv",
-    "A06_01": ".csv", "A06_02": ".csv", "A07_01": ".docx", "A07_02": ".docx",
-    "A08": ".csv", "A09": ".csv",
+    "A04": ".docx",
+    "A05_01": ".csv",
+    "A05_02": ".csv",
+    "A05_03": ".csv",
+    "A06_01": ".csv",
+    "A06_02": ".csv",
+    "A07_01": ".docx",
+    "A07_02": ".docx",
+    "A08": ".csv",
+    "A09": ".csv",
 }
 FORECAST_FILES = {"A08", "A09"}
 # Каталоги, в которых не ищем файлы комплекта: служебные папки и результаты прогонов.
@@ -25,8 +32,11 @@ SKIPPED_DIRECTORIES = {"runs", ".git", ".venv", "__pycache__", "inputs", "out"}
 MOSCOW = timezone(timedelta(hours=3))
 # Подписи строк таблицы производственного задания (сравниваются по началу, без учёта регистра).
 ORDER_LABELS = {
-    "part": "деталь", "material": "материал", "blank": "заготовка",
-    "batch_size": "партия", "as_of": "момент прогноза",
+    "part": "деталь",
+    "material": "материал",
+    "blank": "заготовка",
+    "batch_size": "партия",
+    "as_of": "момент прогноза",
 }
 DATE_TIME = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})[ ,T]+(\d{1,2}):(\d{2})")
 ISO_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:?\d{2}|Z)?")
@@ -117,9 +127,14 @@ def participant_path(path: Path) -> Path:
         return resolved
     for part in (*path.parts, *resolved.parts):
         name = re.sub(r"[ _-]+", "_", part.casefold())
-        if any(marker in name for marker in (
-            "kontrol_i_ekspert", "только_для_жюри", "rukovodstvo_eksperta",
-        )) or re.match(r"np_k(?:[._]|$)", name):
+        if any(
+            marker in name
+            for marker in (
+                "kontrol_i_ekspert",
+                "только_для_жюри",
+                "rukovodstvo_eksperta",
+            )
+        ) or re.match(r"np_k(?:[._]|$)", name):
             raise ValueError(
                 f"Служебный путь жюри вне комплекта участника: {path}. Если это комплект контрольной "
                 "детали или файл изменения, выданные жюри на защите, добавьте флаг --allow-control-kit."
@@ -253,8 +268,7 @@ def read_order(path: Path, as_of: datetime | None = None) -> ProductionOrder:
             as_of = parse_moment(order_cell(cells, "as_of"))
             if as_of is None:
                 raise ValueError(
-                    "в строке «Момент прогноза» ожидается «ДД.ММ.ГГГГ ЧЧ:ММ» (МСК) или ISO; "
-                    "можно указать --as-of"
+                    "в строке «Момент прогноза» ожидается «ДД.ММ.ГГГГ ЧЧ:ММ» (МСК) или ISO; можно указать --as-of"
                 )
         x, y, z = (float(value.replace(",", ".")) for value in box.groups())
         return ProductionOrder(
@@ -270,16 +284,20 @@ def read_order(path: Path, as_of: datetime | None = None) -> ProductionOrder:
 
 def parse_machine(row: dict[str, str]) -> Machine:
     """Строка A05_01 → Machine (списки через «|», пустые пределы → None)."""
-    return Machine.model_validate({
-        **row,
-        "operation_ids": tuple(filter(None, row["operation_ids"].split("|"))),
-        "max_spindle_rpm": row.get("max_spindle_rpm") or None,
-        "max_feed_mm_min": row.get("max_feed_mm_min") or None,
-    })
+    return Machine.model_validate(
+        {
+            **row,
+            "operation_ids": tuple(filter(None, row["operation_ids"].split("|"))),
+            "max_spindle_rpm": row.get("max_spindle_rpm") or None,
+            "max_feed_mm_min": row.get("max_feed_mm_min") or None,
+        }
+    )
 
 
 def find_inputs(
-    folder: Path, common: Path | None = None, telemetry: Path | None = None,
+    folder: Path,
+    common: Path | None = None,
+    telemetry: Path | None = None,
 ) -> tuple[Path, Path, dict[str, Path]]:
     """Находит файлы комплекта: STEP, A02, задание и общие справочники (поиск по подпапкам)."""
     folder = participant_path(folder)
@@ -290,21 +308,22 @@ def find_inputs(
         options = (folder / COMMON_DIRECTORY, folder.parent / COMMON_DIRECTORY, folder)
         common = next(path for path in options if path.is_dir())
     common = participant_path(common)
-    part_files = [
-        path for path in files_under(folder)
-        if COMMON_DIRECTORY not in path.relative_to(folder).parts
-    ]
+    part_files = [path for path in files_under(folder) if COMMON_DIRECTORY not in path.relative_to(folder).parts]
     paths = {
         "step": single_file(
-            [p for p in part_files if p.suffix.lower() in {".step", ".stp"}], "STEP", [folder],
+            [p for p in part_files if p.suffix.lower() in {".step", ".stp"}],
+            "STEP",
+            [folder],
         ),
         "A02": single_file(
             [p for p in part_files if p.suffix.lower() == ".csv" and "требования" in p.stem.casefold()],
-            "A02 (файл *_Требования.csv)", [folder],
+            "A02 (файл *_Требования.csv)",
+            [folder],
         ),
         "order": single_file(
             [p for p in part_files if p.suffix.lower() in ORDER_SUFFIXES and "задание" in p.stem.casefold()],
-            "Задание (файл *_Задание.docx или *_Задание.csv)", [folder],
+            "Задание (файл *_Задание.docx или *_Задание.csv)",
+            [folder],
         ),
     }
     common_files = files_under(common)
@@ -325,20 +344,24 @@ def build_kit(folder: Path, common: Path, paths: dict[str, Path], as_of: datetim
     if any(row.get("part_id") != order.part_id for row in requirements.values()):
         raise ValueError("A02 и производственное задание относятся к разным деталям")
     operations = {
-        key: Operation.model_validate({
-            **row,
-            "machine_ids": tuple(filter(None, row["machine_ids"].split("|"))),
-            "transition_ids": tuple(filter(None, row["transition_ids"].split("|"))),
-        })
+        key: Operation.model_validate(
+            {
+                **row,
+                "machine_ids": tuple(filter(None, row["machine_ids"].split("|"))),
+                "transition_ids": tuple(filter(None, row["transition_ids"].split("|"))),
+            }
+        )
         for key, row in rows_by(paths["A05_02"], "operation_id").items()
     }
-    machines = {
-        key: parse_machine(row) for key, row in rows_by(paths["A05_01"], "machine_id").items()
-    }
+    machines = {key: parse_machine(row) for key, row in rows_by(paths["A05_01"], "machine_id").items()}
     return Kit(
-        folder=folder, common=common, order=order,
+        folder=folder,
+        common=common,
+        order=order,
         files={key: source_ref(path) for key, path in paths.items()},
-        requirements=requirements, operations=operations, machines=machines,
+        requirements=requirements,
+        operations=operations,
+        machines=machines,
         transitions=rows_by(paths["A05_03"], "transition_id"),
         resources=rows_by(paths["A06_01"], "resource_id"),
         modes=rows_by(paths["A06_02"], "cutting_resource_id"),
@@ -346,7 +369,10 @@ def build_kit(folder: Path, common: Path, paths: dict[str, Path], as_of: datetim
 
 
 def load_kit(
-    folder: Path, common: Path | None = None, telemetry: Path | None = None, as_of: datetime | None = None,
+    folder: Path,
+    common: Path | None = None,
+    telemetry: Path | None = None,
+    as_of: datetime | None = None,
 ) -> Kit:
     """Находит и читает комплект участника."""
     folder, common, paths = find_inputs(folder, common, telemetry)

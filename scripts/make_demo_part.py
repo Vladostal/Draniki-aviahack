@@ -16,17 +16,17 @@
 import csv
 from pathlib import Path
 
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.GeomAbs import GeomAbs_Line
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopAbs import TopAbs_EDGE
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS
-from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.GeomAbs import GeomAbs_Line
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = ROOT / "data" / "03_Новые_детали_и_чертежи" / "Демо_NP-D1_SYNTHETIC"
@@ -75,8 +75,10 @@ def build_shape():
     """Тело детали: заготовка-параллелепипед минус карманы, уступ, отверстия и ступень снизу."""
     x, y, z = SIZE
     shape = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), x, y, z).Shape()
-    tools = [pocket_tool(cx, cy, w, l, d, r) for _, cx, cy, w, l, d, r in POCKETS]
-    tools.append(BRepPrimAPI_MakeBox(gp_Pnt(x - STEP_WIDTH, -1, z - STEP_DEPTH), STEP_WIDTH + 1, y + 2, STEP_DEPTH + 1).Shape())
+    tools = [pocket_tool(cx, cy, w, length, d, r) for _, cx, cy, w, length, d, r in POCKETS]
+    tools.append(
+        BRepPrimAPI_MakeBox(gp_Pnt(x - STEP_WIDTH, -1, z - STEP_DEPTH), STEP_WIDTH + 1, y + 2, STEP_DEPTH + 1).Shape()
+    )
     tools += [cylinder(hx, hy, -1, 3.3, z + 2) for _, hx, hy in HOLES]
     tools += [cylinder(hx, hy, -1, 5.0, z + 2) for _, hx, hy in PRECISE]
     _, axis, diameter, depth = COUNTERBORE
@@ -93,17 +95,50 @@ def requirements() -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
 
     def add(element, feature, locator, at, parameter, nominal, low="", high="", unit="mm", bases="", tool="INS-03"):
+        """Добавляет строку A02; координата None остаётся пустой ячейкой."""
         px, py, pz = (("" if value is None else f"{value:g}") for value in at)
-        rows.append({
-            "requirement_id": f"RQ-{len(rows) + 1:02d}", "part_id": PART, "element_id": element,
-            "feature_type": feature, "locator": locator, "x_mm": px, "y_mm": py, "z_mm": pz,
-            "parameter": parameter, "nominal_or_limit": nominal, "lower_deviation": low, "upper_deviation": high,
-            "unit": unit, "reference_bases": bases, "measurement_id": tool, "note": "SYNTHETIC: демо-деталь",
-        })
+        rows.append(
+            {
+                "requirement_id": f"RQ-{len(rows) + 1:02d}",
+                "part_id": PART,
+                "element_id": element,
+                "feature_type": feature,
+                "locator": locator,
+                "x_mm": px,
+                "y_mm": py,
+                "z_mm": pz,
+                "parameter": parameter,
+                "nominal_or_limit": nominal,
+                "lower_deviation": low,
+                "upper_deviation": high,
+                "unit": unit,
+                "reference_bases": bases,
+                "measurement_id": tool,
+                "note": "SYNTHETIC: демо-деталь",
+            }
+        )
 
     add("A", "Базовая поверхность", "Нижняя плоскость z=0", (None, None, 0), "Обозначение базы", "A", unit="")
-    add("B", "Базовая поверхность", "Боковая плоскость x=0", (0, None, None), "Обозначение базы", "B", unit="", bases="A")
-    add("C", "Базовая поверхность", "Боковая плоскость y=0", (None, 0, None), "Обозначение базы", "C", unit="", bases="A|B")
+    add(
+        "B",
+        "Базовая поверхность",
+        "Боковая плоскость x=0",
+        (0, None, None),
+        "Обозначение базы",
+        "B",
+        unit="",
+        bases="A",
+    )
+    add(
+        "C",
+        "Базовая поверхность",
+        "Боковая плоскость y=0",
+        (None, 0, None),
+        "Обозначение базы",
+        "C",
+        unit="",
+        bases="A|B",
+    )
     add("A", "Допуск формы", "Нижняя плоскость z=0", (None, None, 0), "Плоскостность_макс", "0.1")
     add("A", "Шероховатость", "Нижняя плоскость z=0", (None, None, 0), "Ra_макс", "3.2", unit="um", tool="INS-05")
     add("E01", "Габарит", "Внешний контур", (x, None, None), "Габарит_X", f"{x:g}", "-0.15", "0.15", tool="INS-01")
@@ -139,7 +174,9 @@ def requirements() -> list[dict[str, str]]:
     ax, ay = next((hx, hy) for hole, hx, hy in HOLES if hole == axis)
     locator = f"Снизу, со стороны A, соосно {axis}"
     add(name, "Цилиндрическая ступень", locator, (ax, ay, 0), "Диаметр", f"{diameter:g}", "-0.1", "0.1", bases="A")
-    add(name, "Цилиндрическая ступень", locator, (ax, ay, depth), "Глубина_от_A", f"{depth:g}", "-0.1", "0.1", bases="A")
+    add(
+        name, "Цилиндрическая ступень", locator, (ax, ay, depth), "Глубина_от_A", f"{depth:g}", "-0.1", "0.1", bases="A"
+    )
     return rows
 
 
@@ -164,17 +201,23 @@ def main() -> None:
         raise RuntimeError("STEP не записан")
     write_csv(FOLDER / f"{PART}_Требования.csv", requirements())
     x, y, z = SIZE
-    write_csv(FOLDER / f"{PART}_Задание.csv", [
-        ["Параметр", "Значение"],
-        ["Деталь", f"{PART} · Корпус-плита приспособления (SYNTHETIC, демо)"],
-        ["Материал", "EN AW-6082 T6"],
-        ["Заготовка", f"Плита {BLANK[0]} × {BLANK[1]} × {BLANK[2]} мм"],
-        ["Габариты детали", f"{x:g} × {y:g} × {z:g} мм"],
-        ["Партия", "60 шт."],
-        ["Элементы", "Два кармана, семь сквозных отверстий (два точных Ø10), продольный уступ, ступень снизу соосно H01."],
-        ["Оснащение и режимы", "Справочники A05 и A06 в папке «00_Общие_материалы»."],
-        ["Момент прогноза", "28.11.2026 09:00 мск. Горизонт — 24 часа."],
-    ])
+    write_csv(
+        FOLDER / f"{PART}_Задание.csv",
+        [
+            ["Параметр", "Значение"],
+            ["Деталь", f"{PART} · Корпус-плита приспособления (SYNTHETIC, демо)"],
+            ["Материал", "EN AW-6082 T6"],
+            ["Заготовка", f"Плита {BLANK[0]} × {BLANK[1]} × {BLANK[2]} мм"],
+            ["Габариты детали", f"{x:g} × {y:g} × {z:g} мм"],
+            ["Партия", "60 шт."],
+            [
+                "Элементы",
+                "Два кармана, семь сквозных отверстий (два точных Ø10), продольный уступ, ступень снизу соосно H01.",
+            ],
+            ["Оснащение и режимы", "Справочники A05 и A06 в папке «00_Общие_материалы»."],
+            ["Момент прогноза", "28.11.2026 09:00 мск. Горизонт — 24 часа."],
+        ],
+    )
     print(FOLDER)
 
 

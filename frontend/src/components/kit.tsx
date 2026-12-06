@@ -91,6 +91,7 @@ export function Section({ title, children, fold = false }: { title: string; chil
 /** Строка свойств: подпись и значение; пустое значение (null, '', false) пропускается. */
 export type PropRow = readonly [label: string, value: ReactNode];
 
+/** Таблица свойств «подпись — значение». */
 export function Props({ rows }: { rows: readonly PropRow[] }) {
   const shown = rows.filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false);
   if (!shown.length) return null;
@@ -147,10 +148,11 @@ export interface TabItem<T extends string> {
   onClose?: () => void;
 }
 
+/** Полоса вкладок: счётчики, закрываемые вкладки (крестик, средняя кнопка мыши, Delete) и инструменты справа. */
 export function Tabs<T extends string>({ tabs, value, onChange, tools, label, testId }: {
   tabs: readonly TabItem<T>[]; value: T; onChange: (id: T) => void; tools?: ReactNode; label: string; testId?: string;
 }) {
-  // Выбранная вкладка прокручивается в видимую часть полосы (узкий док, выбор клавишей или из сценария)
+  // Выбранная вкладка прокручивается в видимую часть полосы (узкий док, выбор клавишей или из другой панели)
   const strip = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });

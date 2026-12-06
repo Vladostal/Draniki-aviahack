@@ -1,6 +1,6 @@
 """Помощник без LLM: распознаёт частые вопросы технолога и отвечает по шаблону из строк SQL.
 
-Работает офлайн (на защите без интернета) и как запасной путь, если Claude недоступен. Выдумать здесь
+Работает офлайн (на защите без интернета) и как запасной путь, если LLM недоступна. Выдумать здесь
 нечего: каждый ответ собран из результатов запросов к базе прогона, сами запросы показываются оператору.
 Неузнанный вопрос — список того, что помощник умеет, а не догадка.
 """
@@ -15,14 +15,22 @@ from .interface import guide
 from .sql import query
 
 FORMAT_WORDS = {
-    "pdf": ("pdf", "пдф"), "md": ("markdown", "маркдаун", " md"), "csv": ("csv", "эксел", "excel", "таблиц"),
-    "txt": ("txt", "текстов", "текстом", "блокнот"), "json": ("json", "джейсон"), "docx": ("docx", "word", "ворд"),
+    "pdf": ("pdf", "пдф"),
+    "md": ("markdown", "маркдаун", " md"),
+    "csv": ("csv", "эксел", "excel", "таблиц"),
+    "txt": ("txt", "текстов", "текстом", "блокнот"),
+    "json": ("json", "джейсон"),
+    "docx": ("docx", "word", "ворд"),
 }
 LEVEL_RU = {"low": "низкий", "medium": "средний", "high": "высокий", "unknown": "не оценён"}
 STATUS_RU = {"planned": "назначена", "conditional": "назначена условно", "blocked": "заблокирована"}
 VERDICT_RU = {"chosen": "выбран", "feasible": "допустим", "rejected": "исключён"}
-READY_RU = {"ready": "готов к передаче", "review_required": "нужна проверка технолога", "blocked": "есть блокировки",
-            "not_evaluated": "не оценён"}
+READY_RU = {
+    "ready": "готов к передаче",
+    "review_required": "нужна проверка технолога",
+    "blocked": "есть блокировки",
+    "not_evaluated": "не оценён",
+}
 
 HELP = (
     "Я отвечаю только по данным этого прогона. Можно спросить, например:\n"
@@ -75,11 +83,18 @@ class Answer:
     unverified: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
-        return {"answer": self.text, "queries": self.queries, "files": self.files, "mode": self.mode,
-                "blocked": self.blocked, "unverified": self.unverified}
+        """Ответ в виде JSON для окна помощника."""
+        return {
+            "answer": self.text,
+            "queries": self.queries,
+            "files": self.files,
+            "mode": self.mode,
+            "blocked": self.blocked,
+            "unverified": self.unverified,
+        }
 
 
-def num(value) -> str:
+def num(value: object) -> str:
     """Число по-русски: без лишних нулей, запятая; очень малые — в экспоненте."""
     if value is None:
         return "—"
@@ -92,14 +107,16 @@ def num(value) -> str:
 class Run:
     """Запросы к базе одного прогона с записью, что и как спросили."""
 
-    def __init__(self, run_dir: Path, db: Path):
+    def __init__(self, run_dir: Path, db: Path) -> None:
+        """run_dir — папка прогона (для выгрузки файлов), db — его база помощника."""
         self.run_dir, self.db = run_dir, db
         self.queries: list[dict] = []
 
-    def select(self, sql: str, params_sql: str | None = None) -> list[dict]:
+    def select(self, sql: str) -> list[dict]:
+        """Строки запроса как словари «столбец → значение»; сам запрос сохраняется для оператора."""
         result = query(self.db, sql)
         self.queries.append({"sql": sql, **result})
-        return [dict(zip(result["columns"], row)) for row in result["rows"]]
+        return [dict(zip(result["columns"], row, strict=True)) for row in result["rows"]]
 
 
 def quote(text: str) -> str:
@@ -110,10 +127,14 @@ def quote(text: str) -> str:
 def entities(question: str) -> dict[str, str | None]:
     """Коды из вопроса: операция, карта, станок, требование, элемент."""
     q = question.upper().replace("ОП", "OP")
-    find = lambda pattern: (m.group(0) if (m := re.search(pattern, q)) else None)  # noqa: E731
+
+    def find(pattern: str) -> str | None:
+        """Первое совпадение шаблона в вопросе или None."""
+        return m.group(0) if (m := re.search(pattern, q)) else None
+
     card = re.search(r"ОК[- ]?(ТК[- ]?)?(\d{3})", question.upper())
     return {
-        "op": find(r"\bOP\s?\d{2}\b").replace(" ", "") if find(r"\bOP\s?\d{2}\b") else None,
+        "op": op.replace(" ", "") if (op := find(r"\bOP\s?\d{2}\b")) else None,
         "seq": card.group(2) if card else (find(r"(?<![\d.,])0\d0(?![\d.,])") or None),
         "machine": find(r"\b(?:M|LOG|Q)\d{2}\b"),
         "rq": find(r"\bRQ-\d{2}\b"),
@@ -133,14 +154,22 @@ def ask_format(question: str) -> str | None:
 def ask_document(run: Run, question: str) -> str | None:
     """Документ из вопроса: имя файла в out/ или «all» для всего комплекта."""
     q = question.lower()
-    names = [row["file_name"] for row in run.select("SELECT file_name FROM documents WHERE format = 'docx' ORDER BY file_name")]
+    names = [
+        row["file_name"]
+        for row in run.select("SELECT file_name FROM documents WHERE format = 'docx' ORDER BY file_name")
+    ]
     if re.search(r"\bвесь\b|\bвсе\b|\bвсё\b|комплект|всю документ", q):
         return ex.ALL
     if card := re.search(r"ок[- ]?(тк[- ]?)?(\d{3})", q):
         found = [n for n in names if n.lower().startswith(f"ок-{'тк-' if card.group(1) else ''}{card.group(2)}")]
         return found[0] if found else None
-    patterns = [(r"\bмк\b|маршрутн", "мк"), (r"ок[- ]?тк|техническ.*контрол", "ок-тк"), (r"вопрос", "вопросы"),
-                (r"сводк.*исход|исходн", "сводка_исходных"), (r"прогноз|a07_02|а07_02|отказ", "сводка_прогноза")]
+    patterns = [
+        (r"\bмк\b|маршрутн", "мк"),
+        (r"ок[- ]?тк|техническ.*контрол", "ок-тк"),
+        (r"вопрос", "вопросы"),
+        (r"сводк.*исход|исходн", "сводка_исходных"),
+        (r"прогноз|a07_02|а07_02|отказ", "сводка_прогноза"),
+    ]
     for pattern, prefix in patterns:
         if re.search(pattern, q):
             found = [n for n in names if n.lower().startswith(prefix)]
@@ -174,12 +203,18 @@ def input_file(run: Run, code: str) -> Answer:
         rows = run.select("SELECT code, title, required FROM formats ORDER BY required DESC, rowid")
         need = [f"— {r['title']}" for r in rows if r["required"]]
         shop = [f"— {r['title']}" for r in rows if not r["required"]]
-        return Answer("Для своего комплекта нужны три файла:\n" + "\n".join(need)
-                      + "\nПо желанию — справочники цеха, без них берутся стандартные:\n" + "\n".join(shop)
-                      + "\nДобавьте файлы кнопкой «Загрузить» вверху окна: каждый файл определится сам. "
-                      "Спросите «как выглядит файл переходов» — покажу столбцы и дам шаблон.", run.queries)
-    rows = run.select(f"SELECT code, title, required, purpose, columns, example, template FROM formats "
-                      f"WHERE code = {quote(code)}")
+        return Answer(
+            "Для своего комплекта нужны три файла:\n"
+            + "\n".join(need)
+            + "\nПо желанию — справочники цеха, без них берутся стандартные:\n"
+            + "\n".join(shop)
+            + "\nДобавьте файлы кнопкой «Загрузить» вверху окна: каждый файл определится сам. "
+            "Спросите «как выглядит файл переходов» — покажу столбцы и дам шаблон.",
+            run.queries,
+        )
+    rows = run.select(
+        f"SELECT code, title, required, purpose, columns, example, template FROM formats WHERE code = {quote(code)}"
+    )
     if not rows:
         return Answer("Такого входного файла в данных прогона нет.", run.queries)
     r = rows[0]
@@ -213,13 +248,17 @@ def answer(run_dir: Path, db: Path, question: str) -> Answer:
     if kind := input_kind(question):
         return input_file(run, kind)
 
-    if (fmt := ask_format(question)) and re.search(r"формат|дай|выгруз|скача|перевед|сделай|нужн|пришли|отправ|экспорт|в\s", q):
+    if (fmt := ask_format(question)) and re.search(
+        r"формат|дай|выгруз|скача|перевед|сделай|нужн|пришли|отправ|экспорт|в\s", q
+    ):
         document = ask_document(run, question)
         if document is None:
             docs = run.select("SELECT kind, file_name FROM documents WHERE format = 'docx' ORDER BY file_name")
             listed = "\n".join(f"— {row['file_name']}" for row in docs)
-            return Answer(f"Какой документ перевести в {ex.FORMAT_TITLES[fmt]}? Есть:\n{listed}\nИли скажите «весь комплект».",
-                          run.queries)
+            return Answer(
+                f"Какой документ перевести в {ex.FORMAT_TITLES[fmt]}? Есть:\n{listed}\nИли скажите «весь комплект».",
+                run.queries,
+            )
         try:
             files = files_for(run, document, fmt)
         except ex.ExportError as error:
@@ -234,37 +273,55 @@ def answer(run_dir: Path, db: Path, question: str) -> Answer:
     if not asks_data and (place := guide(question)):
         return Answer(place, run.queries)
 
-    op_filter = (f"op_code = {quote(e['op'])}" if e["op"] else f"seq = {quote(e['seq'])}" if e["seq"] else None)
+    op_filter = f"op_code = {quote(e['op'])}" if e["op"] else f"seq = {quote(e['seq'])}" if e["seq"] else None
 
     if re.search(r"режим|оборот|подач|скорост|\bn\b|\bf\b", q):
         where = f"WHERE {op_filter}" if op_filter else ""
-        rows = run.select(f"SELECT card_id, tr_no, text, tool_id, cutting_resource_id, n_rpm, feed_mm_min, ap_mm, n_how "
-                          f"FROM transitions {where} ORDER BY seq, tr_no")
+        rows = run.select(
+            f"SELECT card_id, tr_no, text, tool_id, cutting_resource_id, n_rpm, feed_mm_min, ap_mm, n_how "
+            f"FROM transitions {where} ORDER BY seq, tr_no"
+        )
         if not rows:
             return Answer("Таких переходов в прогоне нет.", run.queries)
-        lines = [f"— {r['card_id']} п.{r['tr_no']} {r['text']}: {r['tool_id'] or 'без инструмента'}, режим "
-                 f"{r['cutting_resource_id'] or '—'}, n {num(r['n_rpm'])} об/мин, F {num(r['feed_mm_min'])} мм/мин"
-                 + (f", ap {num(r['ap_mm'])} мм" if r["ap_mm"] is not None else "") for r in rows[:12]]
+        lines = [
+            f"— {r['card_id']} п.{r['tr_no']} {r['text']}: {r['tool_id'] or 'без инструмента'}, режим "
+            f"{r['cutting_resource_id'] or '—'}, n {num(r['n_rpm'])} об/мин, F {num(r['feed_mm_min'])} мм/мин"
+            + (f", ap {num(r['ap_mm'])} мм" if r["ap_mm"] is not None else "")
+            for r in rows[:12]
+        ]
         how = rows[0]["n_how"] if op_filter and rows[0]["n_how"] else None
-        return Answer("Режимы по операционным картам:\n" + "\n".join(lines) + (f"\nКак получено n: {how}" if how else ""),
-                      run.queries)
+        return Answer(
+            "Режимы по операционным картам:\n" + "\n".join(lines) + (f"\nКак получено n: {how}" if how else ""),
+            run.queries,
+        )
 
     if re.search(r"почему|из-за чего|зачем|выбран", q) and (op_filter or e["machine"]):
         where = op_filter or f"machine_id = {quote(e['machine'])}"
-        ops = run.select(f"SELECT seq, op_code, name, machine_id, status, reason_code, why FROM operations WHERE {where} ORDER BY seq")
+        ops = run.select(
+            f"SELECT seq, op_code, name, machine_id, status, reason_code, why FROM operations "
+            f"WHERE {where} ORDER BY seq"
+        )
         if not ops:
             return Answer("Такой операции в маршруте нет.", run.queries)
         op = ops[0]
-        cands = run.select(f"SELECT machine_id, verdict, level, risk, detail FROM candidates WHERE seq = {quote(op['seq'])} "
-                           f"AND verdict IN ('chosen', 'feasible', 'rejected') ORDER BY verdict")
-        lines = [f"{op['seq']} {op['op_code'] or ''} {op['name']}: станок {op['machine_id'] or 'не назначен'}, "
-                 f"{STATUS_RU.get(op['status'], op['status'])}."]
+        cands = run.select(
+            f"SELECT machine_id, verdict, level, risk, detail FROM candidates WHERE seq = {quote(op['seq'])} "
+            f"AND verdict IN ('chosen', 'feasible', 'rejected') ORDER BY verdict"
+        )
+        lines = [
+            f"{op['seq']} {op['op_code'] or ''} {op['name']}: станок {op['machine_id'] or 'не назначен'}, "
+            f"{STATUS_RU.get(op['status'], op['status'])}."
+        ]
         if op["why"]:
             lines.append(f"Почему: {op['why']}")
         for c in cands:
             if c["verdict"] == "rejected" and (c["detail"] or "").startswith("не предусмотрен"):
                 continue
-            risk = f", риск {LEVEL_RU.get(c['level'], c['level'] or '—')} {num(c['risk'])}" if c["risk"] is not None else ""
+            risk = (
+                f", риск {LEVEL_RU.get(c['level'], c['level'] or '—')} {num(c['risk'])}"
+                if c["risk"] is not None
+                else ""
+            )
             reason = f" — {c['detail']}" if c["verdict"] == "rejected" and c["detail"] else ""
             lines.append(f"— {c['machine_id']}: {VERDICT_RU.get(c['verdict'], c['verdict'])}{risk}{reason}")
         return Answer("\n".join(lines), run.queries)
@@ -276,29 +333,47 @@ def answer(run_dir: Path, db: Path, question: str) -> Answer:
             where = f"WHERE element_id = {quote(e['element'])}"
         else:
             where = ""
-        rows = run.select(f"SELECT line_no, requirement_id, element_label, parameter, criterion, instrument_id, method, "
-                          f"instrument_ok, result FROM inspection {where} ORDER BY line_no")
+        rows = run.select(
+            f"SELECT line_no, requirement_id, element_label, parameter, criterion, instrument_id, method, "
+            f"instrument_ok, result FROM inspection {where} ORDER BY line_no"
+        )
         if not rows:
             return Answer("Таких строк в ОК технического контроля нет.", run.queries)
-        lines = [f"— п.{r['line_no']} {r['requirement_id']} {r['element_label']}, {r['parameter']}: {r['criterion']}; "
-                 f"{r['instrument_id'] or 'средство не указано'}"
-                 + ("" if r["instrument_ok"] in (1, None) else " (средство может не подходить)") for r in rows[:15]]
+        lines = [
+            f"— п.{r['line_no']} {r['requirement_id']} {r['element_label']}, {r['parameter']}: {r['criterion']}; "
+            f"{r['instrument_id'] or 'средство не указано'}"
+            + ("" if r["instrument_ok"] in (1, None) else " (средство может не подходить)")
+            for r in rows[:15]
+        ]
         more = f"\nЕщё строк: {len(rows) - 15}." if len(rows) > 15 else ""
         return Answer("ОК технического контроля:\n" + "\n".join(lines) + more, run.queries)
 
     if re.search(r"риск|прогноз|отказ|сломает", q):
         where = f"WHERE machine_id = {quote(e['machine'])}" if e["machine"] else ""
-        rows = run.select(f"SELECT machine_id, risk, level, status, as_of, horizon_end, factors FROM forecast {where} ORDER BY machine_id")
+        rows = run.select(
+            f"SELECT machine_id, risk, level, status, as_of, horizon_end, factors FROM forecast {where} "
+            f"ORDER BY machine_id"
+        )
         if not rows:
             return Answer("Прогноза для этого станка в прогоне нет.", run.queries)
-        lines = [f"— {r['machine_id']}: риск {num(r['risk'])}, уровень {LEVEL_RU.get(r['level'], r['level'])}"
-                 + (f"; признаки: {r['factors']}" if r["factors"] else "") for r in rows]
-        return Answer(f"Риск отказа в окне с {rows[0]['as_of']} до {rows[0]['horizon_end']}:\n" + "\n".join(lines), run.queries)
+        lines = [
+            f"— {r['machine_id']}: риск {num(r['risk'])}, уровень {LEVEL_RU.get(r['level'], r['level'])}"
+            + (f"; признаки: {r['factors']}" if r["factors"] else "")
+            for r in rows
+        ]
+        return Answer(
+            f"Риск отказа в окне с {rows[0]['as_of']} до {rows[0]['horizon_end']}:\n" + "\n".join(lines), run.queries
+        )
 
     if re.search(r"заблокир|блокиров|готов|проблем|не так|что делать|что исправ", q):
         info = run.select("SELECT status, readiness FROM run")[0]
-        blocked = run.select("SELECT seq, op_code, name, reason_code FROM operations WHERE status = 'blocked' ORDER BY seq")
-        asks = run.select("SELECT qid, severity, what_to_clarify FROM questions WHERE severity IN ('blocker', 'warn') ORDER BY severity, qid")
+        blocked = run.select(
+            "SELECT seq, op_code, name, reason_code FROM operations WHERE status = 'blocked' ORDER BY seq"
+        )
+        asks = run.select(
+            "SELECT qid, severity, what_to_clarify FROM questions WHERE severity IN ('blocker', 'warn') "
+            "ORDER BY severity, qid"
+        )
         lines = [f"Готовность: {READY_RU.get(info['readiness'], info['readiness'] or '—')}."]
         lines += [f"— {r['seq']} {r['op_code'] or ''} {r['name']} заблокирована ({r['reason_code']})" for r in blocked]
         if asks:
@@ -310,14 +385,18 @@ def answer(run_dir: Path, db: Path, question: str) -> Answer:
 
     if re.search(r"врем|минут|норм|сколько", q):
         total = run.select("SELECT total_minutes, assigned_minutes, batch_size FROM run")[0]
-        ops = run.select("SELECT seq, op_code, machine_id, t_batch FROM operations WHERE t_batch IS NOT NULL ORDER BY t_batch DESC")
+        ops = run.select(
+            "SELECT seq, op_code, machine_id, t_batch FROM operations WHERE t_batch IS NOT NULL ORDER BY t_batch DESC"
+        )
         if total["total_minutes"] is None:
             # Заблокированная операция: партия не будет изготовлена, сумма назначенных операций — не время партии
             stuck = run.select("SELECT seq, op_code, name FROM operations WHERE status = 'blocked' ORDER BY seq")
             names = ", ".join(f"{r['seq']} {r['op_code'] or r['name']}" for r in stuck)
-            lines = [f"Время на партию {total['batch_size']} шт не определено: заблокированы {names}, без них партия "
-                     f"не будет изготовлена.",
-                     f"Назначенные операции занимают {num(total['assigned_minutes'])} мин — это не время партии."]
+            lines = [
+                f"Время на партию {total['batch_size']} шт не определено: заблокированы {names}, без них партия "
+                f"не будет изготовлена.",
+                f"Назначенные операции занимают {num(total['assigned_minutes'])} мин — это не время партии.",
+            ]
         else:
             lines = [f"Время на партию {total['batch_size']} шт: {num(total['total_minutes'])} мин."]
         lines += [f"— {r['seq']} {r['op_code']} на {r['machine_id']}: {num(r['t_batch'])} мин" for r in ops[:5]]
@@ -339,8 +418,11 @@ def answer(run_dir: Path, db: Path, question: str) -> Answer:
 
     if re.search(r"маршрут|порядок|операци|станк", q):
         rows = run.select("SELECT seq, op_code, name, machine_id, status FROM operations ORDER BY seq")
-        lines = [f"— {r['seq']} {r['op_code'] or ''} {r['name']}: {r['machine_id'] or 'нет станка'}"
-                 + ("" if r["status"] == "planned" else f" ({STATUS_RU.get(r['status'], r['status'])})") for r in rows]
+        lines = [
+            f"— {r['seq']} {r['op_code'] or ''} {r['name']}: {r['machine_id'] or 'нет станка'}"
+            + ("" if r["status"] == "planned" else f" ({STATUS_RU.get(r['status'], r['status'])})")
+            for r in rows
+        ]
         return Answer("Маршрут:\n" + "\n".join(lines), run.queries)
 
     if place := guide(question):

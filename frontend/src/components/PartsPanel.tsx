@@ -9,8 +9,13 @@ import { kitOfRun, STATUS_RU } from '../format';
 import { Icon, type IconName } from '../icons';
 import type { Kit, Order, OrderPart, OrderPartState, RunListItem } from '../types';
 import { vars } from './kit';
-import { sortKits } from './TopBar';
 
+/** Комплекты по алфавиту, числа в названии — как числа (NP-2 раньше NP-10); при равном номере выданный раньше своего. */
+const sortKits = (kits: readonly Kit[]): Kit[] => [...kits].sort((a, b) => (
+  (a.part ?? a.label).localeCompare(b.part ?? b.label, 'ru', { numeric: true }) || Number(Boolean(a.uploaded)) - Number(Boolean(b.uploaded)) || a.id.localeCompare(b.id)
+));
+
+/** Свойства панели «Детали»: комплекты, прогоны, заказы и действия выбора. */
 export interface PartsPanelProps {
   kits: Kit[];
   /** Выбранный комплект и открытый прогон: их строка отмечена. */
@@ -64,6 +69,7 @@ function runState(run: RunListItem | undefined): readonly [string, Tone, IconNam
   return [mark === 'ok' ? 'готово' : text, mark, mark === 'ok' ? 'okc' : mark === 'warn' ? 'alert' : 'ban'];
 }
 
+/** Панель «Детали»: детали заказов и отдельные комплекты с состоянием расчёта. */
 export function PartsPanel({
   kits, kitId, runId, runs, orders, onKit, onRun, onStop, onResume, onRunOrder, onRunKits, onUpload, uploadDisabled = false, onDeleteKit, onDeleteOrder, onDeletePart, onFixPart,
 }: PartsPanelProps) {

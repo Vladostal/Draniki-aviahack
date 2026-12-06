@@ -6,6 +6,7 @@ import { DASH, OP_STATUS_RU, labeled, num, risk } from '../../format';
 import { useWorkspace } from '../ctx';
 import { Level, Mark, Ref, Refs, Val, rowState, useReveal, vars } from '../kit';
 
+/** Вкладка «Маршрут»: операции по порядку. */
 export function RouteTab() {
   const { run, eng, sel, focus, select } = useWorkspace();
   const ref = useReveal<HTMLDivElement>(JSON.stringify(sel));
