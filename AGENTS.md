@@ -60,6 +60,10 @@ src/cncplan/
   contracts/             контракты агентов (pydantic): common, geometry, norms, forecast, route
   io/                    kit_loader.py (чтение комплекта), change_applier.py (изменение условий)
   orchestrator/          runner.py (A1, A2, A6 параллельно → A3 ⇄ A4 → A5), checks.py, diff.py
+                         kit_check.py — проверка данных комплекта до расчёта: CSV требований против STEP, формат U06
+                         trials.py — пробные пересчёты: как снять блокировку и другие выполнимые маршруты (web/analysis.py — в фоне)
+  web/fleet.py           массовый пересчёт после отказа станка: все детали без станка, какие под угрозой
+  io/import_profile.py   профиль импорта заводских таблиц: свои столбцы и названия → схема комплекта
   agents/                a1_norms.py, a2_geometry/, a3_route.py, a4_process/, a5_docs/, a6_forecast/
   llm/                   provider.py, facts.py — только текст пояснений
   intake/                приёмщик документов: документ в свободной форме → проверенный патч условий → rerun (guard.py решает кодом)

@@ -25,6 +25,8 @@ LLM_PROVIDERS = ("none", "auto", "stub", *API_PROVIDERS)
 QWEN_BASE_URL = "https://ai.itmai.ru/v1"
 QWEN_MODEL = "qwen3.8-27b"
 API_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "qwen": "QWEN_API_KEY"}
+# Имена ключей в сообщениях оператору: для OpenAI-совместимого сервера — общее имя из .env.
+KEY_NAMES = {"anthropic": "ANTHROPIC_API_KEY", "qwen": "LLM_API_KEY"}
 EXPLANATION_SYSTEM = (
     "Ты редактор пояснений к учебному техпроцессу. "
     "Пиши по-русски, максимум три предложения, используй только переданные факты. "
@@ -57,7 +59,7 @@ class LLMSettings(BaseModel):
         if self.provider == "auto":
             return "anthropic" if api_key else "qwen" if qwen_api_key else "stub"
         if self.provider in API_PROVIDERS and not {"anthropic": api_key, "qwen": qwen_api_key}[self.provider]:
-            raise ValueError(f"Для --llm {self.provider} заполните {API_KEYS[self.provider]} в .env или в окружении.")
+            raise ValueError(f"Для --llm {self.provider} заполните {KEY_NAMES[self.provider]} в .env или в окружении.")
         return self.provider
 
 
@@ -85,12 +87,33 @@ class LLMResult(BaseModel):
 ClaudeResult = LLMResult
 
 
+# Модель на OpenAI-совместимом сервере задаётся общими именами, без привязки к конкретной модели:
+# LLM_API_KEY, LLM_BASE_URL, LLM_MODEL. Внутри они идут под прежними ключами QWEN_* (провайдер «qwen» —
+# любой OpenAI-совместимый сервер); старые имена QWEN_* в .env тоже читаются.
+GENERIC_LLM_KEYS = {"QWEN_API_KEY": "LLM_API_KEY", "QWEN_BASE_URL": "LLM_BASE_URL", "QWEN_MODEL": "LLM_MODEL"}
+# Общие названия провайдера в CNCPLAN_LLM_PROVIDER: llm и openai — тот же OpenAI-совместимый сервер.
+PROVIDER_ALIASES = {"llm": "qwen", "openai": "qwen"}
+
+
 def read_llm_environment() -> dict[str, str]:
     """Берёт параметры LLM из окружения и локального .env без изменения os.environ."""
     local = dotenv_values(".env", interpolate=False)
+
+    def value(*names: str) -> str:
+        # Окружение процесса важнее файла .env (под любым из имён), как и прежде
+        # Окружение процесса важнее файла .env; среди имён — первое непустое (новое имя раньше прежнего).
+        # Имя, заданное в окружении хотя бы пустым, отключает значение из .env
+        for source in (os.environ, local):
+            present = [source.get(name) for name in names if source.get(name) is not None]
+            if present:
+                return next((item.strip() for item in present if item and item.strip()), "")
+        return ""
+
     keys = ("CNCPLAN_LLM_PROVIDER", "CNCPLAN_NORMS_MODEL", "CNCPLAN_ROUTE_MODEL", "A6_LLM_MODEL",
             "ANTHROPIC_API_KEY", "QWEN_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL")
-    return {key: (os.environ.get(key, local.get(key)) or "").strip() for key in keys}
+    env = {key: value(GENERIC_LLM_KEYS[key], key) if key in GENERIC_LLM_KEYS else value(key) for key in keys}
+    env["CNCPLAN_LLM_PROVIDER"] = PROVIDER_ALIASES.get(env["CNCPLAN_LLM_PROVIDER"].lower(), env["CNCPLAN_LLM_PROVIDER"])
+    return env
 
 
 def fact_tokens(text: str) -> set[str]:
@@ -195,7 +218,7 @@ def explain_qwen(model: str, task: str, facts: dict, *, api_key: str, base_url: 
     context, prompt, prompt_hash = explanation_prompt(task, facts)
     endpoint = urlsplit(base_url)
     if endpoint.scheme not in {"http", "https"} or not endpoint.hostname or endpoint.username is not None or endpoint.query or endpoint.fragment:
-        raise ValueError("QWEN_BASE_URL должен быть базовым URL API без учётных данных и параметров")
+        raise ValueError("LLM_BASE_URL должен быть базовым URL API без учётных данных и параметров")
     metadata = {"provider": "qwen", "model": model, "prompt_sha256": prompt_hash}
     try:
         with httpx.Client(timeout=40.0, follow_redirects=False) as client:

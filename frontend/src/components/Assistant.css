@@ -87,6 +87,13 @@
 .as-text p { margin: 0; }
 .as-text p + p { margin-top: 4px; }
 .as-turn.bad .as-text { color: var(--bad); }
+/* Надпись окна в ответе: значок и название, щелчок показывает место в окне */
+.as-place {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0; margin: 0; border: 0; background: none;
+  font: inherit; font-weight: 600; color: var(--text); cursor: pointer; vertical-align: baseline; border-radius: 3px;
+}
+.as-place .ico { width: 14px; height: 14px; color: var(--accent); flex: none; }
+.as-place:hover { background: var(--hover); }
 
 .as-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .as-file {

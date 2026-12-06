@@ -8,7 +8,8 @@ import type { Api } from '../api';
 import rerunSample from '../mock/mock-rerun.json';
 import type { AssistantReply, RunSummary } from '../types';
 import { CHATS_KEY } from '../chats';
-import { Assistant, PANEL_W, SUGGESTIONS, answerLines } from './Assistant';
+import { Assistant, PANEL_W, START_SUGGESTIONS, SUGGESTIONS, answerLines } from './Assistant';
+import { findPlace, splitPlaces } from '../uiPlaces';
 
 const run = rerunSample as unknown as RunSummary;
 const reply: AssistantReply = {
@@ -177,11 +178,46 @@ describe('Assistant', () => {
     expect(ask.mock.calls[1][0]).toBe(run.id);
   });
 
-  it('без прогона спрашивать нельзя', () => {
-    render(<Assistant api={{ ask: vi.fn() } as unknown as Api} run={null} />);
+  it('без прогона помощник подсказывает по окну: вопрос уходит с пустым прогоном', async () => {
+    const ask = vi.fn(async () => ({ ...reply, answer: 'Выберите деталь в списке «Комплект» и нажмите «Рассчитать».', queries: [], files: [] }));
+    render(<Assistant api={{ ask } as unknown as Api} run={null} />);
     fireEvent.click(screen.getByTestId('assistant-open'));
-    expect(screen.getByText(/Сначала рассчитайте деталь/)).toBeTruthy();
-    expect((screen.getByTestId('assistant-input') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(screen.getByText(/Расчёта пока нет/)).toBeTruthy();
+    fireEvent.click(screen.getByText(START_SUGGESTIONS[0]));
+    await waitFor(() => expect(screen.getByTestId('assistant-assistant')).toBeTruthy());
+    expect(ask).toHaveBeenCalledWith('', [{ role: 'user', content: START_SUGGESTIONS[0] }]);
+  });
+
+  it('надписи окна в ответе — со значком; щелчок открывает вкладку и подсвечивает место', async () => {
+    const opened = vi.fn();
+    const tab = document.createElement('button');
+    tab.dataset.testid = 'tab-changes';
+    tab.addEventListener('click', opened);
+    document.body.append(tab);
+    const ask = vi.fn(async () => ({ ...reply, answer: 'Вкладка «Изменения» под моделью, раздел «Условия пересчёта». Правило «U03» ни при чём.', queries: [], files: [] }));
+    render(<Assistant api={{ ask } as unknown as Api} run={run} />);
+    fireEvent.click(screen.getByTestId('assistant-open'));
+    askText('Где пересчитать?');
+    await waitFor(() => expect(screen.getAllByTestId('assistant-place')).toHaveLength(2));
+    const [place] = screen.getAllByTestId('assistant-place');
+    expect(place.textContent).toBe('Изменения');
+    expect(place.querySelector('svg')).toBeTruthy();
+    // Незнакомое в «ёлочках» остаётся текстом
+    expect(screen.getByTestId('assistant-assistant').textContent).toContain('«U03»');
+    fireEvent.click(place);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(tab.dataset.spot).toBe('on');
+    tab.remove();
+  });
+
+  it('место окна узнаётся и в падеже; короткие и чужие слова — нет', () => {
+    expect(findPlace('Изменениях')?.name).toBe('Изменения');
+    expect(findPlace('поиск по коду')?.name).toBe('Поиск по коду');
+    expect(findPlace('Документы')?.name).toBe('Документы');
+    expect(findPlace('Виды')).toBeNull();
+    expect(findPlace('Дай МК в PDF')).toBeNull();
+    expect(splitPlaces('Нажмите «Рассчитать» вверху.').map((x) => (typeof x === 'string' ? x : x.place.name)))
+      .toEqual(['Нажмите ', 'Рассчитать', ' вверху.']);
   });
 
   it('в потоке окна (docked): открыт сразу, без кнопки в углу и ручки ширины; «Закрыть» и Esc зовут onClose', async () => {

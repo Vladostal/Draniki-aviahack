@@ -15,14 +15,30 @@ beforeAll(() => {
 });
 
 function setup() {
-  const api = { getTemplates: vi.fn().mockResolvedValue([]), uploadKit: vi.fn() } as unknown as Api;
-  render(<UploadKit open api={api} onClose={() => {}} onUploaded={() => {}} />);
+  const order = { id: 'a1b2c3d4e5f6', name: 'Заказ', created: '', state: 'running', parts: [], skipped: [] };
+  const api = { getTemplates: vi.fn().mockResolvedValue([]), uploadKit: vi.fn(), uploadOrder: vi.fn().mockResolvedValue(order) } as unknown as Api;
+  const onOrder = vi.fn();
+  render(<UploadKit open api={api} onClose={() => {}} onUploaded={() => {}} onOrder={onOrder} />);
   const drop = (...files: File[]) => fireEvent.drop(screen.getByTestId('upload-drop'), { dataTransfer: { files } });
-  return { drop };
+  return { drop, api, onOrder, order };
 }
 
 describe('UploadKit', () => {
   afterEach(cleanup);
+
+  it('архив .zip — это заказ цеха: файлы одной детали не нужны, архив уходит на сервер целиком', async () => {
+    const { drop, api, onOrder, order } = setup();
+    drop(file('Заказ.zip', 'PK'));
+    await waitFor(() => expect(screen.getByTestId('upload-archive').textContent).toContain('Заказ.zip'));
+    expect(screen.getByTestId('upload-status').textContent).toBe('Детали из архива встанут в очередь на расчёт');
+    const send = screen.getByTestId('upload-send') as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    expect(send.textContent).toBe('Загрузить заказ');
+    fireEvent.click(send);
+    await waitFor(() => expect(onOrder).toHaveBeenCalledWith(order));
+    expect(api.uploadOrder).toHaveBeenCalledWith({ name: 'Заказ.zip', content: btoa('PK') });
+    expect(api.uploadKit).not.toHaveBeenCalled();
+  });
 
   it('без файлов: всё обязательное «нужно», справочники стандартные, кнопка закрыта с причиной', () => {
     setup();

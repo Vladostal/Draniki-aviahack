@@ -13,9 +13,12 @@ export interface StatusBarProps {
   /** Живые события идущего расчёта: по ним видно, какой агент считает. */
   events: JobEvent[];
   failure: string | null;
+  /** Заказ цеха, который считается или остановлен: сколько деталей посчитано; щелчок открывает панель «Детали». */
+  queue?: { name: string; finished: number; total: number; running: boolean } | null;
+  onQueue?: () => void;
 }
 
-export function StatusBar({ stage, events, failure }: StatusBarProps) {
+export function StatusBar({ stage, events, failure, queue, onQueue }: StatusBarProps) {
   const { run, eng, select, openTab } = useWorkspace();
   const order = eng?.order ?? null;
   const failed = run?.invariants.filter((c) => c.ok === false).length ?? 0;
@@ -58,6 +61,11 @@ export function StatusBar({ stage, events, failure }: StatusBarProps) {
   return (
     <footer className="status" data-testid="statusbar">
       {state}
+      {queue && (
+        <button type="button" data-testid="status-order" onClick={onQueue} title={`Заказ «${queue.name}»: детали считаются по очереди. Список — в панели «Детали»`}>
+          {queue.running ? <i className="spin" /> : <Icon name="folder" />}Заказ: <b>{queue.finished} из {queue.total}</b>
+        </button>
+      )}
       {(live || run) && (
         <button
           type="button" data-testid="agent-chain" onClick={() => openTab('log')}

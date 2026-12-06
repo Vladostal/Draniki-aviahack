@@ -21,6 +21,7 @@ export const KIND_TITLES: Record<KitFileKind, string> = {
   A06_02: 'A06_02 Режимы',
   A08: 'A08 История показаний',
   A09: 'A09 Журнал событий',
+  profile: 'Профиль импорта',
 };
 
 /** Вид CSV по столбцам первой строки: первый подошедший набор (как CSV_KINDS на сервере). */
@@ -37,20 +38,41 @@ const CSV_KINDS: readonly [KitFileKind, readonly string[]][] = [
 
 /** Первая строка CSV как список столбцов (BOM и кавычки убраны). */
 export function csvColumns(head: string): string[] {
-  const line = head.replace(/^﻿/, '').split(/\r?\n/, 1)[0] ?? '';
-  return line.split(',').map((cell) => cell.trim().replace(/^"|"$/g, ''));
+  const line = head.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] ?? '';
+  // Заводской CSV из Excel бывает с «;» или табуляцией: разделитель — тот, что чаще в первой строке
+  const delimiter = [',', ';', '\t'].reduce((best, d) => (line.split(d).length > line.split(best).length ? d : best), ',');
+  return line.split(delimiter).map((cell) => cell.trim().replace(/^"|"$/g, ''));
 }
 
-/** Вид файла по имени и началу содержимого; null — не распознан. */
-export function kindOf(name: string, head: string): KitFileKind | null {
+/** Профиль импорта: первая строка «что,было,стало». */
+export const isProfile = (head: string): boolean => csvColumns(head).slice(0, 3).map((c) => c.toLowerCase()).join(',') === 'что,было,стало';
+
+/** Переименования столбцов из профиля импорта: заводское название (без регистра) → столбец схемы. */
+export function profileColumns(head: string): Map<string, string> {
+  const result = new Map<string, string>();
+  const lines = head.replace(/^\uFEFF/, '').split(/\r?\n/).slice(1);
+  for (const line of lines) {
+    const [rule, from, to] = csvColumns(line);
+    if (rule?.toLowerCase() === 'столбец' && from && to) result.set(from.toLowerCase(), to);
+  }
+  return result;
+}
+
+/** Вид файла по имени и началу содержимого; columns — переименования профиля импорта; null — не распознан. */
+export function kindOf(name: string, head: string, columns?: Map<string, string>): KitFileKind | null {
   const lower = name.toLowerCase();
   if (lower.endsWith('.step') || lower.endsWith('.stp') || head.trimStart().startsWith('ISO-10303-21')) return 'step';
   if (lower.endsWith('.docx')) return 'order';
   if (!lower.endsWith('.csv')) return null;
-  const columns = csvColumns(head);
-  const first = (columns[0] ?? '').toLowerCase();
+  if (isProfile(head)) return 'profile';
+  const own = csvColumns(head);
+  const first = (own[0] ?? '').toLowerCase();
   if (first === 'параметр' || first === 'поле') return 'order';
-  const found = CSV_KINDS.find(([, needed]) => needed.every((c) => columns.includes(c)));
+  const native = CSV_KINDS.find(([, needed]) => needed.every((c) => own.includes(c)));
+  if (native || !columns) return native ? native[0] : null;
+  // Не узнан как есть — пробуем названия столбцов после профиля импорта (так же решает сервер)
+  const mapped = own.map((c) => columns.get(c.toLowerCase()) ?? c);
+  const found = CSV_KINDS.find(([, needed]) => needed.every((c) => mapped.includes(c)));
   return found ? found[0] : null;
 }
 
@@ -58,6 +80,15 @@ export function kindOf(name: string, head: string): KitFileKind | null {
 export interface Picked {
   file: File;
   kind: KitFileKind | null;
+  /** Начало файла: по нему вид пересчитывается, когда добавлен профиль импорта. */
+  head?: string;
+}
+
+/** Виды выбранных файлов с учётом профиля импорта среди них. */
+export function classifyPicked(picked: readonly Picked[]): Picked[] {
+  const profile = picked.find((p) => p.kind === 'profile');
+  const columns = profile?.head ? profileColumns(profile.head) : undefined;
+  return picked.map((p) => (p.kind === 'profile' || p.head === undefined ? p : { ...p, kind: kindOf(p.file.name, p.head, columns) }));
 }
 
 /** Добавляет файлы к выбранным: файл того же вида заменяет прежний (оператор выбрал исправленный). */
@@ -78,7 +109,13 @@ export function missingKinds(picked: readonly Picked[]): KitFileKind[] {
 
 /** Начало файла как текст: для определения вида хватает первых килобайт. */
 export async function readHead(file: File): Promise<string> {
-  return file.slice(0, 4096).text();
+  const bytes = await file.slice(0, 4096).arrayBuffer();
+  // Excel в русской Windows сохраняет CSV в Windows-1251: не UTF-8 — читаем в ней
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1251').decode(bytes);
+  }
 }
 
 /** Файл для отправки: имя и содержимое в base64. */

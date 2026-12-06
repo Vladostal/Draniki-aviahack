@@ -1,18 +1,37 @@
-// Поиск по кодам (Ctrl+K): операция, переход, элемент, требование, станок, оснастка, правило, документ.
+// Поиск по кодам (Ctrl+K): операция, переход, элемент, требование, станок, оснастка, правило, документ — и детали:
+// по обозначению можно перейти к другой детали, как к файлу в редакторе.
 // Enter выбирает объект в окне; стрелки листают, Esc закрывает.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { searchFilter, searchItems } from '../eng';
+import { searchFilter, searchItems, type SearchItem } from '../eng';
+import { PART } from '../selection';
 import { uniqueDocs } from '../format';
 import { useWorkspace } from './ctx';
 
-export function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Деталь в поиске: обозначение, состояние словами и действие «открыть». */
+export interface PalettePart {
+  code: string;
+  label: string;
+  open: () => void;
+}
+
+export function Palette({ open, onClose, parts = [] }: { open: boolean; onClose: () => void; parts?: readonly PalettePart[] }) {
   const { run, eng, select } = useWorkspace();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const items = useMemo(() => searchItems(eng, run ? uniqueDocs(run) : []), [eng, run]);
+  // Детали идут после объектов открытого прогона; действие хранится рядом с записью поиска
+  const actions = useMemo(() => new Map<SearchItem, () => void>(), [parts]);
+  const items = useMemo(() => {
+    const own = searchItems(eng, run ? uniqueDocs(run) : []);
+    const other = parts.map((p): SearchItem => {
+      const item: SearchItem = { code: p.code, label: p.label, group: 'Деталь', sel: PART };
+      actions.set(item, p.open);
+      return item;
+    });
+    return [...own, ...other];
+  }, [eng, run, parts, actions]);
   const found = useMemo(() => searchFilter(items, query), [items, query]);
 
   useEffect(() => {
@@ -29,14 +48,15 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const pick = (i: number) => {
     const item = found[i];
     if (!item) return;
-    select(item.sel);
+    const action = actions.get(item);
+    if (action) action(); else select(item.sel);
     onClose();
   };
   return (
     <div className="overlay" data-testid="palette" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="palette" role="dialog" aria-label="Поиск по кодам">
         <input
-          ref={inputRef} value={query} placeholder="OP30, T02, RQ-11, F002, M02…" aria-label="Код или название" data-testid="palette-input"
+          ref={inputRef} value={query} placeholder="OP30, T02, RQ-11, F002, M02, деталь NP-05…" aria-label="Код или название" data-testid="palette-input"
           onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
           onKeyDown={(e) => {
             e.stopPropagation();
@@ -56,7 +76,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
               </button>
             </li>
           ))}
-          {!found.length && <li className="empty">{eng ? 'Ничего не найдено.' : 'Поиск работает после расчёта.'}</li>}
+          {!found.length && <li className="empty">{eng || parts.length ? 'Ничего не найдено.' : 'Поиск работает после расчёта.'}</li>}
         </ul>
       </div>
     </div>

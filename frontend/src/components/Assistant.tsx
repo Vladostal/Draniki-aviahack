@@ -4,6 +4,8 @@
 // - без docked: кнопка в правом нижнем углу и боковая панель поверх окна.
 // Помощник отвечает только по данным прогона (запросы к его базе на сервере, cncplan/assistant); под каждым
 // ответом — «Откуда данные»: запросы и полученные строки. Документы в другом формате приходят файлами.
+// Помощник знает и само окно: на вопрос «куда нажать» называет надписи окна — рядом с ними стоит значок, щелчок
+// открывает вкладку и подсвечивает место (uiPlaces.ts). Пока расчёта нет, он отвечает только про окно.
 // Чаты сохраняются в браузере (chats.ts): «Новый чат» начинает пустой, прежний остаётся в «Истории», его можно
 // открыть и продолжить — вопросы идут по прогону этого чата. Смена прогона начинает новый чат.
 // Ширину панели поверх окна оператор тянет за левый край (мышью или стрелками с клавиатуры), она запоминается в браузере.
@@ -19,6 +21,7 @@ import {
   chatWhen, loadChats, newChatId, removeChat, runTime, saveChats, upsertChat, type Chat, type Turn,
 } from '../chats';
 import type { AssistantMessage, RunSummary } from '../types';
+import { showPlace, splitPlaces } from '../uiPlaces';
 import './Assistant.css';
 
 /** Пользователь просит меньше движения: ответ сразу целиком. */
@@ -41,6 +44,13 @@ export const SUGGESTIONS = [
   'Какой риск отказа у станков?',
   'Что заблокировано и что уточнить?',
   'Дай маршрутную карту в PDF',
+  'Где изменить условие и пересчитать?',
+];
+/** Примеры, пока расчёта нет: помощник подсказывает по окну. */
+export const START_SUGGESTIONS = [
+  'С чего начать?',
+  'Как загрузить несколько деталей сразу?',
+  'Что где в этом окне?',
 ];
 
 /** Ширина панели, px: по умолчанию, пределы и шаг стрелками. */
@@ -108,6 +118,20 @@ function useReveal(words: number, animate: boolean): number {
   return shown;
 }
 
+/** Строка ответа: надписи окна из «ёлочек» — кнопки со значком, щелчок показывает место в окне. */
+function PlaceText({ text }: { text: string }) {
+  return (
+    <>
+      {splitPlaces(text).map((part, i) => (typeof part === 'string' ? part : (
+        <button key={i} type="button" className="as-place" data-testid="assistant-place" title="Показать в окне"
+          onClick={() => showPlace(part.place)}>
+          <Icon name={part.place.icon} />{part.label}
+        </button>
+      )))}
+    </>
+  );
+}
+
 /** Текст ответа помощника: строки, появляются по словам; полный текст — для диктора и поиска. */
 function BotText({ text, animate }: { text: string; animate: boolean }) {
   const lines = answerLines(text);
@@ -122,7 +146,7 @@ function BotText({ text, animate }: { text: string; animate: boolean }) {
         {words.map((parts, i) => {
           const take = Math.max(0, Math.min(parts.length, left));
           left -= parts.length;
-          return take > 0 ? <p key={i}>{parts.slice(0, take).join('')}</p> : null;
+          return take > 0 ? <p key={i}><PlaceText text={parts.slice(0, take).join('')} /></p> : null;
         })}
       </div>
     </div>
@@ -149,7 +173,7 @@ export function Assistant({ api, run, docked = false, onClose }: AssistantProps)
   const current = chats.find((c) => c.id === chatId) ?? null;
   const turns = current?.turns ?? [];
   /** Прогон, по которому идут вопросы: у открытого чата — его собственный. */
-  const chatRun = current?.runId ?? runId;
+  const chatRun = current?.runId || runId;
 
   // Новый прогон — новый чат; прежние остаются в истории
   useEffect(() => { setChatId(null); setView('chat'); setFresh(null); }, [runId]);
@@ -172,7 +196,7 @@ export function Assistant({ api, run, docked = false, onClose }: AssistantProps)
     el.style.height = `${Math.min(el.scrollHeight, INPUT_MAX)}px`;
   }, [draft, shown]);
   // Открыли панель — курсор сразу в поле
-  useEffect(() => { if (open && runId) inputRef.current?.focus(); }, [open, runId]);
+  useEffect(() => { if (open) inputRef.current?.focus(); }, [open, runId]);
   // Панель в потоке окна: курсор в поле только при появлении, смена прогона фокус не забирает
   useEffect(() => { if (docked) inputRef.current?.focus(); }, [docked]);
   const close = () => { if (docked) onClose?.(); else setOpen(false); };
@@ -217,9 +241,10 @@ export function Assistant({ api, run, docked = false, onClose }: AssistantProps)
 
   const send = async (text: string) => {
     const question = text.trim();
-    if (!question || busy || !chatRun) return;
+    if (!question || busy) return;
     const id = chatId ?? newChatId();
-    const meta = current ? { runId: current.runId, part: current.part } : { runId, part: run?.part ?? null };
+    // Чат, начатый до расчёта, продолжается по появившемуся прогону
+    const meta = current ? { runId: chatRun, part: current.part ?? run?.part ?? null } : { runId, part: run?.part ?? null };
     const history: AssistantMessage[] = [
       ...turns.filter((t) => !t.error).map((t) => ({ role: t.role, content: t.text })),
       { role: 'user', content: question },
@@ -324,18 +349,17 @@ export function Assistant({ api, run, docked = false, onClose }: AssistantProps)
           </ul>
         ) : (
           <div className="as-flow">
-            {!chatRun && <p className="as-hello">Сначала рассчитайте деталь: помощник отвечает по данным прогона.</p>}
-            {current && current.runId !== runId && (
+            {current && current.runId && current.runId !== runId && (
               <p className="as-other" data-testid="assistant-other-run">
                 Чат по другому прогону {current.part ?? ''}
                 {runTime(current.runId) !== null ? ` (${chatWhen(runTime(current.runId) as number)})` : ''}: вопросы идут по нему.
               </p>
             )}
-            {runId && !current && turns.length === 0 && (
+            {!current && turns.length === 0 && (
               <div className="as-empty">
-                <p className="as-hello">Спросите про этот техпроцесс</p>
+                <p className="as-hello">{runId ? 'Спросите про техпроцесс или про окно' : 'Расчёта пока нет: подскажу, куда нажать'}</p>
                 <div className="as-suggests">
-                  {SUGGESTIONS.map((s, i) => (
+                  {(runId ? SUGGESTIONS : START_SUGGESTIONS).map((s, i) => (
                     <button type="button" key={s} className="as-suggest" style={{ '--i': i } as CSSProperties}
                       onClick={() => { void send(s); }}>
                       <span>{s}</span><Icon name="arrow" />
@@ -396,12 +420,12 @@ export function Assistant({ api, run, docked = false, onClose }: AssistantProps)
 
       <form className="as-form" onSubmit={(e) => { e.preventDefault(); void send(draft); }}>
         <textarea
-          ref={inputRef} className="as-input" data-testid="assistant-input" rows={1} value={draft} disabled={!chatRun}
-          aria-label="Вопрос помощнику" placeholder="Спросите про техпроцесс"
+          ref={inputRef} className="as-input" data-testid="assistant-input" rows={1} value={draft}
+          aria-label="Вопрос помощнику" placeholder={chatRun ? 'Спросите про техпроцесс или куда нажать' : 'Спросите, куда нажать'}
           onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey}
         />
         <button type="submit" className="as-send" data-testid="assistant-send" aria-label="Спросить"
-          disabled={busy || !draft.trim() || !chatRun}>
+          disabled={busy || !draft.trim()}>
           <Icon name="send" />
         </button>
       </form>

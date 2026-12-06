@@ -16,7 +16,7 @@ from pathlib import Path
 from cncplan.contracts.forecast import format_risk
 from cncplan.io.kit_loader import load_kit, source_ref
 from cncplan.llm.facts import forecast_facts
-from cncplan.llm.provider import API_KEYS, LLM_PROVIDERS, QWEN_BASE_URL, QWEN_MODEL, explain_qwen, read_llm_environment
+from cncplan.llm.provider import API_KEYS, KEY_NAMES, LLM_PROVIDERS, QWEN_BASE_URL, QWEN_MODEL, explain_qwen, read_llm_environment
 
 from .agent import forecast_kit
 from .load import machine_ids
@@ -64,7 +64,7 @@ def main(argv=None) -> int:
     if mode == "auto":
         mode = next((provider for provider in ("anthropic", "qwen") if env_vars[API_KEYS[provider]]), "none")
     if mode in API_KEYS and not env_vars[API_KEYS[mode]]:
-        print(f"A6: заполните {API_KEYS[mode]} для текстового пояснения. Используется локальное пояснение.",
+        print(f"A6: заполните {KEY_NAMES[mode]} для текстового пояснения. Используется локальное пояснение.",
               file=sys.stderr)
     elif mode == "anthropic":
         from anthropic import Anthropic

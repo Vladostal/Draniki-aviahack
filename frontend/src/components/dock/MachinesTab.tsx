@@ -1,17 +1,22 @@
 // Вкладка «Станки»: паспорта A05_01 с риском отказа и загрузкой по маршруту, рядом — матрица «операция × станок».
 // Ячейка матрицы: сколько проверок выполнимости пройдено; щелчок показывает их в «Свойствах».
+// Раздел «Отказ станка» пересчитывает все детали цеха без выбранного станка (FleetPanel).
 
+import type { Api } from '../../api';
 import { machineRisk } from '../../eng';
 import { DASH, num, risk } from '../../format';
 import { useWorkspace } from '../ctx';
 import { Level, Mark, PartSwitch, rowState, usePart, useReveal, vars } from '../kit';
 import { useEffect } from 'react';
+import { FleetPanel } from './FleetPanel';
 
-export function MachinesTab() {
+export function MachinesTab({ api, onOpenRun, onFleetProgress }: {
+  api?: Api; onOpenRun?: (id: string) => void; onFleetProgress?: () => void;
+}) {
   const { run, eng, sel, focus, select } = useWorkspace();
   const ref = useReveal<HTMLDivElement>(JSON.stringify(sel));
   // На экране один раздел; выбор ячейки выполнимости (из сценария, из «Свойств») открывает матрицу, выбор станка — паспорта
-  const [part, setPartId] = usePart<'equip' | 'matrix'>('machines', 'equip');
+  const [part, setPartId] = usePart<'equip' | 'matrix' | 'fleet'>('machines', 'equip');
   useEffect(() => {
     if (sel.t === 'feas') setPartId('matrix');
     if (sel.t === 'machine') setPartId('equip');
@@ -27,7 +32,10 @@ export function MachinesTab() {
     <div className="parts" data-testid="machines-tab">
       <PartSwitch
         label="Раздел станков" value={part} onChange={setPartId}
-        items={[{ id: 'equip', label: 'Оборудование A05_01' }, { id: 'matrix', label: 'Выполнимость операций' }]}
+        items={[
+          { id: 'equip', label: 'Оборудование A05_01' }, { id: 'matrix', label: 'Выполнимость операций' },
+          ...(api ? [{ id: 'fleet' as const, label: 'Отказ станка: все детали' }] : []),
+        ]}
       />
       <div className="cols one">
       <section data-on={part === 'equip'}>
@@ -100,6 +108,16 @@ export function MachinesTab() {
           </table>
         </div>
       </section>
+      {api && (
+        <section data-on={part === 'fleet'}>
+          {part === 'fleet' && (
+            <FleetPanel
+              api={api} machines={eng.machines.map((m) => m.id)} initial={sel.t === 'machine' ? sel.id : ''}
+              onOpenRun={(id) => onOpenRun?.(id)} onProgress={onFleetProgress}
+            />
+          )}
+        </section>
+      )}
       </div>
     </div>
   );

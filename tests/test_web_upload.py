@@ -164,3 +164,20 @@ def test_rerun_changes_batch_in_csv_order(tmp_path):
     assert order["batch_size"] == 50
     copies = list((rerun / "inputs").rglob("*_Задание.csv"))
     assert copies and read_order(copies[0]).batch_size == 50
+
+
+def test_delete_uploaded_kit(tmp_path):
+    """Свой загруженный комплект удаляется: папка пропадает из списка; повтор — 404."""
+    server = tw.serve(tmp_path / "runs", DATA)
+    try:
+        status, kit = post_kit(server, kit_files())
+        assert status == 201 and Path(kit["path"]).is_dir()
+        status, result = post_json(server, f"/api/kits/{quote(kit['id'])}/delete", {})
+        assert status == 200 and result == {"id": kit["id"], "deleted": True}
+        assert not Path(kit["path"]).exists()
+        _, kits = tw.get_json(server, "/api/kits")
+        assert kit["id"] not in [item["id"] for item in kits]
+        assert post_json(server, f"/api/kits/{quote(kit['id'])}/delete", {})[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()

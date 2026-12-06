@@ -1,6 +1,8 @@
-// Верхняя панель окна: комплект, «Рассчитать», поиск по кодам и меню «Вид» (масштаб, тема, размеры панелей).
+// Верхняя панель окна: «Загрузить», «Рассчитать», поиск по кодам и меню «Вид» (масштаб, тема, размеры панелей).
+// Деталь выбирается слева на вкладке «Детали»: отдельного списка комплектов в шапке нет.
 // Помощник открывается вкладкой правой панели: второй кнопки для него здесь нет.
 
+import type { ReactNode } from 'react';
 import { Icon } from '../icons';
 import type { Kit } from '../types';
 import { ViewMenu } from './ViewMenu';
@@ -8,7 +10,8 @@ import { ViewMenu } from './ViewMenu';
 export interface TopBarProps {
   kits: Kit[];
   kitId: string;
-  onKitChange: (id: string) => void;
+  /** Не используется шапкой: деталь меняется на вкладке «Детали» (оставлено для совместимости вызова). */
+  onKitChange?: (id: string) => void;
   busy: boolean;
   onRun: () => void;
   /** Загрузка своего комплекта; undefined — недоступна (режим образцов). */
@@ -16,9 +19,11 @@ export interface TopBarProps {
   onSearch: () => void;
   /** Вернуть размеры панелей к исходным. */
   onResetLayout: () => void;
+  /** Значок проверки данных выбранного комплекта (KitCheck) рядом с выбором детали. */
+  kitStatus?: ReactNode;
 }
 
-/** Название комплекта в списке: номер детали; загруженный через «Свой комплект» — с пометкой «(свой)». */
+/** Название детали: номер; загруженная через «Загрузить» — с пометкой «(свой)». */
 const kitName = (k: Kit): string => `${k.part ?? k.label}${k.uploaded ? ' (свой)' : ''}`;
 
 /** Комплекты по алфавиту, числа в названии — как числа (NP-2 раньше NP-10); при равном номере выданный раньше своего. */
@@ -26,25 +31,21 @@ export const sortKits = (kits: readonly Kit[]): Kit[] => [...kits].sort((a, b) =
   (a.part ?? a.label).localeCompare(b.part ?? b.label, 'ru', { numeric: true }) || Number(Boolean(a.uploaded)) - Number(Boolean(b.uploaded)) || a.id.localeCompare(b.id)
 ));
 
-export function TopBar({ kits, kitId, onKitChange, busy, onRun, onUpload, onSearch, onResetLayout }: TopBarProps) {
+export function TopBar({ kits, kitId, busy, onRun, onUpload, onSearch, onResetLayout, kitStatus }: TopBarProps) {
+  const part = kits.find((k) => k.id === kitId);
   return (
     <header className="topbar" data-testid="topbar">
       <div className="brand" title="Draniki: техпроцесс для станков с ЧПУ"><i className="brand-mark"><Icon name="op" /></i>Draniki</div>
-      <div className="kit-box">
-        <label htmlFor="kit-select">Комплект</label>
-        <select id="kit-select" data-testid="kit-select" value={kitId} disabled={busy} onChange={(e) => onKitChange(e.target.value)}>
-          {!kits.length && <option value="">нет комплектов</option>}
-          {/* Только номер детали; загруженный через «Свой комплект» — с пометкой «(свой)» */}
-          {sortKits(kits).map((k) => <option key={k.id} value={k.id}>{kitName(k)}</option>)}
-        </select>
-        <Icon name="chevron" />
-      </div>
+      {kitStatus}
       {onUpload && (
-        <button type="button" className="tbtn" data-testid="upload-open" disabled={busy} onClick={onUpload} title="Загрузить свой комплект: STEP, требования, задание">
-          <Icon name="upload" />Свой комплект
+        <button type="button" className="tbtn" data-testid="upload-open" disabled={busy} onClick={onUpload} title="Загрузить свою деталь (STEP, требования, задание) или архив .zip с несколькими деталями — заказ цеха">
+          <Icon name="upload" />Загрузить
         </button>
       )}
-      <button type="button" className="btn primary" data-testid="run-button" disabled={busy || !kitId} onClick={onRun}>
+      <button
+        type="button" className="btn primary" data-testid="run-button" disabled={busy || !kitId} onClick={onRun}
+        title={part ? `Рассчитать деталь ${kitName(part)}` : 'Выберите деталь слева на вкладке «Детали»'}
+      >
         <Icon name="play" />{busy ? 'Идёт расчёт' : 'Рассчитать'}
       </button>
       <span className="grow" />

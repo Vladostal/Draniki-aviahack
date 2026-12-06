@@ -11,7 +11,7 @@ import { collectChanges, docLabel, ghostMoves, kitOfRun, pendingFromRun, runTime
 import { Icon } from './icons';
 import { focusOf, PART, selExists, type Sel } from './selection';
 import { DOCK_TABS, hashOf, runFromHash, tabFromHash } from './tabs';
-import type { Engineering, IntakeRequest, Job, JobEvent, JobKind, Kit, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry } from './types';
+import type { Engineering, IntakeRequest, Job, JobEvent, JobKind, Kit, Order, RerunRequest, RunListItem, RunRequest, RunSummary, Telemetry } from './types';
 import { Assistant } from './components/Assistant';
 import { Banner, type BannerError } from './components/Banner';
 import { WorkspaceContext, type CenterPinned, type DockTab, type Workspace } from './components/ctx';
@@ -19,9 +19,12 @@ import { DocPane } from './components/DocPane';
 import { Inspector } from './components/Inspector';
 import { Splitter, Tabs, useAutoTitle, useSize, vars, type TabItem } from './components/kit';
 import { Navigator } from './components/Navigator';
-import { Palette } from './components/Palette';
+import { Palette, type PalettePart } from './components/Palette';
+import { orderProgress, PartsPanel } from './components/PartsPanel';
 import { StatusBar } from './components/StatusBar';
+import { KitCheck } from './components/KitCheck';
 import { TopBar } from './components/TopBar';
+import { PartFix } from './components/PartFix';
 import { UploadKit } from './components/UploadKit';
 import { Viewport } from './components/Viewport';
 import { ChangesTab, type ShownDiff } from './components/dock/ChangesTab';
@@ -29,6 +32,7 @@ import { ControlTab } from './components/dock/ControlTab';
 import { QuestionsTab } from './components/dock/QuestionsTab';
 import { LogTab } from './components/dock/LogTab';
 import { MachinesTab } from './components/dock/MachinesTab';
+import { OptionsTab } from './components/dock/OptionsTab';
 import { RefsTab } from './components/dock/RefsTab';
 import { ReqsTab } from './components/dock/ReqsTab';
 import { RouteTab } from './components/dock/RouteTab';
@@ -36,6 +40,8 @@ import { VibroTab } from './components/dock/VibroTab';
 
 /** Период опроса /api/jobs, мс. */
 const POLL_MS = 300;
+/** Период опроса очереди заказа, мс: детали считаются на сервере, окно только показывает ход. */
+const ORDER_POLL_MS = 1500;
 /** Сколько сбоев опроса подряд терпим, прежде чем считать сервер недоступным. */
 const MAX_MISSES = 6;
 
@@ -44,6 +50,8 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type DockMode = 'normal' | 'max' | 'min';
 type RightTab = 'props' | 'assistant';
+/** Левая панель: дерево открытой детали или список всех деталей и очередь заказа. */
+type LeftTab = 'nav' | 'parts';
 /** Исходные размеры панелей, px: навигатор, правая панель, высота таблиц. */
 const LAYOUT = { left: 290, right: 360, dock: 330 } as const;
 /** Предел сдвига рамок: доля ширины окна у боковых панелей и высота, которая всегда остаётся модели (как в styles/app.css). */
@@ -102,6 +110,9 @@ export default function App() {
   const [tab, setTabState] = useState<DockTab>(initialTab);
   const [dockMode, setDockMode] = useState<DockMode>('normal');
   const [rightTab, setRightTab] = useState<RightTab>('props');
+  const [leftTab, setLeftTab] = useState<LeftTab>('nav');
+  /** Заказы цеха: несколько деталей одной загрузкой, расчёты идут на сервере по очереди. */
+  const [orders, setOrders] = useState<Order[]>([]);
   /** Документы, открытые вкладками рядом с «Моделью» (как файлы в редакторе), и какой из них на экране. */
   const [docTabs, setDocTabs] = useState<DocTab[]>([]);
   const [docKey, setDocKey] = useState<string | null>(null);
@@ -122,7 +133,6 @@ export default function App() {
   centerViewRef.current = centerView;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
-
   const [wLeft, setWLeft] = useSize('cncplan-w-left', LAYOUT.left, 200, 560);
   const [wRight, setWRight] = useSize('cncplan-w-right', LAYOUT.right, 280, 760);
   const [hDock, setHDock] = useSize('cncplan-h-dock', LAYOUT.dock, 120, 900);
@@ -444,8 +454,110 @@ export default function App() {
       setKits(kitsRef.current);
     }
     setKitId(kit.id);
+    // Профиль импорта: сколько заводских названий заменено (журнал — в комплекте, папка .импорт)
+    const replaced = (kit.import_log ?? []).filter((line) => line.includes('→')).length;
+    if (kit.import_log) setAnnouncement(`Профиль импорта применён: замен ${replaced}`);
     void runJob('run', { kit: kit.id, as_of: null });
   };
+
+  const refreshKits = useCallback(async (): Promise<Kit[] | undefined> => {
+    try {
+      const list = await api.getKits();
+      kitsRef.current = list;
+      setKits(list);
+      return list;
+    } catch { /* список комплектов обновится при следующем опросе */ return undefined; }
+  }, [api]);
+
+  /** Архив заказа принят: детали в очереди, слева открыт их список. */
+  const onOrder = (order: Order) => {
+    setUploadOpen(false);
+    setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+    setLeftTab('parts');
+    setAnnouncement(`Заказ «${order.name}» принят: деталей ${order.parts.length}`);
+  };
+
+  const orderAction = async (action: 'stop' | 'resume', id: string) => {
+    try {
+      const next = action === 'stop' ? await api.stopOrder(id) : await api.resumeOrder(id);
+      setOrders((prev) => prev.map((o) => (o.id === next.id ? next : o)));
+    } catch (e) {
+      showError(`Заказ не ${action === 'stop' ? 'остановлен' : 'запущен'}: ${message(e)}`);
+    }
+  };
+
+  /** Удаление своих деталей и заказов из панели «Детали»: с подтверждением, расчёты остаются в истории. */
+  const deleteKit = async (kit: Kit) => {
+    if (!window.confirm(`Удалить деталь ${kit.part ?? kit.label}? Файлы детали удалятся, её расчёты останутся в истории.`)) return;
+    try {
+      await api.deleteKit(kit.id);
+      const list = await refreshKits();
+      if (kit.id === kitId) {
+        const next = list?.[0];
+        if (next) onKitChange(next.id); else setKitId('');
+      }
+      setAnnouncement(`Деталь ${kit.part ?? kit.label} удалена`);
+    } catch (e) {
+      showError(`Деталь не удалена: ${message(e)}`);
+    }
+  };
+  /** Непринятая деталь заказа, которую оператор дополняет файлами (окно PartFix). */
+  const [fixPart, setFixPart] = useState<{ order: string; index: number } | null>(null);
+  const fixOrder = fixPart ? orders.find((o) => o.id === fixPart.order) : undefined;
+
+  /** Список деталей изменился (удаление): выбранная деталь пропала — выбираем первую оставшуюся. */
+  const keepKitSelected = (list: Kit[] | undefined) => {
+    if (!list || list.some((k) => k.id === kitId)) return;
+    if (list[0]) onKitChange(list[0].id); else setKitId('');
+  };
+
+  const deleteOrder = async (order: Order) => {
+    if (!window.confirm(`Удалить заказ «${order.name}» и его детали (${order.parts.length})? Расчёты деталей останутся в истории.`)) return;
+    try {
+      await api.deleteOrder(order.id);
+      setOrders((prev) => prev.filter((o) => o.id !== order.id));
+      keepKitSelected(await refreshKits());
+      setAnnouncement(`Заказ «${order.name}» удалён`);
+    } catch (e) {
+      showError(`Заказ не удалён: ${message(e)}`);
+    }
+  };
+  const deleteOrderPart = async (order: Order, index: number) => {
+    const name = order.parts[index]?.part ?? `№${index + 1}`;
+    if (!window.confirm(`Убрать деталь ${name} из заказа «${order.name}»?`)) return;
+    try {
+      const next = await api.deleteOrderPart(order.id, index);
+      setOrders((prev) => ('parts' in next ? prev.map((o) => (o.id === next.id ? next : o)) : prev.filter((o) => o.id !== order.id)));
+      keepKitSelected(await refreshKits());
+    } catch (e) {
+      showError(`Деталь не убрана: ${message(e)}`);
+    }
+  };
+
+  // Заказы: при старте окна, а пока очередь идёт — каждые полторы секунды. Посчитана ещё одна деталь или собран
+  // её комплект — обновляются история и список комплектов, чтобы деталь можно было открыть.
+  const orderMark = useRef('');
+  const ordersActive = orders.some((o) => o.state === 'running');
+  useEffect(() => {
+    let current = true;
+    const load = async () => {
+      try {
+        const list = await api.getOrders();
+        if (!current) return;
+        const mark = list.flatMap((o) => o.parts.map((p) => `${p.kit ?? ''}:${p.run_id ?? ''}`)).join('|');
+        if (mark !== orderMark.current) {
+          const first = orderMark.current === '' && !list.some((o) => o.state === 'running');
+          orderMark.current = mark;
+          if (!first) { void refreshRuns(true); void refreshKits(); }
+        }
+        setOrders(list);
+      } catch { /* сервер не ответил: попробуем на следующем шаге */ }
+    };
+    void load();
+    if (!ordersActive) return () => { current = false; };
+    const timer = setInterval(() => { void load(); }, ORDER_POLL_MS);
+    return () => { current = false; clearInterval(timer); };
+  }, [api, ordersActive, refreshRuns, refreshKits]);
 
   const onRerun = (body: RerunRequest) => {
     const current = runRef.current;
@@ -581,6 +693,14 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [openTab, select]);
 
+  // Заказ в строке состояния: тот, что считается, иначе последний остановленный
+  const shownOrder = orders.find((o) => o.state === 'running') ?? orders.find((o) => o.state === 'stopped') ?? null;
+  const queue = shownOrder ? { name: shownOrder.name, ...orderProgress(shownOrder), running: shownOrder.state === 'running' } : null;
+  // Детали в поиске Ctrl+K: переход к другой детали по обозначению
+  const paletteParts = useMemo<PalettePart[]>(() => kits.map((k) => ({
+    code: k.part ?? k.label, label: k.uploaded ? 'перейти к детали (свой комплект)' : 'перейти к детали', open: () => onKitChange(k.id),
+  })), [kits, onKitChange]);
+
   const focus = useMemo(() => focusOf(sel, eng), [sel, eng]);
   const workspace = useMemo<Workspace>(
     () => ({ run, eng, sel, focus, select, openTab, openView }), [run, eng, sel, focus, select, openTab, openView],
@@ -593,6 +713,7 @@ export default function App() {
   const dockTabs: TabItem<DockTab>[] = DOCK_TABS.map((t) => {
     const item: TabItem<DockTab> = { ...t, disabled: !run && t.id !== 'log' && !(t.id === 'changes' && runs.length > 0) };
     if (t.id === 'route' && blockedOps) return { ...item, count: blockedOps, tone: 'bad' };
+    if (t.id === 'options' && blockedOps) return { ...item, count: blockedOps, tone: 'bad' };
     if (t.id === 'reqs' && uncovered) return { ...item, count: uncovered, tone: 'bad' };
     if (t.id === 'questions' && run?.questions.length) return { ...item, count: run.questions.length, tone: 'warn' };
     if (t.id === 'log' && failedChecks) return { ...item, count: failedChecks, tone: 'bad' };
@@ -618,7 +739,21 @@ export default function App() {
     if (tab === 'route') dock = <RouteTab />;
     if (tab === 'reqs') dock = <ReqsTab />;
     if (tab === 'control') dock = <ControlTab />;
-    if (tab === 'machines') dock = <MachinesTab />;
+    if (tab === 'options') {
+      dock = api.mock
+        ? <p className="empty">Варианты считаются пробными пересчётами на сервере: в режиме образцов их нет.</p>
+        : <OptionsTab api={api} run={run} busy={busy} onRerun={onRerun} />;
+    }
+    if (tab === 'machines') {
+      // Массовый пересчёт создаёт прогоны деталей: по ходу обновляем историю и список деталей. В режиме образцов
+      // пересчитывать нечего — раздела нет
+      dock = (
+        <MachinesTab
+          api={api.mock ? undefined : api} onOpenRun={(id) => { void openRun(id); }}
+          onFleetProgress={() => { void refreshRuns(true); void refreshKits(); }}
+        />
+      );
+    }
     if (tab === 'refs') dock = <RefsTab />;
     if (tab === 'questions') dock = <QuestionsTab run={run} />;
   }
@@ -649,16 +784,32 @@ export default function App() {
           kits={kits} kitId={kitId} onKitChange={onKitChange} busy={busy} onRun={onRun}
           onUpload={api.mock ? undefined : () => setUploadOpen(true)} onSearch={() => setPaletteOpen(true)}
           onResetLayout={() => { setWLeft(LAYOUT.left); setWRight(LAYOUT.right); setHDock(LAYOUT.dock); setDockMode('normal'); }}
+          kitStatus={<KitCheck api={api} kitId={kitId} />}
         />
 
         <main ref={workRef} className="work" id="main" style={vars({ '--w-left': `${wLeft}px`, '--w-right': `${wRight}px` })}>
           <nav className="pane" aria-label="Навигатор">
             <Tabs
-              tabs={[{ id: 'nav', label: 'Навигатор', icon: 'tree' }] satisfies TabItem<'nav'>[]}
-              value="nav" onChange={() => {}} label="Левая панель" testId="left-tabs"
+              tabs={[
+                { id: 'parts', label: 'Детали', icon: 'folder', ...(queue?.running ? { count: queue.total - queue.finished } : {}) },
+                { id: 'nav', label: 'Навигатор', icon: 'tree' },
+              ] satisfies TabItem<LeftTab>[]}
+              value={leftTab} onChange={setLeftTab} label="Левая панель" testId="left-tabs"
             />
-            <div className="pane-body">
+            <div className="pane-body" hidden={leftTab !== 'nav'}>
               <Navigator />
+            </div>
+            <div className="pane-body" hidden={leftTab !== 'parts'}>
+              <PartsPanel
+                kits={kits} kitId={kitId} runId={run?.id ?? null} runs={runs} orders={orders}
+                onKit={onKitChange} onRun={(id) => { void openRun(id); }}
+                onStop={(id) => { void orderAction('stop', id); }} onResume={(id) => { void orderAction('resume', id); }}
+                onUpload={api.mock ? undefined : () => setUploadOpen(true)} uploadDisabled={busy}
+                onDeleteKit={api.mock ? undefined : (kit) => { void deleteKit(kit); }}
+                onDeleteOrder={api.mock ? undefined : (order) => { void deleteOrder(order); }}
+                onDeletePart={api.mock ? undefined : (order, index) => { void deleteOrderPart(order, index); }}
+                onFixPart={api.mock ? undefined : (order, index) => setFixPart({ order: order.id, index })}
+              />
             </div>
           </nav>
           <Splitter orientation="vertical" size={wLeft} onSize={(v) => setWLeft(Math.min(v, paneLimit('left')))} label="Ширина навигатора" />
@@ -732,20 +883,34 @@ export default function App() {
             />
             <div className="pane-body" hidden={rightTab !== 'props'}><Inspector telemetry={telemetry} /></div>
             <div className="pane-body assist" hidden={rightTab !== 'assistant'}>
-              <Assistant api={api} run={stage === 'done' ? run : null} docked />
+              <Assistant api={api} run={stage === 'running' && jobKind === 'run' ? null : run} docked />
             </div>
           </aside>
         </main>
 
         <div className="foot">
           <Banner error={error} onClose={hideError} />
-          <StatusBar stage={stage} events={events} failure={failure} />
+          <StatusBar stage={stage} events={events} failure={failure} queue={queue} onQueue={() => setLeftTab('parts')} />
         </div>
         {/* Ход расчёта для экранного диктора */}
         <p className="sr" role="status" aria-live="polite">{announcement}</p>
 
-        <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-        <UploadKit open={uploadOpen} api={api} onClose={() => setUploadOpen(false)} onUploaded={(kit) => { void onUploaded(kit); }} />
+        <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} parts={paletteParts} />
+        {fixPart && fixOrder && (
+          <PartFix
+            api={api} order={fixOrder} index={fixPart.index} onClose={() => setFixPart(null)}
+            onDone={(next) => {
+              setFixPart(null);
+              setOrders((prev) => prev.map((o) => (o.id === next.id ? next : o)));
+              const part = next.parts[fixPart.index];
+              setAnnouncement(part?.state === 'rejected' ? `Деталь ${part.part}: ${part.error ?? 'не хватает файлов'}` : `Деталь ${part?.part ?? ''} дополнена и встала в очередь`);
+              void refreshKits();
+            }}
+          />
+        )}
+        <UploadKit
+          open={uploadOpen} api={api} onClose={() => setUploadOpen(false)} onUploaded={(kit) => { void onUploaded(kit); }} onOrder={onOrder}
+        />
       </div>
     </WorkspaceContext.Provider>
   );

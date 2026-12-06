@@ -35,6 +35,8 @@ class Part:
     # Цековка снизу: X, Y, диаметр, глубина. Полость сверху: X, Y, радиусы дна и входа, глубина.
     counterbore: tuple[int, int, float, int] | None = None
     conical_recess: tuple[int, int, float, float, int] | None = None
+    # Диаметр точного отверстия (с Ra, под развёртку): у цеха с другой развёрткой он другой.
+    precise_dia: float = 10
 
 
 PARTS = {
@@ -101,7 +103,7 @@ def generate_part(folder: Path, part_id: str, part: Part, columns: list[str], ma
         shape = subtract(shape, BRepPrimAPI_MakeCylinder(axis, diameter / 2, height + 2).Shape())
         position = {"x_mm": str(x), "y_mm": str(y), "z_mm": str(height)}
         hole = "Сквозное отверстие"
-        precise = diameter == 10
+        precise = diameter == part.precise_dia
         add(element, hole, "Диаметр", f"{diameter:g}", lower="0" if precise else "-0.1",
             upper="0.015" if precise else "0.1", sensor="INS-04" if precise else "INS-03", **position)
         add(element, hole, "X_оси", x, reference_bases="B", **position)

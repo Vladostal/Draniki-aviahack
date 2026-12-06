@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import export as ex
 from .export import file_url
+from .interface import guide
 from .sql import query
 
 FORMAT_WORDS = {
@@ -34,7 +35,8 @@ HELP = (
     "— Какие вопросы к технологу?\n"
     "— Что значит правило U03?\n"
     "— Дай МК в PDF (или: ОК-070 в Markdown, весь комплект в CSV)\n"
-    "— Как выглядит файл переходов? Какие файлы нужны для своего комплекта?"
+    "— Как выглядит файл переходов? Какие файлы нужны для своего комплекта?\n"
+    "— Где изменить условие и пересчитать? Как загрузить несколько деталей сразу?"
 )
 
 # Входные файлы комплекта и слова, по которым их узнаём в вопросе (первое совпадение по порядку).
@@ -54,6 +56,10 @@ INPUT_WORDS = (
 ABOUT_FILE = r"выгляд|формат|шаблон|столбц|колонк|заполн|структур|пример|\bпол[яей]\b|файл"
 # Вопрос о документе прогона (МК, ОК, карта), а не о входном файле.
 ABOUT_DOCUMENT = r"\bмк\b|маршрутн|\bок\b|ок[- ]?\d|ок[- ]?тк|карт"
+# Слова о данных расчёта: с ними вопрос «где/как» — о значениях прогона, а не о кнопках окна.
+DATA_FIRST = r"режим|оборот|подач|скорост|риск|заблокир|блокир|допуск|почему|\bврем|минут|\bсколько\b|\b[nu]\d{2}\b"
+# Вопрос о заказе из нескольких деталей: на него отвечает справка по окну, а не перечень файлов комплекта.
+ABOUT_ORDER = r"заказ|архив|zip|зип|нескольк\w* детал|очеред"
 ABOUT_KIT = r"сво(й|его|ю|ей) (комплект|детал)|какие файлы|что загруж|как загруз|загрузить"
 
 
@@ -153,6 +159,8 @@ def input_kind(question: str) -> str | None:
     q = question.lower()
     if re.search(ABOUT_DOCUMENT, q) or entities(question)["op"]:
         return None
+    if re.search(ABOUT_ORDER, q):
+        return None
     if re.search(ABOUT_FILE, q):
         for code, pattern in INPUT_WORDS:
             if re.search(pattern, q):
@@ -168,7 +176,7 @@ def input_file(run: Run, code: str) -> Answer:
         shop = [f"— {r['title']}" for r in rows if not r["required"]]
         return Answer("Для своего комплекта нужны три файла:\n" + "\n".join(need)
                       + "\nПо желанию — справочники цеха, без них берутся стандартные:\n" + "\n".join(shop)
-                      + "\nДобавьте файлы кнопкой «+» рядом со списком комплектов: каждый файл определится сам. "
+                      + "\nДобавьте файлы кнопкой «Загрузить» вверху окна: каждый файл определится сам. "
                       "Спросите «как выглядит файл переходов» — покажу столбцы и дам шаблон.", run.queries)
     rows = run.select(f"SELECT code, title, required, purpose, columns, example, template FROM formats "
                       f"WHERE code = {quote(code)}")
@@ -190,7 +198,7 @@ def input_file(run: Run, code: str) -> Answer:
     try:
         path = ex.template(run.run_dir, code)
         files = [{"name": path.name, "url": file_url(run.run_dir, path), "format": "csv"}]
-        lines.append("Шаблон — файл ниже: поправьте его и добавьте кнопкой «+» рядом со списком комплектов.")
+        lines.append("Шаблон — файл ниже: поправьте его и добавьте кнопкой «Загрузить» вверху окна.")
     except ex.ExportError:
         pass
     return Answer("\n".join(lines), run.queries, files)
@@ -218,6 +226,13 @@ def answer(run_dir: Path, db: Path, question: str) -> Answer:
             return Answer(str(error), run.queries)
         what = "Весь комплект" if document == ex.ALL else document
         return Answer(f"{what} в формате {ex.FORMAT_TITLES[fmt]}: файл ниже.", run.queries, files)
+
+    # Вопрос об окне (где что, куда нажать): готовый текст справки. Если в вопросе есть операция, элемент,
+    # станок или слова о данных расчёта (режимы, риск, блокировки, допуски, время) — сначала отвечают данные
+    # прогона, а справка по окну остаётся запасным ответом перед общей подсказкой
+    asks_data = any(e.values()) or re.search(DATA_FIRST, q)
+    if not asks_data and (place := guide(question)):
+        return Answer(place, run.queries)
 
     op_filter = (f"op_code = {quote(e['op'])}" if e["op"] else f"seq = {quote(e['seq'])}" if e["seq"] else None)
 
@@ -328,4 +343,6 @@ def answer(run_dir: Path, db: Path, question: str) -> Answer:
                  + ("" if r["status"] == "planned" else f" ({STATUS_RU.get(r['status'], r['status'])})") for r in rows]
         return Answer("Маршрут:\n" + "\n".join(lines), run.queries)
 
+    if place := guide(question):
+        return Answer(place, run.queries)
     return Answer(HELP, run.queries)
